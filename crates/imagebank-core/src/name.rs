@@ -160,8 +160,9 @@ impl FromStr for Slug {
 
 /// The name of an entry, unique inside its collection.
 ///
-/// One to 200 characters, no `/`, no control character, no surrounding
-/// whitespace.
+/// One to 200 characters, no `/`, no control character, no Unicode format
+/// character (bidi overrides and isolates, zero width characters and the
+/// other `Cf` characters), no surrounding whitespace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct EntryName(String);
@@ -173,12 +174,42 @@ impl EntryName {
     }
 }
 
+const FORMAT_CHARACTERS: [(char, char); 21] = [
+    ('\u{00ad}', '\u{00ad}'),
+    ('\u{0600}', '\u{0605}'),
+    ('\u{061c}', '\u{061c}'),
+    ('\u{06dd}', '\u{06dd}'),
+    ('\u{070f}', '\u{070f}'),
+    ('\u{0890}', '\u{0891}'),
+    ('\u{08e2}', '\u{08e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+fn is_format_character(character: char) -> bool {
+    FORMAT_CHARACTERS
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&character))
+}
+
 impl FromStr for EntryName {
     type Err = InvalidName;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         check(NameKind::EntryName, text, |_, character| {
-            character != '/' && !character.is_control()
+            character != '/' && !character.is_control() && !is_format_character(character)
         })?;
         if text.trim() != text {
             return Err(InvalidName::Character {
@@ -285,6 +316,26 @@ mod tests {
         for refused in ["", "a/b", "tab\there", " padded", "padded "] {
             assert!(refused.parse::<EntryName>().is_err(), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn entry_names_refuse_unicode_format_characters() {
+        for refused in [
+            "gnp\u{202e}gpj.png",
+            "pet\u{2066}x",
+            "zero\u{200b}width",
+            "bom\u{feff}name",
+            "soft\u{00ad}hyphen",
+            "word\u{2069}",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn entry_names_keep_ordinary_unicode_letters() {
+        "héros-été 猫".parse::<EntryName>().unwrap();
     }
 
     #[test]
