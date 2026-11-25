@@ -2,11 +2,13 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+mod index;
+
+use self::index::Index;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
 use crate::entry::Generation;
-use crate::image::ImageFormat;
 use crate::name::Slug;
 
 const SECRET_KEYS: [&str; 19] = [
@@ -30,7 +32,6 @@ const SECRET_KEYS: [&str; 19] = [
     "session_token",
     "api_token",
 ];
-type Job = Map<String, Value>;
 
 const TOKEN_SUFFIX: &str = "_token";
 
@@ -50,20 +51,12 @@ pub(super) enum ManifestError {
     NotAnObject,
 }
 
-/// How well a manifest object points at an image; a higher rank wins, then a longer reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Rank {
-    Name,
-    Folder,
-    FileName,
-    Path,
-}
-
 /// A batch manifest, read once, then asked for the job behind each image.
 #[derive(Debug)]
 pub(super) struct Manifest {
-    root: Map<String, Value>,
-    jobs: Vec<Map<String, Value>>,
+    document: Value,
+    jobs: Vec<String>,
+    index: Index,
 }
 
 impl Manifest {
@@ -76,24 +69,41 @@ impl Manifest {
     }
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
-        let Value::Object(root) = serde_json::from_str(text).map_err(ManifestError::Json)? else {
+        let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
+        let Value::Object(root) = &document else {
             return Err(ManifestError::NotAnObject);
         };
         let mut jobs = Vec::new();
-        for value in root.values() {
-            collect_objects(value, &mut jobs);
+        for (key, value) in root {
+            collect_jobs(value, &format!("/{}", escape_key(key)), &mut jobs);
         }
-        Ok(Self { root, jobs })
+        let index = Index::build(
+            jobs.iter()
+                .enumerate()
+                .filter_map(|(position, pointer)| Some((position, job_at(&document, pointer)?))),
+        );
+        Ok(Self {
+            document,
+            jobs,
+            index,
+        })
+    }
+
+    fn root(&self) -> Option<&Map<String, Value>> {
+        self.document.as_object()
     }
 
     pub(super) fn purpose(&self) -> String {
-        first_text(&self.root, &["purpose", "subject"]).unwrap_or_default()
+        self.root()
+            .and_then(|root| first_text(root, &["purpose", "subject"]))
+            .unwrap_or_default()
     }
 
     pub(super) fn metadata(&self, dropped: &mut Vec<String>) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
-            .root
-            .iter()
+            .root()
+            .into_iter()
+            .flat_map(Map::iter)
             .filter(|(_, value)| !holds_objects(value))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
@@ -110,15 +120,9 @@ impl Manifest {
         let job = self.job_for(relative_path)?;
         let mut options = job.clone();
         strip_secrets(&mut options, dropped);
-        let batch_model = self
-            .root
-            .get("api")
-            .and_then(Value::as_object)
-            .and_then(|api| first_text(api, &["model_name", "model"]))
-            .or_else(|| first_text(&self.root, &["model"]));
         Some(Generation {
             generator: generator.clone(),
-            model: first_text(job, &["model", "model_name"]).or(batch_model),
+            model: first_text(job, &["model", "model_name"]).or_else(|| self.batch_model()),
             prompt: first_text(job, &["description", "prompt", "action"]),
             negative: first_text(job, &["negative", "negative_description"]),
             seed: job.get("seed").and_then(Value::as_i64),
@@ -129,95 +133,63 @@ impl Manifest {
         })
     }
 
+    fn batch_model(&self) -> Option<String> {
+        let root = self.root()?;
+        root.get("api")
+            .and_then(Value::as_object)
+            .and_then(|api| first_text(api, &["model_name", "model"]))
+            .or_else(|| first_text(root, &["model"]))
+    }
+
     fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {
-        let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
-        let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
-        let mut best: Option<((Rank, usize), &Job)> = None;
-        for job in &self.jobs {
-            if let Some(score) = score(job, relative_path, file_name, stem)
-                && best.is_none_or(|(held, _)| score > held)
-            {
-                best = Some((score, job));
-            }
-        }
-        best.map(|(_, job)| job)
+        let position = self
+            .index
+            .best_reference(relative_path)
+            .or_else(|| self.index.named(file_stem(relative_path)))?;
+        self.job(position)
+    }
+
+    fn job(&self, position: usize) -> Option<&Map<String, Value>> {
+        self.jobs
+            .get(position)
+            .and_then(|pointer| job_at(&self.document, pointer))
     }
 }
 
-fn collect_objects(value: &Value, into: &mut Vec<Map<String, Value>>) {
+fn job_at<'a>(document: &'a Value, pointer: &str) -> Option<&'a Map<String, Value>> {
+    document.pointer(pointer).and_then(Value::as_object)
+}
+
+fn collect_jobs(value: &Value, pointer: &str, into: &mut Vec<String>) {
     match value {
         Value::Object(object) => {
-            into.push(object.clone());
-            for nested in object.values() {
-                collect_objects(nested, into);
+            into.push(pointer.to_owned());
+            for (key, nested) in object {
+                collect_jobs(nested, &format!("{pointer}/{}", escape_key(key)), into);
             }
         }
         Value::Array(items) => {
-            for item in items {
-                collect_objects(item, into);
+            for (position, item) in items.iter().enumerate() {
+                collect_jobs(item, &format!("{pointer}/{position}"), into);
             }
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
     }
 }
 
+fn escape_key(key: &str) -> String {
+    key.replace('~', "~0").replace('/', "~1")
+}
+
+fn file_stem(relative_path: &str) -> &str {
+    let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+    file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem)
+}
+
 fn holds_objects(value: &Value) -> bool {
     value
         .as_array()
         .is_some_and(|items| items.iter().any(Value::is_object))
-}
-
-fn own_strings(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    job.values().flat_map(|value| match value {
-        Value::String(text) => vec![text.as_str()],
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
-    })
-}
-
-fn score(
-    job: &Map<String, Value>,
-    relative_path: &str,
-    file_name: &str,
-    stem: &str,
-) -> Option<(Rank, usize)> {
-    let mut best = None;
-    for reference in own_strings(job) {
-        let reference = reference.trim().trim_start_matches("./");
-        let found = if reference == relative_path || reference.ends_with(&format!("/{relative_path}")) {
-            Some(Rank::Path)
-        } else if reference == file_name || relative_path.ends_with(&format!("/{reference}")) {
-            Some(Rank::FileName)
-        } else if !ImageFormat::has_image_extension(reference) && contains_folder(relative_path, reference) {
-            Some(Rank::Folder)
-        } else {
-            None
-        };
-        if let Some(rank) = found {
-            best = best.max(Some((rank, reference.len())));
-        }
-    }
-    let named = job.get("name").and_then(Value::as_str) == Some(stem);
-    best.or_else(|| named.then_some((Rank::Name, stem.len())))
-}
-
-fn contains_folder(relative_path: &str, reference: &str) -> bool {
-    let folder = reference.trim_end_matches('/');
-    let Some((mut ancestor, _)) = relative_path.rsplit_once('/') else {
-        return false;
-    };
-    if folder.is_empty() {
-        return false;
-    }
-    loop {
-        if folder == ancestor || folder.ends_with(&format!("/{ancestor}")) {
-            return true;
-        }
-        match ancestor.rsplit_once('/') {
-            Some((parent, _)) => ancestor = parent,
-            None => return false,
-        }
-    }
 }
 
 fn first_text(object: &Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -476,3 +448,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod index_tests;
