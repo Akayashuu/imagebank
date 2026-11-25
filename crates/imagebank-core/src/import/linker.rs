@@ -9,7 +9,7 @@ use crate::entry::Generation;
 use crate::image::ImageFormat;
 use crate::name::Slug;
 
-const SECRET_KEYS: [&str; 12] = [
+const SECRET_KEYS: [&str; 19] = [
     "secret",
     "token",
     "password",
@@ -22,17 +22,17 @@ const SECRET_KEYS: [&str; 12] = [
     "access_key",
     "secret_key",
     "client_secret",
+    "access_token",
+    "refresh_token",
+    "auth_token",
+    "bearer_token",
+    "id_token",
+    "session_token",
+    "api_token",
 ];
 type Job = Map<String, Value>;
 
-const SECRET_SUFFIXES: [&str; 6] = [
-    "_token",
-    "_secret",
-    "_password",
-    "_api_key",
-    "_private_key",
-    "_access_key",
-];
+const SECRET_SUFFIXES: [&str; 5] = ["_secret", "_password", "_api_key", "_private_key", "_access_key"];
 
 /// Why a manifest could not be read as a JSON object.
 #[derive(Debug, Error)]
@@ -377,7 +377,6 @@ mod tests {
     #[test]
     fn secret_suffixes_are_dropped() {
         for key in [
-            "github_token",
             "db_secret",
             "root_password",
             "openai_api_key",
@@ -386,6 +385,28 @@ mod tests {
             "x-api-key",
         ] {
             assert!(is_secret(key), "{key} should be dropped");
+        }
+    }
+
+    #[test]
+    fn token_names_are_dropped_exactly() {
+        for key in [
+            "access_token",
+            "refresh_token",
+            "auth_token",
+            "bearer_token",
+            "id_token",
+            "session_token",
+            "api_token",
+        ] {
+            assert!(is_secret(key), "{key} should be dropped");
+        }
+    }
+
+    #[test]
+    fn token_words_in_prompts_and_counts_are_kept() {
+        for key in ["prompt_token", "max_tokens", "tokens_used", "keyframe"] {
+            assert!(!is_secret(key), "{key} should be kept");
         }
     }
 

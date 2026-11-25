@@ -58,10 +58,13 @@ An image with no match is imported without a generation record.
 ## Secrets
 
 A key named `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
-`authorization`, `cookie`, `private_key`, `access_key`, `secret_key` or
-`client_secret`, or ending with `_token`, `_secret`, `_password`, `_api_key`,
-`_private_key` or `_access_key`, anywhere in a manifest is dropped, at any
-depth, before anything is stored. The match ignores letter case and reads
+`authorization`, `cookie`, `private_key`, `access_key`, `secret_key`,
+`client_secret`, `access_token`, `refresh_token`, `auth_token`,
+`bearer_token`, `id_token`, `session_token` or `api_token`, or ending with
+`_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`, anywhere
+in a manifest is dropped, at any depth, before anything is stored. A key only
+ending with `_token` is kept, so `prompt_token`, `max_tokens` and
+`tokens_used` reach the metadata. The match ignores letter case and reads
 `-` as `_`, so `API-Key` is dropped too. The report lists each dropped key
 once under `dropped_secrets`.
 

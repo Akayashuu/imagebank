@@ -410,3 +410,62 @@ fn a_failing_export_leaves_the_target_as_it_was() {
         .count();
     assert_eq!(leftovers, 0);
 }
+
+#[cfg(unix)]
+#[test]
+fn an_export_folder_is_readable_by_its_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    let target = directory.path().join("out");
+    bank.export(&slug("enderbot"), &slug("2026-11-21-octopus-pet"), &target)
+        .unwrap();
+    let mode = fs::metadata(&target).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o700);
+}
+
+#[test]
+fn a_target_that_names_no_folder_is_refused_before_any_write() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    let empty = directory.path().join("empty");
+    fs::create_dir(&empty).unwrap();
+    for target in [empty.join("."), empty.join(".."), Path::new("/").to_owned()] {
+        assert!(matches!(
+            bank.export(&slug("enderbot"), &slug("2026-11-21-octopus-pet"), &target),
+            Err(BankError::Input(_))
+        ));
+    }
+    assert_eq!(fs::read_dir(&empty).unwrap().count(), 0);
+    let leftovers = fs::read_dir(&empty)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".imagebank-export")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn a_malformed_manifest_under_a_dry_run_counts_nothing_for_its_batch() {
+    let (directory, bank) = bank();
+    let root = directory.path().join("batches");
+    let batch = root.join("2026-11-21-broken");
+    fs::create_dir_all(batch.join("sources")).unwrap();
+    fs::write(batch.join("sources/concept.png"), png(8, 8, 1)).unwrap();
+    fs::write(batch.join("manifest.json"), "{ not json").unwrap();
+    let report = bank.import(&root, &import_options(true), &owner()).unwrap();
+    assert!(report.dry_run);
+    assert_eq!(report.added, 0);
+    assert_eq!(report.linked, 0);
+    assert_eq!(report.failures.len(), 1);
+    assert!(report.failures[0].path.ends_with("manifest.json"));
+}

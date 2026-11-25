@@ -37,7 +37,9 @@ The directory is created with mode `0700` on first use.
 files go first into a staging folder `.imagebank-export-*` beside the target,
 which is renamed to the target only once complete. A failed export removes
 the staging folder and leaves no target behind. The staging folder is
-created with mode `0700`, and the exported folder keeps that mode.
+created with mode `0700`, and the exported folder keeps that mode. A missing
+parent of the target is created with the default mode of the process (the
+umask applies), not `0700`: only the exported folder is private.
 
 ## SQLite
 

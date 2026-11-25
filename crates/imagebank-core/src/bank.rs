@@ -15,7 +15,7 @@ use crate::name::{Actor, Slug};
 
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
-const PRIVATE_DIR_MODE: u32 = 0o700;
+pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
 
 /// The image bank: every use case, whichever door it comes through.

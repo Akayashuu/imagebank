@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -7,7 +8,7 @@ use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 use crate::annotation::Annotation;
-use crate::bank::Bank;
+use crate::bank::{Bank, PRIVATE_DIR_MODE};
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
@@ -66,6 +67,7 @@ impl Bank {
         collection: &Slug,
         target: &Path,
     ) -> Result<ExportReport, BankError> {
+        ensure_names_a_folder(target)?;
         let summary = self
             .collections(project)?
             .into_iter()
@@ -135,6 +137,18 @@ impl Bank {
     }
 }
 
+fn ensure_names_a_folder(target: &Path) -> Result<(), BankError> {
+    let text = target.to_string_lossy();
+    let last = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    if matches!(last, "" | "." | "..") {
+        return Err(InvalidInput::ExportTargetUnnamed {
+            path: target.to_owned(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn ensure_empty(target: &Path) -> Result<(), BankError> {
     if !target.exists() {
         return Ok(());
@@ -157,6 +171,7 @@ fn staging_dir(target: &Path) -> Result<TempDir, BankError> {
     fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
     tempfile::Builder::new()
         .prefix(STAGING_PREFIX)
+        .permissions(fs::Permissions::from_mode(PRIVATE_DIR_MODE))
         .tempdir_in(parent)
         .map_err(BankError::io(FileAction::CreateDir, parent))
 }

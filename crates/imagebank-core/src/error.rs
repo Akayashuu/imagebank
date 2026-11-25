@@ -192,6 +192,12 @@ pub enum InvalidInput {
         /// The directory.
         path: PathBuf,
     },
+    /// An export target that names no folder of its own, so it cannot be replaced.
+    #[error("{} names no folder of its own, give the new directory's name", path.display())]
+    ExportTargetUnnamed {
+        /// The target as given.
+        path: PathBuf,
+    },
     /// A directory to import that holds no image.
     #[error("{} holds no image to import", path.display())]
     NothingToImport {
