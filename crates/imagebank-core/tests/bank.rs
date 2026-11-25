@@ -469,3 +469,31 @@ fn a_malformed_manifest_under_a_dry_run_counts_nothing_for_its_batch() {
     assert_eq!(report.failures.len(), 1);
     assert!(report.failures[0].path.ends_with("manifest.json"));
 }
+
+#[test]
+fn same_stem_images_of_one_batch_are_all_added_under_distinct_names() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let batch = incoming.join("pets");
+    fs::create_dir_all(&batch).unwrap();
+    fs::write(batch.join("casino.png"), png(8, 8, 30)).unwrap();
+    fs::write(batch.join("casino.jpg"), png(8, 8, 31)).unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((report.added, report.skipped, report.failures.len()), (2, 0, 0));
+    let query = SearchQuery {
+        project: Some(slug("enderbot")),
+        collection: Some(slug("pets")),
+        ..SearchQuery::default()
+    };
+    let mut names: Vec<String> = bank
+        .search(&query)
+        .unwrap()
+        .entries
+        .iter()
+        .map(|entry| entry.name.to_string())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["casino:jpg", "casino:png"]);
+    let again = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((again.added, again.skipped), (0, 2));
+}

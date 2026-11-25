@@ -23,8 +23,13 @@ batch. The collection name is the folder name normalized to a slug.
 An entry is named after its file stem (`casino_a` for
 `sources/concepts/casino_a.png`). When two images of one batch share a
 stem, both are named after their path inside the batch without its
-extension, `/` written as `:` (`sources:anim:north:frame_0`). The entry's
-`source_path` is the absolute path of the file it was read from.
+extension, `/` written as `:` (`sources:anim:north:frame_0`). When two
+images still share that name, which happens for `casino.png` and
+`casino.jpg` in one folder, both get their extension after a colon
+(`casino:png`, `casino:jpg`). If a name is still taken, the later image gets
+a counter (`casino:jpg:2`). Images are visited in sorted path order, so the
+names are the same on every run. No image is dropped for its name. The
+entry's `source_path` is the absolute path of the file it was read from.
 
 ## Linking an image to its job
 

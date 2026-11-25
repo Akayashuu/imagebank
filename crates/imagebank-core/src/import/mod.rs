@@ -232,25 +232,50 @@ fn image_names(directory: &Path) -> Vec<(String, Result<EntryName, InvalidName>)
         let count = stem_counts.entry(stem_of(path).to_owned()).or_default();
         *count = count.saturating_add(1);
     }
-    let mut seen = HashSet::new();
-    let mut named = Vec::with_capacity(relative_paths.len());
-    for path in relative_paths {
-        let stem = stem_of(&path);
-        let text = if stem_counts.get(stem).copied().unwrap_or_default() > 1 {
-            without_extension(&path).replace('/', ":")
-        } else {
-            stem.to_owned()
-        };
-        match text.parse::<EntryName>() {
-            Ok(name) => {
-                if seen.insert(name.clone()) {
-                    named.push((path, Ok(name)));
-                }
+    let bases: Vec<String> = relative_paths
+        .iter()
+        .map(|path| {
+            let stem = stem_of(path);
+            if stem_counts.get(stem).copied().unwrap_or_default() > 1 {
+                without_extension(path).replace('/', ":")
+            } else {
+                stem.to_owned()
             }
-            Err(error) => named.push((path, Err(error))),
-        }
+        })
+        .collect();
+    let mut base_counts: HashMap<&str, usize> = HashMap::new();
+    for base in &bases {
+        let count = base_counts.entry(base.as_str()).or_default();
+        *count = count.saturating_add(1);
+    }
+    let mut taken = HashSet::new();
+    let mut named = Vec::with_capacity(relative_paths.len());
+    for (path, base) in relative_paths.iter().zip(&bases) {
+        let text = if base_counts.get(base.as_str()).copied().unwrap_or_default() > 1 {
+            format!("{base}:{}", extension_of(path))
+        } else {
+            base.clone()
+        };
+        let text = unused_text(text, &taken);
+        taken.insert(text.clone());
+        named.push((path.clone(), text.parse::<EntryName>()));
     }
     named
+}
+
+fn unused_text(text: String, taken: &HashSet<String>) -> String {
+    let mut candidate = text.clone();
+    let mut counter: u64 = 2;
+    while taken.contains(&candidate) {
+        candidate = format!("{text}:{counter}");
+        counter = counter.saturating_add(1);
+    }
+    candidate
+}
+
+fn extension_of(path: &str) -> &str {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    file_name.rsplit_once('.').map_or("", |(_, extension)| extension)
 }
 
 fn slash_path(path: &Path) -> String {
