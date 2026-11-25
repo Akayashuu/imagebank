@@ -99,6 +99,8 @@ pub enum FileAction {
     List,
     /// Removing a file.
     Remove,
+    /// Opening or locking the bank's lock file.
+    Lock,
 }
 
 impl fmt::Display for FileAction {
@@ -109,6 +111,7 @@ impl fmt::Display for FileAction {
             Self::CreateDir => "create the directory",
             Self::List => "list",
             Self::Remove => "remove",
+            Self::Lock => "lock",
         })
     }
 }

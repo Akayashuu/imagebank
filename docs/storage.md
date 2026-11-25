@@ -30,6 +30,13 @@ The directory is created with mode `0700` on first use.
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed.
+- A file `gc.lock` in the data directory, created when the bank opens,
+  serialises collection against writes. Each add holds a shared lock from
+  the blob write until its catalog row is committed. `gc` holds the exclusive
+  lock for its whole run, including the read of the referenced hashes, so an
+  add in flight is never swept and a blob written by an add is never removed
+  before its row exists. The lock is an advisory `flock`, released when the
+  process ends.
 
 ## Export
 

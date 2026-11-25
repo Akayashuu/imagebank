@@ -16,6 +16,7 @@ use crate::name::{Actor, Slug};
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
+const GC_LOCK_FILE: &str = "gc.lock";
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
 
 /// The image bank: every use case, whichever door it comes through.
@@ -27,6 +28,32 @@ pub struct Bank {
     root: PathBuf,
     pub(crate) catalog: Catalog,
     pub(crate) blobs: BlobStore,
+}
+
+#[derive(Clone, Copy)]
+enum LockKind {
+    Shared,
+    Exclusive,
+}
+
+fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
+    let path = root.join(GC_LOCK_FILE);
+    fs::File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+        .map_err(BankError::io(FileAction::Lock, path))
+}
+
+fn lock_file(root: &Path, kind: LockKind) -> Result<fs::File, BankError> {
+    let file = open_lock_file(root)?;
+    let locked = match kind {
+        LockKind::Shared => file.lock_shared(),
+        LockKind::Exclusive => file.lock(),
+    };
+    locked.map_err(BankError::io(FileAction::Lock, root.join(GC_LOCK_FILE)))?;
+    Ok(file)
 }
 
 impl Bank {
@@ -44,6 +71,7 @@ impl Bank {
             .mode(PRIVATE_DIR_MODE)
             .create(&blob_root)
             .map_err(BankError::io(FileAction::CreateDir, &blob_root))?;
+        open_lock_file(&root)?;
         Ok(Self {
             catalog: Catalog::open(&root.join(INDEX_FILE))?,
             blobs: BlobStore::new(blob_root),
@@ -74,6 +102,7 @@ impl Bank {
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
     pub fn add(&self, bytes: &[u8], entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
         let image = ImageInfo::read(bytes)?;
+        let _writing = lock_file(&self.root, LockKind::Shared)?;
         self.blobs.put(&image, bytes)?;
         self.catalog.add_entry(entry, &image, actor)
     }
@@ -210,6 +239,7 @@ impl Bank {
     ///
     /// Returns [`BankError::Io`] when a file cannot be listed or removed.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
+        let _sweeping = lock_file(&self.root, LockKind::Exclusive)?;
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
     }
