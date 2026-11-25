@@ -43,15 +43,24 @@ fn an_added_image_comes_back_with_its_bytes_and_story() {
     assert_eq!(history.first().unwrap().field, JournalField::Added);
 }
 
+#[cfg(test)]
+fn blob_files(blobs: &Path) -> usize {
+    walkdir::WalkDir::new(blobs)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .count()
+}
+
 #[test]
 fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
-    let (_directory, bank) = bank();
+    let (directory, bank) = bank();
     let bytes = png(16, 16, 2);
     bank.add(&bytes, &new_entry("dice"), &owner()).unwrap();
     let again = bank.add(&bytes, &new_entry("dice"), &owner()).unwrap_err();
     assert!(matches!(again, BankError::Conflict { .. }));
     let copy = bank.add(&bytes, &new_entry("dice-copy"), &owner()).unwrap();
-    assert_eq!(bank.collect_garbage().unwrap().blobs_removed, 0);
+    assert_eq!(blob_files(&directory.path().join("data/blobs")), 1);
     assert_eq!(copy.image.bytes, u64::try_from(bytes.len()).unwrap());
 }
 
