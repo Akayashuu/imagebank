@@ -119,3 +119,15 @@ fn mistakes_are_answered_never_fatal() {
     assert_eq!(not_found, "entry 9 does not exist");
     assert_eq!(replies[5]["result"], json!({}));
 }
+
+#[test]
+fn a_null_id_is_an_invalid_request_answered_with_a_null_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[json!({"jsonrpc": "2.0", "id": null, "method": "ping"})],
+    );
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], Value::Null);
+    assert_eq!(replies[0]["error"]["code"], json!(-32_600));
+}
