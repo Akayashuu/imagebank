@@ -77,6 +77,14 @@ struct CallParams {
     arguments: Value,
 }
 
+fn encoding_error(error: serde_json::Error) -> McpError {
+    if error.is_io() {
+        McpError::Write(io::Error::from(error))
+    } else {
+        McpError::Encode(error)
+    }
+}
+
 impl McpServer {
     /// A session whose writes are journaled as `agent:unknown` until the client says its name.
     #[must_use]
@@ -97,8 +105,8 @@ impl McpServer {
                 continue;
             }
             if let Some(reply) = self.handle(&line) {
-                let text = serde_json::to_string(&reply).map_err(McpError::Encode)?;
-                writeln!(output, "{text}").map_err(McpError::Write)?;
+                serde_json::to_writer(&mut output, &reply).map_err(encoding_error)?;
+                writeln!(output).map_err(McpError::Write)?;
                 output.flush().map_err(McpError::Write)?;
             }
         }

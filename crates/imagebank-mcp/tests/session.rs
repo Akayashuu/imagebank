@@ -2,6 +2,8 @@
 
 use std::fs;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use imagebank_core::Bank;
 use imagebank_mcp::McpServer;
 use serde_json::{Value, json};
@@ -80,6 +82,10 @@ fn an_agent_adds_looks_at_and_reviews_an_image() {
     assert_eq!(list["result"]["tools"].as_array().unwrap().len(), 7);
     assert_eq!(text_of(added)["name"], "casino_a");
     assert_eq!(viewed["result"]["content"][1]["mimeType"], "image/png");
+    let shown = STANDARD
+        .decode(viewed["result"]["content"][1]["data"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(shown, png(1));
     assert_eq!(text_of(annotated)["status"], "keep");
     let rows = text_of(history);
     let actors: Vec<&str> = rows
