@@ -9,7 +9,8 @@ use crate::blob::{BlobStore, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
-use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES, UnsupportedImage};
+use crate::file::read_regular_file;
+use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::name::{Actor, Slug};
 
@@ -114,14 +115,7 @@ impl Bank {
     /// Returns [`BankError::Io`] when the file cannot be read and
     /// [`BankError::Image`] when it is too large.
     pub fn read_image_file(path: &Path) -> Result<Vec<u8>, BankError> {
-        let length = fs::metadata(path)
-            .map_err(BankError::io(FileAction::Read, path))?
-            .len();
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        if length > MAX_IMAGE_BYTES {
-            return Err(UnsupportedImage::TooLarge { bytes: length }.into());
-        }
-        fs::read(path).map_err(BankError::io(FileAction::Read, path))
+        read_regular_file(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
     }
 
     /// One entry in full.

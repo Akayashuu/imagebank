@@ -78,6 +78,10 @@ object is listed in `failures` with its path and the reason. That batch is
 skipped whole: its images are not imported and its collection is not
 described. Fix the manifest and import again.
 
+A manifest must be a regular file of at most 16 MiB (16777216 bytes) holding
+UTF-8 text. A pipe, a device or a larger file is refused with its path and the
+reason, the importer never waits on it and never reads it whole.
+
 An image whose name is longer than 200 characters, or holds a character a
 name cannot hold, is listed in `failures` and left out; the rest of its
 batch goes on.

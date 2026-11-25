@@ -24,6 +24,7 @@ mod catalog;
 mod entry;
 mod error;
 mod export;
+mod file;
 mod image;
 mod import;
 mod listing;

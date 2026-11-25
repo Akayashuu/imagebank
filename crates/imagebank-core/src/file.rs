@@ -1,0 +1,81 @@
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::Path;
+
+use crate::error::{BankError, FileAction, InvalidInput};
+
+pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
+    let listed = fs::metadata(path).map_err(BankError::io(FileAction::Read, path))?;
+    if !listed.is_file() {
+        return Err(not_regular(path));
+    }
+    let file = File::open(path).map_err(BankError::io(FileAction::Read, path))?;
+    let opened = file.metadata().map_err(BankError::io(FileAction::Read, path))?;
+    if !opened.is_file() {
+        return Err(not_regular(path));
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(BankError::io(FileAction::Read, path))?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
+        return Err(InvalidInput::FileTooLarge {
+            path: path.to_owned(),
+            limit,
+        }
+        .into());
+    }
+    Ok(bytes)
+}
+
+fn not_regular(path: &Path) -> BankError {
+    InvalidInput::NotARegularFile {
+        path: path.to_owned(),
+    }
+    .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_regular_file_is_read_whole_within_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("small.bin");
+        fs::write(&path, b"abcd").unwrap();
+        assert_eq!(read_regular_file(&path, 4).unwrap(), b"abcd");
+    }
+
+    #[test]
+    fn a_file_over_the_limit_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("large.bin");
+        fs::write(&path, b"abcde").unwrap();
+        assert!(matches!(
+            read_regular_file(&path, 4),
+            Err(BankError::Input(InvalidInput::FileTooLarge { limit: 4, .. }))
+        ));
+    }
+
+    #[test]
+    fn a_folder_is_not_a_regular_file() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            read_regular_file(directory.path(), 4),
+            Err(BankError::Input(InvalidInput::NotARegularFile { .. }))
+        ));
+    }
+
+    #[test]
+    fn a_missing_file_is_an_io_error_naming_the_read() {
+        let directory = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            read_regular_file(&directory.path().join("absent"), 4),
+            Err(BankError::Io {
+                action: FileAction::Read,
+                ..
+            })
+        ));
+    }
+}
