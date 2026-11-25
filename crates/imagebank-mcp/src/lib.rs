@@ -21,6 +21,7 @@
 
 mod call;
 mod catalogue;
+mod frame;
 mod rpc;
 
 use std::io::{self, BufRead, Write};
@@ -30,6 +31,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::frame::{Frame, MAX_MESSAGE_BYTES, read_frame};
 use crate::rpc::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError};
 
 const LATEST_PROTOCOL: &str = "2025-06-18";
@@ -90,23 +92,31 @@ impl McpServer {
     ///
     /// Returns [`McpError`] when reading, encoding or writing fails; a bad
     /// message is answered with a JSON-RPC error instead.
-    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> Result<(), McpError> {
-        for line in input.lines() {
-            let line = line.map_err(McpError::Read)?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(reply) = self.handle(&line) {
+    pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> Result<(), McpError> {
+        let mut line = Vec::new();
+        loop {
+            let reply = match read_frame(&mut input, &mut line).map_err(McpError::Read)? {
+                Frame::End => return Ok(()),
+                Frame::Overlong => Some(Reply::answer(
+                    Value::Null,
+                    Err(RpcError::new(
+                        INVALID_REQUEST,
+                        format!("a message holds at most {MAX_MESSAGE_BYTES} bytes"),
+                    )),
+                )),
+                Frame::Message if line.trim_ascii().is_empty() => None,
+                Frame::Message => self.handle(&line),
+            };
+            if let Some(reply) = reply {
                 let text = serde_json::to_string(&reply).map_err(McpError::Encode)?;
                 writeln!(output, "{text}").map_err(McpError::Write)?;
                 output.flush().map_err(McpError::Write)?;
             }
         }
-        Ok(())
     }
 
-    fn handle(&mut self, line: &str) -> Option<Reply> {
-        let request: Request = match serde_json::from_str::<Value>(line) {
+    fn handle(&mut self, line: &[u8]) -> Option<Reply> {
+        let request: Request = match serde_json::from_slice::<Value>(line) {
             Err(error) => {
                 return Some(Reply::answer(
                     Value::Null,

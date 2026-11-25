@@ -36,7 +36,17 @@ content item: the stored bytes in base64 with their MIME type, unchanged.
 
 A message without an `id` is a notification and gets no reply. A message
 whose `id` is `null` is an invalid request: it gets one reply with `id: null`
-and error code `-32600`. A line that is not JSON gets `-32700`.
+and error code `-32600`. A line that is not JSON, invalid UTF-8 included, gets
+`-32700` with `id: null`; the session goes on with the next line.
+
+Each message is one line of at most 1 MiB (1048576 bytes, not counting the
+newline). A longer line gets one reply, error code `-32600` with `id: null`,
+and the server discards the rest of it up to the next newline without keeping
+it in memory. The session goes on.
+
+Batches are not supported: a JSON array is answered with one `-32600` and
+`id: null`, as the MCP revision this server follows removed batching. Send
+each request as its own line.
 
 ## Local paths
 
