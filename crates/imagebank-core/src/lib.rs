@@ -30,7 +30,7 @@ mod listing;
 mod name;
 mod report;
 
-pub use annotation::{Annotation, AnnotationChange, Rating, Status};
+pub use annotation::{Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, Rating, Status};
 pub use bank::Bank;
 pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};

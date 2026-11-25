@@ -215,18 +215,18 @@ fn journal(
     at: Timestamp,
     changes: &[FieldChange],
 ) -> Result<(), BankError> {
+    let mut statement = transaction.prepare_cached(
+        "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
+    )?;
     for change in changes {
-        transaction.execute(
-            "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                id.get(),
-                to_millis(at),
-                actor.as_str(),
-                change.field.as_str(),
-                change.before,
-                change.after
-            ],
-        )?;
+        statement.execute(params![
+            id.get(),
+            to_millis(at),
+            actor.as_str(),
+            change.field.as_str(),
+            change.before,
+            change.after
+        ])?;
     }
     Ok(())
 }

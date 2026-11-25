@@ -164,13 +164,15 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::NotFound`] when no entry has that id.
+    /// Returns [`BankError::Input`] when the change moves more tags or a longer note than the bank
+    /// accepts, and [`BankError::NotFound`] when no entry has that id.
     pub fn annotate(
         &self,
         id: EntryId,
         change: &AnnotationChange,
         actor: &Actor,
     ) -> Result<Annotation, BankError> {
+        change.check_limits()?;
         self.catalog.annotate(id, change, actor)
     }
 
