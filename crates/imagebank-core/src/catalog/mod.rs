@@ -1,0 +1,91 @@
+mod read;
+mod row;
+mod write;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use jiff::Timestamp;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+
+use crate::error::BankError;
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const MIGRATIONS: [&str; 1] = [include_str!("../../migrations/0001_init.sql")];
+
+/// The SQLite index: one connection per operation, opened on demand.
+#[derive(Debug, Clone)]
+pub(crate) struct Catalog {
+    path: PathBuf,
+}
+
+impl Catalog {
+    pub(crate) fn open(path: &Path) -> Result<Self, BankError> {
+        let catalog = Self {
+            path: path.to_owned(),
+        };
+        let mut connection = catalog.connect()?;
+        migrate(&mut connection)?;
+        Ok(catalog)
+    }
+
+    fn connect(&self) -> Result<Connection, BankError> {
+        let connection = Connection::open(&self.path)?;
+        connection.busy_timeout(BUSY_TIMEOUT)?;
+        connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        connection.pragma_update(None, "foreign_keys", "ON")?;
+        Ok(connection)
+    }
+
+    pub(crate) fn read<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, BankError>,
+    ) -> Result<T, BankError> {
+        let connection = self.connect()?;
+        work(&connection)
+    }
+
+    pub(crate) fn write<T>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, BankError>,
+    ) -> Result<T, BankError> {
+        let mut connection = self.connect()?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let value = work(&transaction)?;
+        transaction.commit()?;
+        Ok(value)
+    }
+}
+
+fn migrate(connection: &mut Connection) -> Result<(), BankError> {
+    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    for (version, script) in (1_i64..).zip(MIGRATIONS) {
+        if version > current {
+            transaction.execute_batch(script)?;
+            transaction.pragma_update(None, "user_version", version)?;
+        }
+    }
+    transaction.commit()?;
+    Ok(())
+}
+
+pub(crate) fn now() -> Timestamp {
+    Timestamp::now()
+}
+
+pub(crate) fn to_millis(at: Timestamp) -> i64 {
+    at.as_millisecond()
+}
+
+pub(crate) fn from_millis(millis: i64) -> Result<Timestamp, BankError> {
+    Timestamp::from_millisecond(millis).map_err(BankError::corrupt)
+}
+
+pub(crate) fn id_of(
+    connection: &Connection,
+    sql: &str,
+    params: impl rusqlite::Params,
+) -> Result<Option<i64>, BankError> {
+    Ok(connection.query_row(sql, params, |row| row.get(0)).optional()?)
+}

@@ -1,0 +1,22 @@
+[package]
+name = "imagebank-mcp"
+version = "0.1.0"
+description = "Model Context Protocol server of the image bank, over stdio"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+imagebank-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

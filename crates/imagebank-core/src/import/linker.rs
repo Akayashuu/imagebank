@@ -1,0 +1,312 @@
+use serde_json::{Map, Value};
+
+use crate::entry::Generation;
+use crate::image::ImageFormat;
+use crate::name::Slug;
+
+const SECRET_KEYS: [&str; 6] = [
+    "secret",
+    "token",
+    "password",
+    "api_key",
+    "apikey",
+    "authorization",
+];
+type Job = Map<String, Value>;
+
+const SECRET_SUFFIXES: [&str; 3] = ["_token", "_secret", "_password"];
+
+/// How well a manifest object points at an image; a higher rank wins, then a longer reference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Name,
+    Folder,
+    FileName,
+    Path,
+}
+
+/// A batch manifest, read once, then asked for the job behind each image.
+#[derive(Debug)]
+pub(super) struct Manifest {
+    root: Map<String, Value>,
+    jobs: Vec<Map<String, Value>>,
+}
+
+impl Manifest {
+    pub(super) fn parse(text: &str) -> Option<Self> {
+        let Value::Object(root) = serde_json::from_str(text).ok()? else {
+            return None;
+        };
+        let mut jobs = Vec::new();
+        for value in root.values() {
+            collect_objects(value, &mut jobs);
+        }
+        Some(Self { root, jobs })
+    }
+
+    pub(super) fn purpose(&self) -> String {
+        first_text(&self.root, &["purpose", "subject"]).unwrap_or_default()
+    }
+
+    pub(super) fn metadata(&self, dropped: &mut Vec<String>) -> Map<String, Value> {
+        let mut metadata: Map<String, Value> = self
+            .root
+            .iter()
+            .filter(|(_, value)| !holds_objects(value))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        strip_secrets(&mut metadata, dropped);
+        metadata
+    }
+
+    pub(super) fn generation(
+        &self,
+        relative_path: &str,
+        generator: &Slug,
+        dropped: &mut Vec<String>,
+    ) -> Option<Generation> {
+        let job = self.job_for(relative_path)?;
+        let mut options = job.clone();
+        strip_secrets(&mut options, dropped);
+        let batch_model = self
+            .root
+            .get("api")
+            .and_then(Value::as_object)
+            .and_then(|api| first_text(api, &["model_name", "model"]))
+            .or_else(|| first_text(&self.root, &["model"]));
+        Some(Generation {
+            generator: generator.clone(),
+            model: first_text(job, &["model", "model_name"]).or(batch_model),
+            prompt: first_text(job, &["description", "prompt", "action"]),
+            negative: first_text(job, &["negative", "negative_description"]),
+            seed: job.get("seed").and_then(Value::as_i64),
+            size: ["size", "image_size", "output_size"]
+                .iter()
+                .find_map(|key| job.get(*key).and_then(pixel_size)),
+            options,
+        })
+    }
+
+    fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {
+        let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+        let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
+        let mut best: Option<((Rank, usize), &Job)> = None;
+        for job in &self.jobs {
+            if let Some(score) = score(job, relative_path, file_name, stem)
+                && best.is_none_or(|(held, _)| score > held)
+            {
+                best = Some((score, job));
+            }
+        }
+        best.map(|(_, job)| job)
+    }
+}
+
+fn collect_objects(value: &Value, into: &mut Vec<Map<String, Value>>) {
+    match value {
+        Value::Object(object) => {
+            into.push(object.clone());
+            for nested in object.values() {
+                collect_objects(nested, into);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_objects(item, into);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+fn holds_objects(value: &Value) -> bool {
+    value
+        .as_array()
+        .is_some_and(|items| items.iter().any(Value::is_object))
+}
+
+fn own_strings(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
+    job.values().flat_map(|value| match value {
+        Value::String(text) => vec![text.as_str()],
+        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
+    })
+}
+
+fn score(
+    job: &Map<String, Value>,
+    relative_path: &str,
+    file_name: &str,
+    stem: &str,
+) -> Option<(Rank, usize)> {
+    let mut best = None;
+    for reference in own_strings(job) {
+        let reference = reference.trim().trim_start_matches("./");
+        let found = if reference == relative_path || reference.ends_with(&format!("/{relative_path}")) {
+            Some(Rank::Path)
+        } else if reference == file_name || relative_path.ends_with(&format!("/{reference}")) {
+            Some(Rank::FileName)
+        } else if !ImageFormat::has_image_extension(reference) && contains_folder(relative_path, reference) {
+            Some(Rank::Folder)
+        } else {
+            None
+        };
+        if let Some(rank) = found {
+            best = best.max(Some((rank, reference.len())));
+        }
+    }
+    let named = job.get("name").and_then(Value::as_str) == Some(stem);
+    best.or_else(|| named.then_some((Rank::Name, stem.len())))
+}
+
+fn contains_folder(relative_path: &str, reference: &str) -> bool {
+    let folder = reference.trim_end_matches('/');
+    let Some((mut ancestor, _)) = relative_path.rsplit_once('/') else {
+        return false;
+    };
+    if folder.is_empty() {
+        return false;
+    }
+    loop {
+        if folder == ancestor || folder.ends_with(&format!("/{ancestor}")) {
+            return true;
+        }
+        match ancestor.rsplit_once('/') {
+            Some((parent, _)) => ancestor = parent,
+            None => return false,
+        }
+    }
+}
+
+fn first_text(object: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    keys.iter()
+        .find_map(|key| object.get(*key).and_then(Value::as_str))
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}
+
+fn pixel_size(value: &Value) -> Option<u32> {
+    match value {
+        Value::Number(number) => number.as_u64().and_then(|size| u32::try_from(size).ok()),
+        Value::Object(object) => object.get("width").and_then(pixel_size),
+        Value::String(text) => text
+            .split(['x', 'X'])
+            .next()
+            .and_then(|width| width.trim().parse().ok()),
+        Value::Null | Value::Bool(_) | Value::Array(_) => None,
+    }
+}
+
+fn is_secret(key: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    SECRET_KEYS.contains(&lower.as_str()) || SECRET_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+}
+
+fn strip_secrets(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
+    let secret_keys: Vec<String> = object.keys().filter(|key| is_secret(key)).cloned().collect();
+    for key in secret_keys {
+        object.remove(&key);
+        dropped.push(key);
+    }
+    for value in object.values_mut() {
+        strip_nested(value, dropped);
+    }
+}
+
+fn strip_nested(value: &mut Value, dropped: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => strip_secrets(object, dropped),
+        Value::Array(items) => {
+            for item in items {
+                strip_nested(item, dropped);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manifest(text: &str) -> Manifest {
+        Manifest::parse(text).unwrap()
+    }
+
+    fn pixellab() -> Slug {
+        "pixellab".parse().unwrap()
+    }
+
+    #[test]
+    fn an_exact_path_wins_over_a_name_match() {
+        let batch = manifest(
+            r#"{"api":{"model_name":"generate_image_new"},"jobs":[
+                {"name":"casino_a","description":"wrong one","seed":1},
+                {"name":"other","description":"purple dice pet","seed":11,"size":256,
+                 "output":"sources/concepts/casino_a.png"}]}"#,
+        );
+        let generation = batch
+            .generation("sources/concepts/casino_a.png", &pixellab(), &mut Vec::new())
+            .unwrap();
+        assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
+        assert_eq!(generation.seed, Some(11));
+        assert_eq!(generation.size, Some(256));
+        assert_eq!(generation.model.as_deref(), Some("generate_image_new"));
+    }
+
+    #[test]
+    fn frames_link_to_the_job_owning_their_folder() {
+        let batch = manifest(
+            r#"{"steps":[{"jobs":[
+                {"name":"walk","description":"walk cycle","output":"sources/anim"},
+                {"name":"walk_north","description":"north walk","output":"sources/anim/north"}]}]}"#,
+        );
+        let generation = batch
+            .generation("sources/anim/north/frame_0.png", &pixellab(), &mut Vec::new())
+            .unwrap();
+        assert_eq!(generation.prompt.as_deref(), Some("north walk"));
+    }
+
+    #[test]
+    fn an_animation_job_gives_its_action_as_prompt() {
+        let batch = manifest(
+            r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
+        );
+        let generation = batch
+            .generation("sources/animations/eating/f000.png", &pixellab(), &mut Vec::new())
+            .unwrap();
+        assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
+    }
+
+    #[test]
+    fn a_job_named_after_the_stem_is_the_last_resort() {
+        let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
+        let generation = batch
+            .generation("out/hero.png", &pixellab(), &mut Vec::new())
+            .unwrap();
+        assert_eq!(generation.prompt.as_deref(), Some("a knight"));
+        assert!(
+            batch
+                .generation("out/villain.png", &pixellab(), &mut Vec::new())
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn secrets_never_reach_options_or_metadata() {
+        let batch = manifest(
+            r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
+                "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
+        );
+        let mut dropped = Vec::new();
+        let generation = batch.generation("hero.png", &pixellab(), &mut dropped).unwrap();
+        let metadata = batch.metadata(&mut dropped);
+        assert!(!Value::Object(generation.options).to_string().contains("password"));
+        assert!(!Value::Object(metadata.clone()).to_string().contains("api_key"));
+        assert!(!metadata.contains_key("jobs"));
+        assert!(metadata.contains_key("api"));
+        assert_eq!(batch.purpose(), "pets");
+        assert_eq!(dropped, ["password", "api_key", "token"]);
+    }
+}

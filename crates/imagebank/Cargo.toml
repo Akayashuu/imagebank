@@ -1,0 +1,24 @@
+[package]
+name = "imagebank"
+version = "0.1.0"
+description = "Image bank for generated art: command line, HTTP API and MCP server"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+clap.workspace = true
+imagebank-core.workspace = true
+imagebank-mcp.workspace = true
+imagebank-server.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

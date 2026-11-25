@@ -1,0 +1,166 @@
+use std::collections::HashSet;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::Serialize;
+use tempfile::NamedTempFile;
+
+use crate::error::{BankError, FileAction};
+use crate::image::{ImageFormat, ImageHash, ImageInfo};
+
+const TEMP_PREFIX: &str = ".tmp";
+
+/// Immutable image files named by their SHA-256, under `<data>/blobs`.
+#[derive(Debug, Clone)]
+pub(crate) struct BlobStore {
+    root: PathBuf,
+}
+
+/// What a garbage collection removed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct GcReport {
+    /// Blobs no image row referred to.
+    pub blobs_removed: u64,
+    /// Temporary files left by an interrupted write.
+    pub temp_files_removed: u64,
+    /// Bytes freed.
+    pub bytes_freed: u64,
+}
+
+impl BlobStore {
+    pub(crate) fn new(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    pub(crate) fn path(&self, hash: &ImageHash, format: ImageFormat) -> PathBuf {
+        self.root
+            .join(hash.shard())
+            .join(format!("{hash}.{}", format.extension()))
+    }
+
+    pub(crate) fn put(&self, info: &ImageInfo, bytes: &[u8]) -> Result<PathBuf, BankError> {
+        let path = self.path(&info.hash, info.format);
+        if path.is_file() {
+            return Ok(path);
+        }
+        let shard = self.root.join(info.hash.shard());
+        fs::create_dir_all(&shard).map_err(BankError::io(FileAction::CreateDir, &shard))?;
+        let mut temp = tempfile::Builder::new()
+            .prefix(TEMP_PREFIX)
+            .tempfile_in(&shard)
+            .map_err(BankError::io(FileAction::Write, &shard))?;
+        write_synced(&mut temp, bytes).map_err(BankError::io(FileAction::Write, temp.path()))?;
+        temp.persist(&path)
+            .map_err(|failure| BankError::io(FileAction::Write, &path)(failure.error))?;
+        Ok(path)
+    }
+
+    pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
+        let path = self.path(hash, format);
+        fs::read(&path).map_err(BankError::io(FileAction::Read, path))
+    }
+
+    pub(crate) fn collect_garbage(
+        &self,
+        referenced: &HashSet<String>,
+        min_age: Duration,
+    ) -> Result<GcReport, BankError> {
+        let mut report = GcReport::default();
+        if !self.root.is_dir() {
+            return Ok(report);
+        }
+        for shard in list(&self.root)? {
+            if shard.is_dir() {
+                for file in list(&shard)? {
+                    Self::collect_file(&file, referenced, min_age, &mut report)?;
+                }
+            }
+        }
+        Ok(report)
+    }
+
+    fn collect_file(
+        file: &Path,
+        referenced: &HashSet<String>,
+        min_age: Duration,
+        report: &mut GcReport,
+    ) -> Result<(), BankError> {
+        let name = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default();
+        let is_temp = name.starts_with(TEMP_PREFIX);
+        let stem = name.split('.').next().unwrap_or_default();
+        let removable = (is_temp || !referenced.contains(stem)) && is_older_than(file, min_age);
+        if !removable {
+            return Ok(());
+        }
+        let size = fs::metadata(file).map_or(0, |metadata| metadata.len());
+        fs::remove_file(file).map_err(BankError::io(FileAction::Remove, file))?;
+        report.bytes_freed = report.bytes_freed.saturating_add(size);
+        if is_temp {
+            report.temp_files_removed = report.temp_files_removed.saturating_add(1);
+        } else {
+            report.blobs_removed = report.blobs_removed.saturating_add(1);
+        }
+        Ok(())
+    }
+}
+
+fn write_synced(temp: &mut NamedTempFile, bytes: &[u8]) -> io::Result<()> {
+    temp.write_all(bytes)?;
+    temp.as_file().sync_all()
+}
+
+fn is_older_than(file: &Path, min_age: Duration) -> bool {
+    fs::metadata(file)
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
+        .is_some_and(|age| age >= min_age)
+}
+
+fn list(directory: &Path) -> Result<Vec<PathBuf>, BankError> {
+    let entries = fs::read_dir(directory).map_err(BankError::io(FileAction::List, directory))?;
+    entries
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()
+        .map_err(BankError::io(FileAction::List, directory))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::fixture;
+
+    #[test]
+    fn the_same_bytes_are_written_once_and_read_back() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(directory.path().join("blobs"));
+        let bytes = fixture::png(8, 8, 1);
+        let info = ImageInfo::read(&bytes).unwrap();
+        let first = store.put(&info, &bytes).unwrap();
+        let second = store.put(&info, &bytes).unwrap();
+        assert_eq!(first, second);
+        assert_eq!(store.read(&info.hash, info.format).unwrap(), bytes);
+    }
+
+    #[test]
+    fn garbage_collection_keeps_referenced_blobs_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(directory.path().join("blobs"));
+        let kept = fixture::png(8, 8, 1);
+        let dropped = fixture::png(8, 8, 2);
+        let kept_info = ImageInfo::read(&kept).unwrap();
+        let dropped_info = ImageInfo::read(&dropped).unwrap();
+        store.put(&kept_info, &kept).unwrap();
+        store.put(&dropped_info, &dropped).unwrap();
+        let referenced = HashSet::from([kept_info.hash.to_string()]);
+        let report = store.collect_garbage(&referenced, Duration::ZERO).unwrap();
+        assert_eq!(report.blobs_removed, 1);
+        assert!(store.path(&kept_info.hash, kept_info.format).is_file());
+        assert!(!store.path(&dropped_info.hash, dropped_info.format).exists());
+    }
+}

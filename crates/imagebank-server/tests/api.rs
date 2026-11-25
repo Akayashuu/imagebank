@@ -1,0 +1,183 @@
+//! The API through its router, request by request.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::{self, Body};
+use axum::http::{Method, Request, StatusCode};
+use imagebank_core::Bank;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const BOUNDARY: &str = "imagebank-test-boundary";
+
+#[cfg(test)]
+fn png(salt: u8) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+    bytes.extend_from_slice(&[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+    bytes
+}
+
+#[cfg(test)]
+fn app() -> (TempDir, Router) {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path()).unwrap();
+    (directory, imagebank_server::router(Arc::new(bank)))
+}
+
+#[cfg(test)]
+fn multipart(image: &[u8], file_name: &str, entry: &Value) -> Body {
+    let mut body = format!(
+        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n\
+         --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{file_name}\"\r\n\
+         Content-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend_from_slice(image);
+    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    Body::from(body)
+}
+
+#[cfg(test)]
+async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Vec<u8>) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, bytes.to_vec())
+}
+
+#[cfg(test)]
+async fn error_of(app: &Router, request: Request<Body>) -> (StatusCode, String) {
+    let (status, body) = json_of(app, request).await;
+    (
+        status,
+        body["error"]["code"].as_str().unwrap_or_default().to_owned(),
+    )
+}
+
+#[cfg(test)]
+async fn json_of(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
+    let (status, bytes) = send(app, request).await;
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[cfg(test)]
+fn get(uri: &str) -> Request<Body> {
+    Request::get(uri).body(Body::empty()).unwrap()
+}
+
+#[cfg(test)]
+fn upload(image: &[u8], file_name: &str, entry: &Value) -> Request<Body> {
+    Request::post("/v1/entries")
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .header("x-imagebank-actor", "agent:test")
+        .body(multipart(image, file_name, entry))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn health_answers_ok() {
+    let (_directory, app) = app();
+    let (status, body) = json_of(&app, get("/v1/health")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["status"], "ok");
+}
+
+#[tokio::test]
+async fn an_upload_is_found_served_annotated_and_journaled() {
+    let (_directory, app) = app();
+    let entry = json!({
+        "project": "enderbot",
+        "collection": "pets",
+        "generation": {"generator": "pixellab", "prompt": "purple dice", "seed": 11},
+        "annotation": {"tags_add": ["casino"]}
+    });
+    let (added_status, added) = json_of(&app, upload(&png(1), "casino_a.png", &entry)).await;
+    assert_eq!(added_status, StatusCode::CREATED);
+    assert_eq!(added["name"], "casino_a");
+    let id = added["id"].as_i64().unwrap();
+    let hash = added["image"]["hash"].as_str().unwrap();
+
+    let (served_status, bytes) = send(&app, get(&format!("/v1/images/{hash}"))).await;
+    assert_eq!(served_status, StatusCode::OK);
+    assert_eq!(bytes, png(1));
+
+    let (_, page) = json_of(&app, get("/v1/entries?tag=casino&text=DICE&project=enderbot")).await;
+    assert_eq!(page["total"], 1);
+
+    let change = Request::builder()
+        .method(Method::PATCH)
+        .uri(format!("/v1/entries/{id}/annotation"))
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"status": "keep", "rating": 5}).to_string()))
+        .unwrap();
+    let (annotated_status, annotation) = json_of(&app, change).await;
+    assert_eq!(annotated_status, StatusCode::OK);
+    assert_eq!(annotation["status"], "keep");
+
+    let (_, history) = json_of(&app, get(&format!("/v1/entries/{id}/history"))).await;
+    let actors: Vec<&str> = history
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["actor"].as_str().unwrap())
+        .collect();
+    assert_eq!(actors, ["agent:test", "agent:test", "api", "api"]);
+}
+
+#[tokio::test]
+async fn errors_carry_their_code() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    assert_eq!(
+        error_of(&app, upload(b"not an image", "x.png", &entry)).await,
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image".to_owned())
+    );
+    json_of(&app, upload(&png(2), "a.png", &entry)).await;
+    assert_eq!(
+        error_of(&app, upload(&png(3), "a.png", &entry)).await,
+        (StatusCode::CONFLICT, "conflict".to_owned())
+    );
+    assert_eq!(
+        error_of(&app, get("/v1/entries/99")).await,
+        (StatusCode::NOT_FOUND, "not_found".to_owned())
+    );
+    assert_eq!(
+        error_of(&app, get("/v1/entries?colour=red")).await,
+        (StatusCode::BAD_REQUEST, "invalid".to_owned())
+    );
+    assert_eq!(
+        error_of(&app, get("/v1/entries?collection=pets")).await,
+        (StatusCode::BAD_REQUEST, "invalid".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn creating_a_project_twice_answers_created_then_ok() {
+    let (_directory, app) = app();
+    let create = || {
+        Request::post("/v1/projects")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"name": "shangdi"}).to_string()))
+            .unwrap()
+    };
+    assert_eq!(json_of(&app, create()).await.0, StatusCode::CREATED);
+    assert_eq!(json_of(&app, create()).await.0, StatusCode::OK);
+    let (_, collections) = json_of(&app, get("/v1/projects/shangdi/collections")).await;
+    assert_eq!(collections, json!([]));
+}
+
+#[tokio::test]
+async fn a_public_address_is_refused() {
+    let address = "0.0.0.0:7420".parse().unwrap();
+    let refused = imagebank_server::bind(address).await.unwrap_err();
+    assert!(matches!(
+        refused,
+        imagebank_server::ServeError::NotLoopback { .. }
+    ));
+}

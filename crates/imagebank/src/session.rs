@@ -1,0 +1,148 @@
+use std::io::{self, Write};
+use std::path::Path;
+
+use imagebank_core::{
+    Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, InvalidInput, NewEntry, Origin,
+    SearchQuery,
+};
+use imagebank_mcp::McpServer;
+use serde_json::{Map, Value};
+
+use crate::cli::{AddArgs, AnnotationArgs, Command, GenerationArgs, SearchArgs};
+use crate::failure::Failure;
+use crate::output::Output;
+use crate::serve;
+
+/// One command run against an open bank.
+pub(crate) struct Session<Sink> {
+    bank: Bank,
+    actor: Actor,
+    output: Output<Sink>,
+}
+
+impl<Sink: Write> Session<Sink> {
+    pub(crate) const fn new(bank: Bank, actor: Actor, output: Output<Sink>) -> Self {
+        Self { bank, actor, output }
+    }
+
+    pub(crate) fn run(mut self, command: Command) -> Result<(), Failure> {
+        match command {
+            Command::Projects => self.output.show(&self.bank.projects()?),
+            Command::Collections { project } => self.output.show(&self.bank.collections(&project)?),
+            Command::Add(args) => self.add(args),
+            Command::Search(args) => self.output.show(&self.bank.search(&search_query(args))?),
+            Command::Show { id } => self.output.show(&self.bank.get(id)?),
+            Command::Annotate {
+                id,
+                annotation,
+                untags,
+            } => {
+                let mut change = annotation_change(annotation);
+                change.tags_remove = untags;
+                self.output.show(&self.bank.annotate(id, &change, &self.actor)?)
+            }
+            Command::History { id } => self.output.show(&self.bank.history(id)?),
+            Command::Import {
+                directory,
+                project,
+                generator,
+                dry_run,
+            } => {
+                let options = ImportOptions {
+                    project,
+                    generator,
+                    dry_run,
+                };
+                self.output
+                    .show(&self.bank.import(&directory, &options, &self.actor)?)
+            }
+            Command::Export {
+                project,
+                collection,
+                directory,
+            } => self
+                .output
+                .show(&self.bank.export(&project, &collection, &directory)?),
+            Command::Gc => self.output.show(&self.bank.collect_garbage()?),
+            Command::Serve { listen } => serve::run(self.bank, listen),
+            Command::Mcp => Ok(McpServer::new(self.bank).run(io::stdin().lock(), io::stdout().lock())?),
+        }
+    }
+
+    fn add(&mut self, args: AddArgs) -> Result<(), Failure> {
+        let bytes = Bank::read_image_file(&args.file)?;
+        let name = match args.name {
+            Some(name) => name,
+            None => NewEntry::name_from_file(&file_name_of(&args.file)).map_err(BankError::from)?,
+        };
+        let entry = NewEntry {
+            project: args.project,
+            collection: args.collection,
+            name,
+            origin: Origin::Uploaded,
+            source_path: Some(args.file.display().to_string()),
+            generation: generation(args.generation)?,
+            annotation: annotation_change(args.annotation),
+        };
+        self.output.show(&self.bank.add(&bytes, &entry, &self.actor)?)
+    }
+}
+
+fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
+    let Some(generator) = args.generator else {
+        return Ok(None);
+    };
+    let options = match args.options {
+        Some(text) => json_object(&text)?,
+        None => Map::new(),
+    };
+    Ok(Some(Generation {
+        model: args.model,
+        prompt: args.prompt,
+        negative: args.negative,
+        seed: args.seed,
+        size: args.size,
+        options,
+        ..Generation::by(generator)
+    }))
+}
+
+fn json_object(text: &str) -> Result<Map<String, Value>, Failure> {
+    match serde_json::from_str(text).map_err(Failure::Options)? {
+        Value::Object(object) => Ok(object),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            Err(BankError::from(InvalidInput::NotAnObject { what: "--options" }).into())
+        }
+    }
+}
+
+fn annotation_change(args: AnnotationArgs) -> AnnotationChange {
+    AnnotationChange {
+        status: args.status,
+        rating: args.rating,
+        note: args.note,
+        tags_add: args.tags,
+        tags_remove: Vec::new(),
+    }
+}
+
+fn search_query(args: SearchArgs) -> SearchQuery {
+    SearchQuery {
+        project: args.project,
+        collection: args.collection,
+        statuses: args.status,
+        tags: args.tags,
+        min_rating: args.min_rating,
+        generator: args.generator,
+        seed: args.seed,
+        text: args.text,
+        limit: args.limit,
+        offset: args.offset,
+    }
+}
+
+fn file_name_of(path: &Path) -> String {
+    path.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}

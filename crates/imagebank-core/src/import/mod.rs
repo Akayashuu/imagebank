@@ -1,0 +1,249 @@
+mod linker;
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+
+use serde::Serialize;
+use walkdir::WalkDir;
+
+use self::linker::Manifest;
+use crate::annotation::AnnotationChange;
+use crate::bank::Bank;
+use crate::entry::{NewEntry, Origin};
+use crate::error::{BankError, FileAction, InvalidInput};
+use crate::image::ImageFormat;
+use crate::name::{Actor, EntryName, Slug};
+
+const MANIFEST_FILE: &str = "manifest.json";
+
+/// What an import does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportOptions {
+    /// The project every batch goes into.
+    pub project: Slug,
+    /// The generator recorded for linked images.
+    pub generator: Slug,
+    /// Report what would be added, change nothing.
+    pub dry_run: bool,
+}
+
+/// What an import did, or would do on a dry run.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ImportReport {
+    /// Whether nothing was written.
+    pub dry_run: bool,
+    /// Batches seen, one collection each.
+    pub collections: u64,
+    /// Images added, or that would be.
+    pub added: u64,
+    /// Added images linked to a job of their manifest.
+    pub linked: u64,
+    /// Images already in their collection under the same name.
+    pub skipped: u64,
+    /// Files that look like images but are not.
+    pub failures: Vec<ImportFailure>,
+    /// Keys dropped because they look like secrets.
+    pub dropped_secrets: Vec<String>,
+}
+
+/// A file the import could not take.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImportFailure {
+    /// The file.
+    pub path: PathBuf,
+    /// Why.
+    pub reason: String,
+}
+
+struct Batch {
+    directory: PathBuf,
+    collection: Slug,
+}
+
+impl Bank {
+    /// Imports a folder of generation batches; the folder is only read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Input`] when the folder holds no image, and
+    /// [`BankError::Io`] or [`BankError::Database`] when reading or writing
+    /// fails. A file that is not a valid image is reported, not fatal.
+    pub fn import(
+        &self,
+        root: &Path,
+        options: &ImportOptions,
+        actor: &Actor,
+    ) -> Result<ImportReport, BankError> {
+        let batches = discover(root)?;
+        if batches.is_empty() {
+            return Err(InvalidInput::NothingToImport {
+                path: root.to_owned(),
+            }
+            .into());
+        }
+        let mut report = ImportReport {
+            dry_run: options.dry_run,
+            ..ImportReport::default()
+        };
+        for batch in batches {
+            self.import_batch(&batch, options, actor, &mut report)?;
+            report.collections = report.collections.saturating_add(1);
+        }
+        Ok(report)
+    }
+
+    fn import_batch(
+        &self,
+        batch: &Batch,
+        options: &ImportOptions,
+        actor: &Actor,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        let manifest_path = batch.directory.join(MANIFEST_FILE);
+        let manifest = fs::read_to_string(&manifest_path)
+            .ok()
+            .and_then(|text| Manifest::parse(&text));
+        let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
+        if let Some(manifest) = &manifest
+            && !options.dry_run
+        {
+            let metadata = manifest.metadata(&mut report.dropped_secrets);
+            self.catalog.describe_collection(
+                &options.project,
+                &batch.collection,
+                &manifest.purpose(),
+                &metadata,
+            )?;
+        }
+        for (relative_path, name) in image_names(&batch.directory)? {
+            if existing.contains(name.as_str()) {
+                report.skipped = report.skipped.saturating_add(1);
+                continue;
+            }
+            let generation = manifest.as_ref().and_then(|manifest| {
+                manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
+            });
+            if generation.is_some() {
+                report.linked = report.linked.saturating_add(1);
+            }
+            report.added = report.added.saturating_add(1);
+            if options.dry_run {
+                continue;
+            }
+            let path = batch.directory.join(&relative_path);
+            let entry = NewEntry {
+                project: options.project.clone(),
+                collection: batch.collection.clone(),
+                name,
+                origin: Origin::Imported,
+                source_path: Some(path.display().to_string()),
+                generation,
+                annotation: AnnotationChange::default(),
+            };
+            let added = Self::read_image_file(&path).and_then(|bytes| self.add(&bytes, &entry, actor));
+            if let Err(BankError::Image(refused)) = added {
+                report.added = report.added.saturating_sub(1);
+                report.failures.push(ImportFailure {
+                    path,
+                    reason: refused.to_string(),
+                });
+            } else {
+                added?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn discover(root: &Path) -> Result<Vec<Batch>, BankError> {
+    if root.join(MANIFEST_FILE).is_file() {
+        return Ok(vec![batch_of(root)?]);
+    }
+    let listing = fs::read_dir(root).map_err(BankError::io(FileAction::List, root))?;
+    let mut directories = Vec::new();
+    for entry in listing {
+        let path = entry.map_err(BankError::io(FileAction::List, root))?.path();
+        if path.is_dir() && holds_images(&path) {
+            directories.push(path);
+        }
+    }
+    directories.sort();
+    if directories.is_empty() && holds_images(root) {
+        directories.push(root.to_owned());
+    }
+    directories.iter().map(|directory| batch_of(directory)).collect()
+}
+
+fn batch_of(directory: &Path) -> Result<Batch, BankError> {
+    let canonical = directory
+        .canonicalize()
+        .map_err(BankError::io(FileAction::Read, directory))?;
+    let folder_name = canonical
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Batch {
+        collection: Slug::normalize(&folder_name)?,
+        directory: canonical,
+    })
+}
+
+fn image_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
+    WalkDir::new(directory)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .filter(|entry| ImageFormat::has_image_extension(&entry.file_name().to_string_lossy()))
+        .map(walkdir::DirEntry::into_path)
+}
+
+fn holds_images(directory: &Path) -> bool {
+    image_files(directory).next().is_some()
+}
+
+fn image_names(directory: &Path) -> Result<Vec<(String, EntryName)>, BankError> {
+    let relative_paths: Vec<String> = image_files(directory)
+        .filter_map(|path| path.strip_prefix(directory).ok().map(slash_path))
+        .collect();
+    let mut stem_counts: HashMap<String, usize> = HashMap::new();
+    for path in &relative_paths {
+        let count = stem_counts.entry(stem_of(path).to_owned()).or_default();
+        *count = count.saturating_add(1);
+    }
+    let mut seen = HashSet::new();
+    let mut named = Vec::with_capacity(relative_paths.len());
+    for path in relative_paths {
+        let stem = stem_of(&path);
+        let text = if stem_counts.get(stem).copied().unwrap_or_default() > 1 {
+            without_extension(&path).replace('/', ":")
+        } else {
+            stem.to_owned()
+        };
+        let name: EntryName = text.parse()?;
+        if seen.insert(name.clone()) {
+            named.push((path, name));
+        }
+    }
+    Ok(named)
+}
+
+fn slash_path(path: &Path) -> String {
+    path.components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn without_extension(path: &str) -> &str {
+    path.rsplit_once('.').map_or(path, |(rest, _)| rest)
+}
+
+fn stem_of(path: &str) -> &str {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    without_extension(file_name)
+}

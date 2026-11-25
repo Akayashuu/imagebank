@@ -1,0 +1,45 @@
+# MCP server
+
+`imagebank mcp` is a Model Context Protocol server over stdio. An agent's
+client spawns it; it reads and writes the bank directly through the library,
+so no `imagebank serve` needs to run.
+
+```json
+{
+  "mcpServers": {
+    "imagebank": {"command": "imagebank", "args": ["mcp"]}
+  }
+}
+```
+
+The actor of every write is `agent:` followed by the client's
+`clientInfo.name` from its `initialize` call, normalized to a slug
+(`Claude Code` becomes `agent:claude-code`), and `agent:unknown` when the
+client sends no usable name.
+
+## Tools
+
+| Tool | Does |
+|---|---|
+| `bank_projects` | lists projects with their collections and entry counts |
+| `bank_search` | finds entries; same filters as the HTTP search |
+| `bank_get` | one entry with its generation and annotation; `view: true` also returns the image itself so the agent can look at it |
+| `bank_add` | adds a local image file with its generation parameters and an optional first annotation |
+| `bank_annotate` | changes status, rating, note, tags of one entry |
+| `bank_history` | the journal of one entry |
+| `bank_import` | imports a folder of generation batches ([import.md](import.md)) |
+
+Results are JSON text content. `bank_get` with `view: true` adds an `image`
+content item: the stored bytes in base64 with their MIME type, unchanged.
+
+## Guidance for agents
+
+The tool descriptions carry the rules an agent needs:
+
+- Search before adding: `bank_search` with the prompt words and the seed
+  tells whether the image is already there.
+- Always pass the generation parameters to `bank_add`; an image without its
+  prompt and seed cannot be made again.
+- Prefer `maybe` over `reject` when unsure, and say why in the note.
+- Never set `keep` on an image nobody has looked at: call `bank_get` with
+  `view: true` first.

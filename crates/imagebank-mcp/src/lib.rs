@@ -1,0 +1,192 @@
+//! The Model Context Protocol server of the image bank, so agents can search, add and review images.
+//!
+//! It speaks JSON-RPC 2.0, one message per line, over any reader and writer;
+//! the `imagebank mcp` command wires it to stdin and stdout. It calls
+//! [`imagebank_core::Bank`] directly, so no HTTP server needs to run.
+//!
+//! ```
+//! use imagebank_core::Bank;
+//! use imagebank_mcp::McpServer;
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let directory = tempfile::tempdir()?;
+//! let mut server = McpServer::new(Bank::open(directory.path())?);
+//! let input = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+//! let mut output = Vec::new();
+//! server.run(&input[..], &mut output)?;
+//! assert_eq!(String::from_utf8(output)?, "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n");
+//! # Ok(())
+//! # }
+//! ```
+
+mod call;
+mod catalogue;
+mod rpc;
+
+use std::io::{self, BufRead, Write};
+
+use imagebank_core::{Actor, Bank, BankError, Slug};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use thiserror::Error;
+
+use crate::rpc::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError};
+
+const LATEST_PROTOCOL: &str = "2025-06-18";
+const PROTOCOL_VERSIONS: [&str; 3] = [LATEST_PROTOCOL, "2025-03-26", "2024-11-05"];
+const UNKNOWN_CLIENT: &str = "agent:unknown";
+
+/// Why the server stopped before its input ended.
+#[derive(Debug, Error)]
+pub enum McpError {
+    /// The input could not be read.
+    #[error("cannot read the client's messages")]
+    Read(#[source] io::Error),
+    /// A reply could not be written.
+    #[error("cannot write to the client")]
+    Write(#[source] io::Error),
+    /// A reply could not be encoded.
+    #[error("cannot encode a reply")]
+    Encode(#[source] serde_json::Error),
+}
+
+/// One MCP session over a bank.
+#[derive(Debug)]
+pub struct McpServer {
+    bank: Bank,
+    client: Option<Actor>,
+}
+
+#[derive(Debug, Deserialize)]
+struct InitializeParams {
+    #[serde(rename = "protocolVersion")]
+    protocol_version: Option<String>,
+    #[serde(rename = "clientInfo")]
+    client_info: Option<ClientInfo>,
+}
+
+#[derive(Debug, Deserialize)]
+struct ClientInfo {
+    name: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct CallParams {
+    name: String,
+    #[serde(default)]
+    arguments: Value,
+}
+
+impl McpServer {
+    /// A session whose writes are journaled as `agent:unknown` until the client says its name.
+    #[must_use]
+    pub const fn new(bank: Bank) -> Self {
+        Self { bank, client: None }
+    }
+
+    /// Answers every message of `input` on `output` until the input ends.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`McpError`] when reading, encoding or writing fails; a bad
+    /// message is answered with a JSON-RPC error instead.
+    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> Result<(), McpError> {
+        for line in input.lines() {
+            let line = line.map_err(McpError::Read)?;
+            if line.trim().is_empty() {
+                continue;
+            }
+            if let Some(reply) = self.handle(&line) {
+                let text = serde_json::to_string(&reply).map_err(McpError::Encode)?;
+                writeln!(output, "{text}").map_err(McpError::Write)?;
+                output.flush().map_err(McpError::Write)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, line: &str) -> Option<Reply> {
+        let request: Request = match serde_json::from_str::<Value>(line) {
+            Err(error) => {
+                return Some(Reply::answer(
+                    Value::Null,
+                    Err(RpcError::new(PARSE_ERROR, error.to_string())),
+                ));
+            }
+            Ok(message) => match serde_json::from_value(message) {
+                Ok(request) => request,
+                Err(error) => {
+                    return Some(Reply::answer(
+                        Value::Null,
+                        Err(RpcError::new(INVALID_REQUEST, error.to_string())),
+                    ));
+                }
+            },
+        };
+        let id = request.id?;
+        if request.jsonrpc != "2.0" {
+            return Some(Reply::answer(
+                id,
+                Err(RpcError::new(INVALID_REQUEST, "jsonrpc must be \"2.0\"")),
+            ));
+        }
+        Some(Reply::answer(id, self.dispatch(&request.method, request.params)))
+    }
+
+    fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+        match method {
+            "initialize" => Ok(self.initialize(params)),
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(catalogue::tools()),
+            "tools/call" => {
+                let call: CallParams = serde_json::from_value(params)
+                    .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
+                Ok(self.call_tool(&call.name, call.arguments))
+            }
+            _unknown => Err(RpcError::new(
+                METHOD_NOT_FOUND,
+                format!("`{method}` is not a method of this server"),
+            )),
+        }
+    }
+
+    fn initialize(&mut self, params: Value) -> Value {
+        let params: Option<InitializeParams> = serde_json::from_value(params).ok();
+        let requested = params
+            .as_ref()
+            .and_then(|params| params.protocol_version.as_deref());
+        let version = PROTOCOL_VERSIONS
+            .iter()
+            .find(|known| Some(**known) == requested)
+            .copied()
+            .unwrap_or(LATEST_PROTOCOL);
+        self.client = params
+            .and_then(|params| params.client_info)
+            .and_then(|client| Slug::normalize(&client.name).ok())
+            .and_then(|name| format!("agent:{name}").parse().ok());
+        json!({
+            "protocolVersion": version,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": "imagebank", "version": env!("CARGO_PKG_VERSION")},
+            "instructions": catalogue::GUIDANCE
+        })
+    }
+
+    fn call_tool(&self, name: &str, arguments: Value) -> Value {
+        let outcome = self
+            .actor()
+            .map_err(call::ToolError::from)
+            .and_then(|actor| call::call(&self.bank, &actor, name, arguments));
+        match outcome {
+            Ok(content) => json!({"content": content, "isError": false}),
+            Err(error) => call::failure(&error),
+        }
+    }
+
+    fn actor(&self) -> Result<Actor, BankError> {
+        match &self.client {
+            Some(actor) => Ok(actor.clone()),
+            None => Ok(UNKNOWN_CLIENT.parse()?),
+        }
+    }
+}

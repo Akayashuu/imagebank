@@ -1,0 +1,45 @@
+//! The image bank: stores images once, with how they were made and what people think of them.
+//!
+//! Image bytes live as immutable files named by their SHA-256; everything
+//! else lives in one `SQLite` index. [`Bank`] holds every use case, and the
+//! HTTP server, the MCP server and the command line all call it.
+//!
+//! ```
+//! use imagebank_core::{Actor, Bank, SearchQuery};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let directory = tempfile::tempdir()?;
+//! let bank = Bank::open(directory.path())?;
+//! let page = bank.search(&SearchQuery::default())?;
+//! assert_eq!(page.total, 0);
+//! let _owner: Actor = "owner".parse()?;
+//! # Ok(())
+//! # }
+//! ```
+
+mod annotation;
+mod bank;
+mod blob;
+mod catalog;
+mod entry;
+mod error;
+mod export;
+mod image;
+mod import;
+mod listing;
+mod name;
+mod report;
+
+pub use annotation::{Annotation, AnnotationChange, Rating, Status};
+pub use bank::Bank;
+pub use blob::GcReport;
+pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
+pub use error::{BankError, FileAction, InvalidInput, Missing};
+pub use export::ExportReport;
+pub use image::{ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, UnsupportedImage};
+pub use import::{ImportFailure, ImportOptions, ImportReport};
+pub use listing::{
+    CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
+};
+pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
+pub use report::Report;

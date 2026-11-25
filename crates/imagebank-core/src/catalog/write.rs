@@ -1,0 +1,232 @@
+use jiff::Timestamp;
+use rusqlite::{Connection, Transaction, params};
+use serde_json::{Map, Value};
+
+use super::read::{entry_in, project_id};
+use super::{Catalog, id_of, now, to_millis};
+use crate::annotation::{Annotation, AnnotationChange, FieldChange};
+use crate::entry::{Entry, EntryId, Generation, NewEntry};
+use crate::error::BankError;
+use crate::image::ImageInfo;
+use crate::listing::JournalField;
+use crate::name::{Actor, Slug};
+
+/// Where a collection sits, once project and collection exist.
+#[derive(Debug, Clone, Copy)]
+struct Placement {
+    collection_id: i64,
+}
+
+impl Catalog {
+    pub(crate) fn add_entry(
+        &self,
+        entry: &NewEntry,
+        image: &ImageInfo,
+        actor: &Actor,
+    ) -> Result<Entry, BankError> {
+        self.write(|transaction| {
+            let at = now();
+            let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
+            let taken = id_of(
+                transaction,
+                "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+                params![placement.collection_id, entry.name.as_str()],
+            )?;
+            if taken.is_some() {
+                return Err(BankError::Conflict {
+                    project: entry.project.clone(),
+                    collection: entry.collection.clone(),
+                    name: entry.name.clone(),
+                });
+            }
+            insert_image(transaction, image, at)?;
+            transaction.execute(
+                "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+                params![
+                    placement.collection_id,
+                    image.hash.as_str(),
+                    entry.name.as_str(),
+                    entry.origin.as_str(),
+                    entry.source_path,
+                    to_millis(at)
+                ],
+            )?;
+            let id = EntryId::from_row(transaction.last_insert_rowid());
+            if let Some(generation) = &entry.generation {
+                insert_generation(transaction, id, generation)?;
+            }
+            let mut annotation = Annotation::fresh(at);
+            let moved = annotation.apply(&entry.annotation, at);
+            save_annotation(transaction, id, &annotation)?;
+            let added = FieldChange {
+                field: JournalField::Added,
+                before: None,
+                after: Some(format!("{}/{}/{}", entry.project, entry.collection, entry.name)),
+            };
+            journal(transaction, id, actor, at, &[added])?;
+            journal(transaction, id, actor, at, &moved)?;
+            entry_in(transaction, id)
+        })
+    }
+
+    pub(crate) fn annotate(
+        &self,
+        id: EntryId,
+        change: &AnnotationChange,
+        actor: &Actor,
+    ) -> Result<Annotation, BankError> {
+        self.write(|transaction| {
+            let mut annotation = entry_in(transaction, id)?.annotation;
+            let at = now();
+            let moved = annotation.apply(change, at);
+            if !moved.is_empty() {
+                save_annotation(transaction, id, &annotation)?;
+                journal(transaction, id, actor, at, &moved)?;
+            }
+            Ok(annotation)
+        })
+    }
+
+    pub(crate) fn create_project(&self, project: &Slug, description: &str) -> Result<bool, BankError> {
+        self.write(|transaction| {
+            let inserted = transaction.execute(
+                "INSERT INTO project (name, description, created_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
+                params![project.as_str(), description, to_millis(now())],
+            )?;
+            Ok(inserted > 0)
+        })
+    }
+
+    pub(crate) fn describe_collection(
+        &self,
+        project: &Slug,
+        collection: &Slug,
+        purpose: &str,
+        metadata: &Map<String, Value>,
+    ) -> Result<(), BankError> {
+        let metadata = Value::Object(metadata.clone()).to_string();
+        self.write(|transaction| {
+            let placement = ensure_collection(transaction, project, collection, now())?;
+            transaction.execute(
+                "UPDATE collection SET purpose = ?, metadata = ? WHERE id = ?",
+                params![purpose, metadata, placement.collection_id],
+            )?;
+            Ok(())
+        })
+    }
+}
+
+fn ensure_collection(
+    connection: &Connection,
+    project: &Slug,
+    collection: &Slug,
+    at: Timestamp,
+) -> Result<Placement, BankError> {
+    connection.execute(
+        "INSERT INTO project (name, created_at) VALUES (?, ?) ON CONFLICT (name) DO NOTHING",
+        params![project.as_str(), to_millis(at)],
+    )?;
+    let project_id = project_id(connection, project)?
+        .ok_or_else(|| BankError::corrupt("a project vanished inside its transaction"))?;
+    connection.execute(
+        "INSERT INTO collection (project_id, name, created_at) VALUES (?, ?, ?) \
+         ON CONFLICT (project_id, name) DO NOTHING",
+        params![project_id, collection.as_str(), to_millis(at)],
+    )?;
+    let collection_id = id_of(
+        connection,
+        "SELECT id FROM collection WHERE project_id = ? AND name = ?",
+        params![project_id, collection.as_str()],
+    )?
+    .ok_or_else(|| BankError::corrupt("a collection vanished inside its transaction"))?;
+    Ok(Placement { collection_id })
+}
+
+fn insert_image(transaction: &Transaction<'_>, image: &ImageInfo, at: Timestamp) -> Result<(), BankError> {
+    transaction.execute(
+        "INSERT INTO image (hash, format, width, height, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (hash) DO NOTHING",
+        params![
+            image.hash.as_str(),
+            image.format.extension(),
+            image.width,
+            image.height,
+            i64::try_from(image.bytes).map_err(BankError::corrupt)?,
+            to_millis(at)
+        ],
+    )?;
+    Ok(())
+}
+
+fn insert_generation(
+    transaction: &Transaction<'_>,
+    id: EntryId,
+    generation: &Generation,
+) -> Result<(), BankError> {
+    transaction.execute(
+        "INSERT INTO generation (entry_id, generator, model, prompt, negative, seed, size, options) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            id.get(),
+            generation.generator.as_str(),
+            generation.model,
+            generation.prompt,
+            generation.negative,
+            generation.seed,
+            generation.size,
+            Value::Object(generation.options.clone()).to_string()
+        ],
+    )?;
+    Ok(())
+}
+
+fn save_annotation(
+    transaction: &Transaction<'_>,
+    id: EntryId,
+    annotation: &Annotation,
+) -> Result<(), BankError> {
+    transaction.execute(
+        "INSERT INTO annotation (entry_id, status, rating, note, updated_at) VALUES (?, ?, ?, ?, ?) \
+         ON CONFLICT (entry_id) DO UPDATE SET status = excluded.status, rating = excluded.rating, \
+         note = excluded.note, updated_at = excluded.updated_at",
+        params![
+            id.get(),
+            annotation.status.as_str(),
+            annotation.rating.get(),
+            annotation.note,
+            to_millis(annotation.updated_at)
+        ],
+    )?;
+    transaction.execute("DELETE FROM tag WHERE entry_id = ?", [id.get()])?;
+    for tag in &annotation.tags {
+        transaction.execute(
+            "INSERT INTO tag (entry_id, tag) VALUES (?, ?)",
+            params![id.get(), tag.as_str()],
+        )?;
+    }
+    Ok(())
+}
+
+fn journal(
+    transaction: &Transaction<'_>,
+    id: EntryId,
+    actor: &Actor,
+    at: Timestamp,
+    changes: &[FieldChange],
+) -> Result<(), BankError> {
+    for change in changes {
+        transaction.execute(
+            "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
+            params![
+                id.get(),
+                to_millis(at),
+                actor.as_str(),
+                change.field.as_str(),
+                change.before,
+                change.after
+            ],
+        )?;
+    }
+    Ok(())
+}

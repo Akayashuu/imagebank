@@ -1,0 +1,122 @@
+use std::fmt::Display;
+
+use axum::Json;
+use axum::extract::multipart::{MultipartError, MultipartRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use imagebank_core::{BankError, Report, UnsupportedImage};
+use serde::Serialize;
+use thiserror::Error;
+use tokio::task::JoinError;
+
+/// Everything a route can answer instead of its result.
+#[derive(Debug, Error)]
+pub(crate) enum ApiError {
+    #[error(transparent)]
+    Bank(#[from] BankError),
+    #[error("{reason}")]
+    Invalid { reason: String },
+    #[error("the body is over the size limit")]
+    TooLarge,
+    #[error("the worker running the request stopped")]
+    Worker(#[from] JoinError),
+}
+
+impl ApiError {
+    pub(crate) fn invalid(reason: impl Display) -> Self {
+        Self::Invalid {
+            reason: reason.to_string(),
+        }
+    }
+
+    fn status(&self) -> (StatusCode, &'static str) {
+        match self {
+            Self::Bank(error) => bank_status(error),
+            Self::Invalid { .. } => (StatusCode::BAD_REQUEST, "invalid"),
+            Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        }
+    }
+}
+
+fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
+    match error {
+        BankError::Name(_) | BankError::Hash(_) | BankError::Input(_) => (StatusCode::BAD_REQUEST, "invalid"),
+        BankError::Image(UnsupportedImage::TooLarge { .. }) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+        BankError::Image(
+            UnsupportedImage::Format | UnsupportedImage::Header { .. } | UnsupportedImage::Dimensions(_),
+        ) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
+        BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
+        BankError::Conflict { .. } => (StatusCode::CONFLICT, "conflict"),
+        BankError::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+        BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct ErrorBody {
+    error: ErrorDetail,
+}
+
+#[derive(Serialize)]
+struct ErrorDetail {
+    code: &'static str,
+    message: String,
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        let (status, code) = self.status();
+        let message = if status.is_server_error() {
+            tracing::error!(error = %Report(&self), "request failed");
+            "the server failed, its log has the cause".to_owned()
+        } else {
+            Report(&self).to_string()
+        };
+        let body = ErrorBody {
+            error: ErrorDetail { code, message },
+        };
+        (status, Json(body)).into_response()
+    }
+}
+
+impl From<MultipartError> for ApiError {
+    fn from(error: MultipartError) -> Self {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Self::TooLarge
+        } else {
+            Self::invalid(error.body_text())
+        }
+    }
+}
+
+impl From<MultipartRejection> for ApiError {
+    fn from(rejection: MultipartRejection) -> Self {
+        Self::invalid(rejection.body_text())
+    }
+}
+
+impl From<JsonRejection> for ApiError {
+    fn from(rejection: JsonRejection) -> Self {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            Self::TooLarge
+        } else {
+            Self::invalid(rejection.body_text())
+        }
+    }
+}
+
+impl From<QueryRejection> for ApiError {
+    fn from(rejection: QueryRejection) -> Self {
+        Self::invalid(rejection.body_text())
+    }
+}
+
+impl From<PathRejection> for ApiError {
+    fn from(rejection: PathRejection) -> Self {
+        Self::invalid(rejection.body_text())
+    }
+}

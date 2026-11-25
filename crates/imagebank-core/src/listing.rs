@@ -1,0 +1,152 @@
+use std::fmt;
+
+use jiff::Timestamp;
+use serde::Serialize;
+use serde_json::{Map, Value};
+
+use crate::annotation::{Rating, Status};
+use crate::entry::Entry;
+use crate::name::{Actor, Slug};
+
+/// The largest page a search returns.
+pub const MAX_PAGE: u32 = 500;
+
+const DEFAULT_PAGE: u32 = 100;
+
+/// Filters of a search; every filter given must hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchQuery {
+    /// Only this project.
+    pub project: Option<Slug>,
+    /// Only this collection of [`SearchQuery::project`].
+    pub collection: Option<Slug>,
+    /// Only these statuses; empty means any.
+    pub statuses: Vec<Status>,
+    /// Only entries carrying every one of these tags.
+    pub tags: Vec<Slug>,
+    /// Only entries rated at least this.
+    pub min_rating: Option<Rating>,
+    /// Only this generator.
+    pub generator: Option<Slug>,
+    /// Only this seed.
+    pub seed: Option<i64>,
+    /// Text found, ignoring case, in the name, prompt, negative or note.
+    pub text: Option<String>,
+    /// At most this many entries, 1 to [`MAX_PAGE`].
+    pub limit: u32,
+    /// Skip this many entries first.
+    pub offset: u32,
+}
+
+impl Default for SearchQuery {
+    fn default() -> Self {
+        Self {
+            project: None,
+            collection: None,
+            statuses: Vec::new(),
+            tags: Vec::new(),
+            min_rating: None,
+            generator: None,
+            seed: None,
+            text: None,
+            limit: DEFAULT_PAGE,
+            offset: 0,
+        }
+    }
+}
+
+/// One page of a search, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SearchPage {
+    /// The entries of this page.
+    pub entries: Vec<Entry>,
+    /// How many entries match in all pages.
+    pub total: u64,
+}
+
+/// A project with its counts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectSummary {
+    /// Its name.
+    pub name: Slug,
+    /// What it is about.
+    pub description: String,
+    /// When it was created.
+    pub created_at: Timestamp,
+    /// How many collections it holds.
+    pub collections: u64,
+    /// How many entries its collections hold.
+    pub entries: u64,
+}
+
+/// A collection with its count.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CollectionSummary {
+    /// Its project.
+    pub project: Slug,
+    /// Its name.
+    pub name: Slug,
+    /// What the batch was for.
+    pub purpose: String,
+    /// Everything else known of the batch.
+    pub metadata: Map<String, Value>,
+    /// When it was created.
+    pub created_at: Timestamp,
+    /// How many entries it holds.
+    pub entries: u64,
+}
+
+/// Which part of an entry a journal row records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum JournalField {
+    /// The entry was added.
+    Added,
+    /// The status moved.
+    Status,
+    /// The rating moved.
+    Rating,
+    /// The note moved.
+    Note,
+    /// A tag was added or removed.
+    Tag,
+}
+
+impl JournalField {
+    const ALL: [Self; 5] = [Self::Added, Self::Status, Self::Rating, Self::Note, Self::Tag];
+
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Status => "status",
+            Self::Rating => "rating",
+            Self::Note => "note",
+            Self::Tag => "tag",
+        }
+    }
+
+    pub(crate) fn parse_stored(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|field| field.as_str() == text)
+    }
+}
+
+impl fmt::Display for JournalField {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One change to an entry, who made it and when.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct JournalRow {
+    /// When.
+    pub at: Timestamp,
+    /// Who.
+    pub actor: Actor,
+    /// What.
+    pub field: JournalField,
+    /// The value before, absent for an addition.
+    pub before: Option<String>,
+    /// The value after, absent for a removal.
+    pub after: Option<String>,
+}

@@ -1,0 +1,209 @@
+use std::env;
+use std::fs::{self, DirBuilder};
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::annotation::{Annotation, AnnotationChange};
+use crate::blob::{BlobStore, GcReport};
+use crate::catalog::Catalog;
+use crate::entry::{Entry, EntryId, NewEntry};
+use crate::error::{BankError, FileAction, InvalidInput, Missing};
+use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES, UnsupportedImage};
+use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
+use crate::name::{Actor, Slug};
+
+const INDEX_FILE: &str = "imagebank.db";
+const BLOB_DIR: &str = "blobs";
+const PRIVATE_DIR_MODE: u32 = 0o700;
+const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
+
+/// The image bank: every use case, whichever door it comes through.
+///
+/// Holds no open connection; each call opens the index, so a `Bank` is
+/// cheap to clone and safe to share between threads and processes.
+#[derive(Debug, Clone)]
+pub struct Bank {
+    root: PathBuf,
+    pub(crate) catalog: Catalog,
+    pub(crate) blobs: BlobStore,
+}
+
+impl Bank {
+    /// Opens the bank in `root`, creating the directory and the index on first use.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when the directory cannot be created and
+    /// [`BankError::Database`] when the index cannot be opened or migrated.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self, BankError> {
+        let root = root.into();
+        let blob_root = root.join(BLOB_DIR);
+        DirBuilder::new()
+            .recursive(true)
+            .mode(PRIVATE_DIR_MODE)
+            .create(&blob_root)
+            .map_err(BankError::io(FileAction::CreateDir, &blob_root))?;
+        Ok(Self {
+            catalog: Catalog::open(&root.join(INDEX_FILE))?,
+            blobs: BlobStore::new(blob_root),
+            root,
+        })
+    }
+
+    /// The data directory used when none is given: `$XDG_DATA_HOME/imagebank`, else `~/.local/share/imagebank`.
+    pub fn default_root() -> Option<PathBuf> {
+        let from_xdg = env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .filter(|path| path.is_absolute());
+        let from_home = || env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"));
+        from_xdg.or_else(from_home).map(|base| base.join("imagebank"))
+    }
+
+    /// The data directory of this bank.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Stores an image and places it in a collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Image`] when the bytes are not a stored format,
+    /// [`BankError::Conflict`] when the name is taken in that collection, and
+    /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
+    pub fn add(&self, bytes: &[u8], entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
+        let image = ImageInfo::read(bytes)?;
+        self.blobs.put(&image, bytes)?;
+        self.catalog.add_entry(entry, &image, actor)
+    }
+
+    /// Reads an image file from disk, refusing anything over the size limit before reading it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when the file cannot be read and
+    /// [`BankError::Image`] when it is too large.
+    pub fn read_image_file(path: &Path) -> Result<Vec<u8>, BankError> {
+        let length = fs::metadata(path)
+            .map_err(BankError::io(FileAction::Read, path))?
+            .len();
+        let length = usize::try_from(length).unwrap_or(usize::MAX);
+        if length > MAX_IMAGE_BYTES {
+            return Err(UnsupportedImage::TooLarge { bytes: length }.into());
+        }
+        fs::read(path).map_err(BankError::io(FileAction::Read, path))
+    }
+
+    /// One entry in full.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no entry has that id.
+    pub fn get(&self, id: EntryId) -> Result<Entry, BankError> {
+        self.catalog.entry(id)
+    }
+
+    /// Finds entries, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Input`] when the page size is out of range or a
+    /// collection is given without its project.
+    pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
+        if query.limit == 0 || query.limit > MAX_PAGE {
+            return Err(InvalidInput::Limit {
+                limit: query.limit,
+                max: MAX_PAGE,
+            }
+            .into());
+        }
+        if query.collection.is_some() && query.project.is_none() {
+            return Err(InvalidInput::CollectionWithoutProject.into());
+        }
+        self.catalog.search(query)
+    }
+
+    /// Changes the annotation of an entry and journals every field that moved.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no entry has that id.
+    pub fn annotate(
+        &self,
+        id: EntryId,
+        change: &AnnotationChange,
+        actor: &Actor,
+    ) -> Result<Annotation, BankError> {
+        self.catalog.annotate(id, change, actor)
+    }
+
+    /// The journal of an entry, oldest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no entry has that id.
+    pub fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {
+        self.catalog.history(id)
+    }
+
+    /// Every project with its counts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Database`] when the index cannot be read.
+    pub fn projects(&self) -> Result<Vec<ProjectSummary>, BankError> {
+        self.catalog.projects()
+    }
+
+    /// The collections of a project, newest name first.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when the project does not exist.
+    pub fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
+        self.catalog.collections(project)
+    }
+
+    /// Creates a project, or finds it when it exists; the flag tells whether it was created.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Database`] when the index cannot be written.
+    pub fn create_project(
+        &self,
+        project: &Slug,
+        description: &str,
+    ) -> Result<(ProjectSummary, bool), BankError> {
+        let created = self.catalog.create_project(project, description)?;
+        let summary = self
+            .projects()?
+            .into_iter()
+            .find(|summary| summary.name == *project)
+            .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
+        Ok((summary, created))
+    }
+
+    /// The bytes of an image and their format.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no image has that hash.
+    pub fn image(&self, hash: &ImageHash) -> Result<(ImageFormat, Vec<u8>), BankError> {
+        let format = self.catalog.image_format(hash)?;
+        Ok((format, self.blobs.read(hash, format)?))
+    }
+
+    /// Removes blobs no image refers to and temporary files left by interrupted writes.
+    ///
+    /// Only files older than an hour go, so a write in progress in another
+    /// process keeps its blob.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when a file cannot be listed or removed.
+    pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
+        let referenced = self.catalog.image_hashes()?;
+        self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
+    }
+}

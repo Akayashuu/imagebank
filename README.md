@@ -1,0 +1,56 @@
+# imagebank
+
+A local bank for generated images. Every image is stored once, by its
+SHA-256. With it the bank keeps how the image was made (generator, model,
+prompt, seed, every other parameter) and what people and agents think of it
+(status, rating, tags, note), and journals every change. Images live in
+projects and collections, so one bank serves every project.
+
+Three doors open on the same library:
+
+- a command line, with `--json` for scripts;
+- a loopback HTTP JSON API (`imagebank serve`) for desktop tools;
+- an MCP server on stdio (`imagebank mcp`) so agents can search, look at,
+  add and review images.
+
+## Install
+
+```bash
+cargo install --locked --path crates/imagebank
+```
+
+## Use
+
+```bash
+imagebank import ~/art/pixellab --project enderbot --dry-run
+imagebank import ~/art/pixellab --project enderbot
+imagebank search --project enderbot --status unreviewed --text dice
+imagebank annotate 12 --status keep --rating 4 --tag casino
+imagebank add hero.png --project enderbot --collection heroes \
+    --generator pixellab --prompt "a knight" --seed 7
+imagebank serve
+```
+
+The bank lives in `--data`, `IMAGEBANK_DATA`, or the user data directory
+(`~/.local/share/imagebank` on Linux).
+
+To give an agent the bank, register the MCP server, for Claude Code:
+
+```bash
+claude mcp add imagebank -- imagebank mcp
+```
+
+## Documentation
+
+[docs/](docs/README.md) holds the architecture, the data model, the HTTP
+API, the MCP tools, the command line, the import format and the decisions.
+
+## Development
+
+`./check.sh` runs fmt, clippy with warnings denied, the tests, the docs and
+the house checks: no `unsafe`, typed errors, no `unwrap` outside tests,
+rustdoc as the only comment, lints fixed and never silenced.
+
+## License
+
+MIT

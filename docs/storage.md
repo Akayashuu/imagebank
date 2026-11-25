@@ -1,0 +1,51 @@
+# Storage
+
+## The data directory
+
+Resolved in this order: `--data <dir>`, then `IMAGEBANK_DATA`, then
+`$XDG_DATA_HOME/imagebank`, then `~/.local/share/imagebank`.
+
+```text
+<data>/
+├── imagebank.db          SQLite index (plus -wal and -shm while open)
+└── blobs/
+    └── 3f/
+        └── 3f9a…c1.png   one file per distinct image, named by its SHA-256
+```
+
+The directory is created with mode `0700` on first use.
+
+## Blobs
+
+- The name is the lowercase hex SHA-256 of the bytes, the extension is the
+  sniffed format. Two adds of the same bytes write one file.
+- A write goes to `<hash>.<ext>.tmp` in the final directory, is synced, then
+  renamed. A crash leaves at worst a `.tmp` file, never a truncated blob.
+- Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
+  image row refers to.
+- One image is at most 32 MiB. The format and the size come from the file
+  header; anything that is not PNG, WebP, GIF or JPEG is refused.
+
+## SQLite
+
+- Bundled SQLite through `rusqlite`, so the binary needs no system library.
+- `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`. WAL lets
+  readers run while one writer commits; the busy timeout makes a second
+  writer wait instead of failing.
+- Every write is one `BEGIN IMMEDIATE` transaction, so the write lock is
+  taken at the start and a transaction never fails halfway on a lock.
+- The schema version is `PRAGMA user_version`. Migrations are SQL files
+  embedded in the binary and applied in order at open, inside a transaction.
+
+## Concurrency
+
+Every door opens its own connection per call. Any number of processes can
+read; writers queue on the SQLite lock for up to five seconds, after which
+the call fails with a `busy` error the caller may retry.
+
+## Backup
+
+Copy the directory while nothing writes, or run
+`sqlite3 imagebank.db ".backup copy.db"` and copy `blobs/`. Blobs are
+immutable, so an incremental copy of `blobs/` is always consistent with an
+index copied after it.

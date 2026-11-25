@@ -1,0 +1,274 @@
+use std::fmt;
+use std::num::TryFromIntError;
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+/// The largest image the bank accepts, in bytes.
+pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
+
+const HASH_HEX_CHARS: usize = 64;
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
+const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
+const GIF87_MAGIC: &[u8] = b"GIF87a";
+const GIF89_MAGIC: &[u8] = b"GIF89a";
+const RIFF_MAGIC: &[u8] = b"RIFF";
+const WEBP_MARK: &[u8] = b"WEBP";
+
+/// The SHA-256 of an image's bytes, as 64 lowercase hex digits.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct ImageHash(String);
+
+impl ImageHash {
+    /// Hashes the given bytes.
+    pub fn of(bytes: &[u8]) -> Self {
+        let digest = Sha256::digest(bytes);
+        let mut hex = String::with_capacity(HASH_HEX_CHARS);
+        for byte in digest {
+            hex.push(hex_digit(byte >> 4));
+            hex.push(hex_digit(byte & 0x0f));
+        }
+        Self(hex)
+    }
+
+    /// Borrows the hash as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The first two hex digits, the name of the blob's directory.
+    pub fn shard(&self) -> &str {
+        self.0.get(..2).unwrap_or_default()
+    }
+}
+
+fn hex_digit(nibble: u8) -> char {
+    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
+}
+
+/// Why a piece of text is not an [`ImageHash`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("`{text}` is not a SHA-256: 64 lowercase hex digits are expected")]
+pub struct InvalidHash {
+    /// The refused text.
+    pub text: String,
+}
+
+impl FromStr for ImageHash {
+    type Err = InvalidHash;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let is_hex = |character: char| character.is_ascii_digit() || matches!(character, 'a'..='f');
+        if text.len() == HASH_HEX_CHARS && text.chars().all(is_hex) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(InvalidHash {
+                text: text.to_owned(),
+            })
+        }
+    }
+}
+
+impl TryFrom<String> for ImageHash {
+    type Error = InvalidHash;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        text.parse()
+    }
+}
+
+impl From<ImageHash> for String {
+    fn from(hash: ImageHash) -> Self {
+        hash.0
+    }
+}
+
+impl fmt::Display for ImageHash {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// The image formats the bank stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFormat {
+    /// Portable Network Graphics.
+    Png,
+    /// `WebP`, lossless or lossy.
+    Webp,
+    /// Graphics Interchange Format.
+    Gif,
+    /// JPEG.
+    Jpeg,
+}
+
+impl ImageFormat {
+    /// The file extension blobs of this format carry.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Webp => "webp",
+            Self::Gif => "gif",
+            Self::Jpeg => "jpeg",
+        }
+    }
+
+    /// The media type to serve the bytes with.
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Webp => "image/webp",
+            Self::Gif => "image/gif",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+
+    /// Recognises the format from the first bytes of a file.
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(PNG_MAGIC) {
+            Some(Self::Png)
+        } else if bytes.starts_with(JPEG_MAGIC) {
+            Some(Self::Jpeg)
+        } else if bytes.starts_with(GIF87_MAGIC) || bytes.starts_with(GIF89_MAGIC) {
+            Some(Self::Gif)
+        } else if bytes.starts_with(RIFF_MAGIC) && bytes.get(8..12) == Some(WEBP_MARK) {
+            Some(Self::Webp)
+        } else {
+            None
+        }
+    }
+
+    /// Whether a file name carries an extension of a stored format.
+    pub fn has_image_extension(file_name: &str) -> bool {
+        let lower = file_name.to_ascii_lowercase();
+        [".png", ".webp", ".gif", ".jpg", ".jpeg"]
+            .iter()
+            .any(|extension| lower.ends_with(extension))
+    }
+}
+
+impl fmt::Display for ImageFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.extension())
+    }
+}
+
+impl FromStr for ImageFormat {
+    type Err = UnsupportedImage;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "png" => Ok(Self::Png),
+            "webp" => Ok(Self::Webp),
+            "gif" => Ok(Self::Gif),
+            "jpeg" => Ok(Self::Jpeg),
+            _ => Err(UnsupportedImage::Format),
+        }
+    }
+}
+
+/// What the bank knows of an image from its bytes alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ImageInfo {
+    /// The SHA-256 of the bytes.
+    pub hash: ImageHash,
+    /// The format read from the header.
+    pub format: ImageFormat,
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Size in bytes.
+    pub bytes: u64,
+}
+
+impl ImageInfo {
+    /// Reads the format and the dimensions from the header and hashes the bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`UnsupportedImage`] when the bytes are too large, are not
+    /// PNG, `WebP`, GIF or JPEG, or carry no readable dimensions.
+    pub fn read(bytes: &[u8]) -> Result<Self, UnsupportedImage> {
+        if bytes.len() > MAX_IMAGE_BYTES {
+            return Err(UnsupportedImage::TooLarge { bytes: bytes.len() });
+        }
+        let format = ImageFormat::sniff(bytes).ok_or(UnsupportedImage::Format)?;
+        let size = imagesize::blob_size(bytes).map_err(|error| UnsupportedImage::Header {
+            reason: error.to_string(),
+        })?;
+        Ok(Self {
+            hash: ImageHash::of(bytes),
+            format,
+            width: u32::try_from(size.width)?,
+            height: u32::try_from(size.height)?,
+            bytes: u64::try_from(bytes.len())?,
+        })
+    }
+}
+
+/// Why some bytes are not an image the bank stores.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum UnsupportedImage {
+    /// The bytes are larger than [`MAX_IMAGE_BYTES`].
+    #[error("the image holds {bytes} bytes, the bank takes at most {MAX_IMAGE_BYTES}")]
+    TooLarge {
+        /// Size of the refused bytes.
+        bytes: usize,
+    },
+    /// The header is not one of the stored formats.
+    #[error("the bytes are not a PNG, WebP, GIF or JPEG image")]
+    Format,
+    /// The header is recognised but cannot be read.
+    #[error("the image header cannot be read: {reason}")]
+    Header {
+        /// What the header reader reported.
+        reason: String,
+    },
+    /// The dimensions do not fit the bank's types.
+    #[error("the image dimensions are out of range")]
+    Dimensions(#[from] TryFromIntError),
+}
+
+#[cfg(test)]
+pub(crate) mod fixture {
+    pub(crate) fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
+        bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+        bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_png_header_gives_its_format_and_size() {
+        let info = ImageInfo::read(&fixture::png(32, 16, 0)).unwrap();
+        assert_eq!((info.format, info.width, info.height), (ImageFormat::Png, 32, 16));
+        assert_eq!(info.hash.as_str().len(), 64);
+        assert_eq!(info.hash.shard().len(), 2);
+    }
+
+    #[test]
+    fn text_is_not_an_image() {
+        assert_eq!(ImageInfo::read(b"hello world"), Err(UnsupportedImage::Format));
+    }
+
+    #[test]
+    fn the_same_bytes_hash_the_same_and_parse_back() {
+        let first = ImageHash::of(b"abc");
+        assert_eq!(
+            first.as_str(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(first.as_str().parse::<ImageHash>().unwrap(), first);
+        "ABC".parse::<ImageHash>().unwrap_err();
+    }
+}

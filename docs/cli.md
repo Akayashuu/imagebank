@@ -1,0 +1,37 @@
+# Command line
+
+```text
+imagebank [--data <dir>] [--json] [--actor <name>] <command>
+```
+
+`--json` prints the same typed values as JSON on stdout, one document per
+command, for scripts and agents. Diagnostics go to stderr. `--actor`
+defaults to `owner`.
+
+| Command | Does |
+|---|---|
+| `projects` | lists projects with entry counts |
+| `collections <project>` | lists the collections of a project |
+| `add <file> --project <p> --collection <c> [--name] [--generator --prompt --negative --seed --size --model --options <json>] [--status --rating --tag… --note]` | adds an image |
+| `search [--project --collection --status… --tag… --min-rating --generator --seed --text --limit --offset]` | finds entries |
+| `show <id>` | one entry in full |
+| `annotate <id> [--status --rating --note --tag… --untag…]` | changes the annotation |
+| `history <id>` | the journal of an entry |
+| `import <dir> --project <p> [--generator <name>] [--dry-run]` | imports generation batches |
+| `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
+| `gc` | removes unreferenced blobs and leftover `.tmp` files |
+| `serve [--listen <addr>]` | runs the HTTP API |
+| `mcp` | runs the MCP server on stdio |
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | done |
+| 2 | the command line is wrong |
+| 65 | an input does not parse or breaks a rule (bad name, bad JSON, not an image) |
+| 66 | a file or an entry does not exist |
+| 69 | the index stayed locked by another writer |
+| 73 | the name is already taken |
+| 74 | reading or writing a file failed |
+| 78 | the data directory or the listen address is unusable |
