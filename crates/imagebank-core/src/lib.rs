@@ -36,7 +36,10 @@ pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
 pub use error::{BankError, FileAction, InvalidInput, Missing};
 pub use export::ExportReport;
-pub use image::{ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, UnsupportedImage};
+pub use image::{
+    ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
+    UnsupportedImage,
+};
 pub use import::{ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
     CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
