@@ -497,3 +497,19 @@ fn same_stem_images_of_one_batch_are_all_added_under_distinct_names() {
     let again = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!((again.added, again.skipped), (0, 2));
 }
+
+#[test]
+fn a_batch_folder_whose_name_is_not_a_slug_is_a_failure_and_the_others_go_on() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let good = incoming.join("good");
+    let bad = incoming.join("!!!");
+    fs::create_dir_all(&good).unwrap();
+    fs::create_dir_all(&bad).unwrap();
+    fs::write(good.join("a.png"), png(8, 8, 40)).unwrap();
+    fs::write(bad.join("b.png"), png(8, 8, 41)).unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((report.collections, report.added), (1, 1));
+    assert_eq!(report.failures.len(), 1);
+    assert!(report.failures.first().unwrap().path.ends_with("!!!"));
+}

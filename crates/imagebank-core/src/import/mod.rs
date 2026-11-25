@@ -76,8 +76,8 @@ impl Bank {
         options: &ImportOptions,
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
-        let batches = discover(root)?;
-        if batches.is_empty() {
+        let discovery = discover(root)?;
+        if discovery.batches.is_empty() && discovery.failures.is_empty() {
             return Err(InvalidInput::NothingToImport {
                 path: root.to_owned(),
             }
@@ -85,9 +85,10 @@ impl Bank {
         }
         let mut report = ImportReport {
             dry_run: options.dry_run,
+            failures: discovery.failures,
             ..ImportReport::default()
         };
-        for batch in batches {
+        for batch in discovery.batches {
             self.import_batch(&batch, options, actor, &mut report)?;
             report.collections = report.collections.saturating_add(1);
         }
@@ -176,9 +177,19 @@ impl Bank {
     }
 }
 
-fn discover(root: &Path) -> Result<Vec<Batch>, BankError> {
+struct Discovery {
+    batches: Vec<Batch>,
+    failures: Vec<ImportFailure>,
+}
+
+fn discover(root: &Path) -> Result<Discovery, BankError> {
+    let mut found = Discovery {
+        batches: Vec::new(),
+        failures: Vec::new(),
+    };
     if root.join(MANIFEST_FILE).is_file() {
-        return Ok(vec![batch_of(root)?]);
+        push_batch(&mut found, root)?;
+        return Ok(found);
     }
     let listing = fs::read_dir(root).map_err(BankError::io(FileAction::List, root))?;
     let mut directories = Vec::new();
@@ -192,7 +203,22 @@ fn discover(root: &Path) -> Result<Vec<Batch>, BankError> {
     if directories.is_empty() && holds_images(root) {
         directories.push(root.to_owned());
     }
-    directories.iter().map(|directory| batch_of(directory)).collect()
+    for directory in &directories {
+        push_batch(&mut found, directory)?;
+    }
+    Ok(found)
+}
+
+fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
+    match batch_of(directory) {
+        Ok(batch) => found.batches.push(batch),
+        Err(BankError::Name(error)) => found.failures.push(ImportFailure {
+            path: directory.to_owned(),
+            reason: Report(&error).to_string(),
+        }),
+        Err(error) => return Err(error),
+    }
+    Ok(())
 }
 
 fn batch_of(directory: &Path) -> Result<Batch, BankError> {

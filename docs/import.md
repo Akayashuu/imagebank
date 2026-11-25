@@ -83,6 +83,9 @@ object is listed in `failures` with its path and the reason. That batch is
 skipped whole: its images are not imported and its collection is not
 described. Fix the manifest and import again.
 
+A batch folder whose name normalizes to nothing (`!!!`) is listed in
+`failures` with its path and left out; the other batches go on.
+
 An image whose name is longer than 200 characters, or holds a character a
 name cannot hold, is listed in `failures` and left out; the rest of its
 batch goes on.
