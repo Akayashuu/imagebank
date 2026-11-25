@@ -220,3 +220,49 @@ fn a_dry_run_reports_exactly_what_the_real_run_reports() {
     dry.dry_run = false;
     assert_eq!(dry, real);
 }
+
+#[test]
+fn a_file_name_that_is_not_utf8_is_a_failure_and_the_others_go_on() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let batch = incoming.join("pets");
+    fs::create_dir_all(&batch).unwrap();
+    fs::write(batch.join(OsStr::from_bytes(b"\xff.png")), png(8, 8, 1)).unwrap();
+    fs::write(batch.join(OsStr::from_bytes(b"\xfe.png")), png(8, 8, 2)).unwrap();
+    fs::write(batch.join("good.png"), png(8, 8, 3)).unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((report.added, report.failures.len()), (1, 2));
+    let mut failed: Vec<_> = report
+        .failures
+        .iter()
+        .map(|failure| failure.path.clone())
+        .collect();
+    failed.sort();
+    assert_eq!(
+        failed,
+        vec![
+            batch.join(OsStr::from_bytes(b"\xfe.png")),
+            batch.join(OsStr::from_bytes(b"\xff.png"))
+        ]
+    );
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
+}
+
+#[test]
+fn a_batch_folder_name_that_is_not_utf8_is_a_failure_not_a_renamed_collection() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let batch = incoming.join(OsStr::from_bytes(b"pets\xff"));
+    fs::create_dir_all(&batch).unwrap();
+    fs::write(batch.join("a.png"), png(8, 8, 1)).unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!(
+        (report.collections, report.added, report.failures.len()),
+        (0, 0, 1)
+    );
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+}

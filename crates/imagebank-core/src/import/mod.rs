@@ -1,6 +1,7 @@
 mod linker;
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
@@ -14,7 +15,7 @@ use crate::bank::Bank;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageFormat;
-use crate::name::{Actor, EntryName, InvalidName, Slug};
+use crate::name::{Actor, EntryName, InvalidName, NameKind, Slug};
 
 const MANIFEST_FILE: &str = "manifest.json";
 
@@ -61,6 +62,13 @@ struct Batch {
     directory: PathBuf,
     collection: Slug,
 }
+
+enum ImageName {
+    Named { relative: String, name: EntryName },
+    Refused(String),
+}
+
+const NOT_UTF8: &str = "the file name is not valid UTF-8";
 
 impl Bank {
     /// Imports a folder of generation batches; the folder is only read.
@@ -127,14 +135,11 @@ impl Bank {
                 )?;
             }
         }
-        for (relative_path, name) in image_names(&batch.directory) {
-            let name = match name {
-                Ok(name) => name,
-                Err(error) => {
-                    report.failures.push(ImportFailure {
-                        path: batch.directory.join(&relative_path),
-                        reason: Report(&error).to_string(),
-                    });
+        for (path, image) in image_names(&batch.directory) {
+            let (relative_path, name) = match image {
+                ImageName::Named { relative, name } => (relative, name),
+                ImageName::Refused(reason) => {
+                    report.failures.push(ImportFailure { path, reason });
                     continue;
                 }
             };
@@ -146,7 +151,6 @@ impl Bank {
                 manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
             });
             let linked = generation.is_some();
-            let path = batch.directory.join(&relative_path);
             let entry = NewEntry {
                 project: options.project.clone(),
                 collection: batch.collection.clone(),
@@ -229,10 +233,10 @@ fn batch_of(directory: &Path) -> Result<Batch, BankError> {
         .map_err(BankError::io(FileAction::Read, directory))?;
     let folder_name = canonical
         .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
+        .and_then(OsStr::to_str)
+        .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
     Ok(Batch {
-        collection: Slug::normalize(&folder_name)?,
+        collection: Slug::normalize(folder_name)?,
         directory: canonical,
     })
 }
@@ -251,13 +255,25 @@ fn holds_images(directory: &Path) -> bool {
     image_files(directory).next().is_some()
 }
 
-fn image_names(directory: &Path) -> Vec<(String, Result<EntryName, InvalidName>)> {
-    let relative_paths: Vec<String> = image_files(directory)
-        .filter_map(|path| path.strip_prefix(directory).ok().map(slash_path))
-        .collect();
-    let mut stem_counts: HashMap<String, usize> = HashMap::new();
+fn image_names(directory: &Path) -> Vec<(PathBuf, ImageName)> {
+    let mut found = Vec::new();
+    let mut refused = Vec::new();
+    for path in image_files(directory) {
+        match path.strip_prefix(directory).ok().and_then(slash_path) {
+            Some(relative) => found.push((path, relative)),
+            None => refused.push((path, ImageName::Refused(NOT_UTF8.to_owned()))),
+        }
+    }
+    let mut named = name_images(&found);
+    named.extend(refused);
+    named
+}
+
+fn name_images(found: &[(PathBuf, String)]) -> Vec<(PathBuf, ImageName)> {
+    let relative_paths: Vec<&str> = found.iter().map(|(_, relative)| relative.as_str()).collect();
+    let mut stem_counts: HashMap<&str, usize> = HashMap::new();
     for path in &relative_paths {
-        let count = stem_counts.entry(stem_of(path).to_owned()).or_default();
+        let count = stem_counts.entry(stem_of(path)).or_default();
         *count = count.saturating_add(1);
     }
     let bases: Vec<String> = relative_paths
@@ -277,16 +293,23 @@ fn image_names(directory: &Path) -> Vec<(String, Result<EntryName, InvalidName>)
         *count = count.saturating_add(1);
     }
     let mut taken = HashSet::new();
-    let mut named = Vec::with_capacity(relative_paths.len());
-    for (path, base) in relative_paths.iter().zip(&bases) {
+    let mut named = Vec::with_capacity(found.len());
+    for ((path, relative), base) in found.iter().zip(&bases) {
         let text = if base_counts.get(base.as_str()).copied().unwrap_or_default() > 1 {
-            format!("{base}:{}", extension_of(path))
+            format!("{base}:{}", extension_of(relative))
         } else {
             base.clone()
         };
         let text = unused_text(&text, &taken);
         taken.insert(text.clone());
-        named.push((path.clone(), text.parse::<EntryName>()));
+        let image = match text.parse::<EntryName>() {
+            Ok(name) => ImageName::Named {
+                relative: relative.clone(),
+                name,
+            },
+            Err(error) => ImageName::Refused(Report(&error).to_string()),
+        };
+        named.push((path.clone(), image));
     }
     named
 }
@@ -306,14 +329,15 @@ fn extension_of(path: &str) -> &str {
     file_name.rsplit_once('.').map_or("", |(_, extension)| extension)
 }
 
-fn slash_path(path: &Path) -> String {
-    path.components()
-        .filter_map(|component| match component {
-            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
-            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/")
+fn slash_path(path: &Path) -> Option<String> {
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
+            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {}
+        }
+    }
+    Some(parts.join("/"))
 }
 
 fn without_extension(path: &str) -> &str {
