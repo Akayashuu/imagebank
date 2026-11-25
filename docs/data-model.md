@@ -38,7 +38,7 @@ erDiagram
         text image_hash FK
         text name "unique in its collection, defaults to the file stem"
         text origin "captured, uploaded, imported"
-        text source_path "where the bytes came from, if known"
+        text source_path "relative to the imported folder, if known"
         int created_at
     }
     GENERATION {
@@ -95,8 +95,9 @@ Only `generator` is required. `prompt`, `negative`, `seed`, `size` and
 `model` are columns because people search on them. Everything else the
 generator received or produced (grid, kept candidate, style flags,
 post-processing, the job as written in a manifest) goes into `options`, a
-JSON object kept verbatim. Nothing secret belongs there; the import refuses
-a job whose keys look like a secret ([import.md](import.md)).
+JSON object kept verbatim. Nothing secret is kept there: the import drops
+the keys that look like a secret and redacts credential-shaped values
+([import.md](import.md)).
 
 ## Annotation
 

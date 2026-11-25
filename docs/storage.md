@@ -26,6 +26,8 @@ The directory is created with mode `0700` on first use.
 - One image is at most 32 MiB. The format and the size come from the file
   header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
   is an image with a zero width or a zero height (415 `unsupported_image`).
+  An image whose header declares more than 16384 pixels on a side, or more
+  than 64 Mpx in all, is refused the same way, before any pixel is read.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is

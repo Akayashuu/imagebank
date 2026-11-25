@@ -18,13 +18,31 @@ is imported as a single batch instead, and so is a `<dir>` that holds images
 but no sub-directory with images. Images are found at any depth inside a
 batch. The collection name is the folder name normalized to a slug.
 
+## Links are never followed
+
+Symbolic links are never followed, anywhere in the tree. A symlinked batch
+folder, a symlinked image, a symlinked `manifest.json` and a symlink inside a
+batch are each listed in `failures` with their path relative to `<dir>` and
+the reason, and nothing behind them is read. The manifest is opened without
+following a link, and only a regular file is read, so a named pipe or a
+device cannot block the import. The root folder itself is canonicalized
+because it is the path the operator typed; nothing inside it is resolved.
+
 ## Naming entries
 
 An entry is named after its file stem (`casino_a` for
 `sources/concepts/casino_a.png`). When two images of one batch share a
 stem, both are named after their path inside the batch without its
 extension, `/` written as `:` (`sources:anim:north:frame_0`). The entry's
-`source_path` is the absolute path of the file it was read from.
+`source_path` is the path of the file relative to the folder that was
+imported, for example `2026-11-21-octopus-pet/sources/concepts/casino_a.png`.
+It never contains the machine's absolute path.
+
+An image whose name would contain a Unicode format character (zero-width
+spaces and joiners, bidirectional marks and overrides, the invisible
+operators, byte-order marks, language tags and similar characters of the
+general category `Cf`) is refused: it would look like another name and
+could hide text from a reader. It is listed in `failures` and left out.
 
 ## Linking an image to its job
 
@@ -57,19 +75,44 @@ An image with no match is imported without a generation record.
 
 ## Secrets
 
-A key named `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
+Nothing secret is stored, in the metadata or in a generation's `options`.
+Keys are compared after normalization: the name is split into words at
+camelCase boundaries, `-` and `_` separate words, and letter case is ignored,
+so `clientSecret`, `client-secret` and `CLIENT_SECRET` are the same key.
+
+A key is dropped, at any depth, with its value, when its normalized name is
+one of `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
 `authorization`, `cookie`, `private_key`, `access_key`, `secret_key`,
 `client_secret`, `access_token`, `refresh_token`, `auth_token`,
-`bearer_token`, `id_token`, `session_token` or `api_token`, or ending with
-`_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`, anywhere
-in a manifest is dropped, at any depth, before anything is stored. A key
-ending with `_token` is also dropped when its value is a JSON string, so
-`github_token: "ghp_..."` is dropped. The same key is kept when its value is a
-number, a boolean, `null`, an array or an object, so `prompt_token: 5`,
-`max_tokens: 256` and `tokens_used: 3` reach the metadata. The exact names
-above are dropped whatever their value. The match ignores letter case and reads
-`-` as `_`, so `API-Key` is dropped too. The report lists each dropped key
-once under `dropped_secrets`.
+`bearer_token`, `id_token`, `session_token` or `api_token`, or ends with
+`_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`. Whatever
+its value is, so `clientSecret: null` is dropped too.
+
+A key ending with `_token` (`github_token`, `gitlabToken`) is dropped when its
+value holds text: a string, or an array with a string in it. The same key is
+kept when its value is a number, a boolean or `null`, so `prompt_token: 5`,
+`max_tokens: 256` and `tokens_used: 3` reach the metadata.
+
+Every string value is also scanned for credential shapes, whatever its key.
+A match is redacted and the key is recorded as holding a credential:
+
+- a bearer token (`Bearer ghp_...`) keeps its word and loses its value;
+- the user and password of a URL (`https://user:pass@host`) are removed and
+  the URL is kept;
+- a `NAME=value` or `name: value` pair whose name ends in a secret word
+  (`OPENAI_API_KEY=sk-...`, `password: ...`) keeps the name and loses the
+  value;
+- a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
+  `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced.
+
+Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`
+and `a red fox` stay as they are.
+
+The same rules apply to the job object that fills `options`, to the prompt,
+the negative prompt, the model and the purpose. A prompt that held a
+credential keeps its other words and is recorded as `prompt` in
+`dropped_secrets`. The report lists each key once under `dropped_secrets`,
+whether it was dropped or redacted.
 
 ## Failures that stop one thing only
 
@@ -78,9 +121,13 @@ object is listed in `failures` with its path and the reason. That batch is
 skipped whole: its images are not imported and its collection is not
 described. Fix the manifest and import again.
 
-An image whose name is longer than 200 characters, or holds a character a
-name cannot hold, is listed in `failures` and left out; the rest of its
-batch goes on.
+An image whose name is longer than 200 characters, holds a character a
+name cannot hold, or holds a Unicode format character, is listed in
+`failures` and left out; the rest of its batch goes on.
+
+An image whose header declares more than 16384 pixels on a side, or more
+than 64 Mpx in all, is refused with `unsupported_image` before its pixels
+are ever decoded, and is listed in `failures` the same way.
 
 ## Report
 
