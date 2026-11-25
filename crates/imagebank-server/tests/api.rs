@@ -11,6 +11,9 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 const BOUNDARY: &str = "imagebank-test-boundary";
+const PORT: u16 = 7420;
+const HOST: &str = "127.0.0.1:7420";
+const CLIENT: &str = "x-imagebank-client";
 
 #[cfg(test)]
 fn png(salt: u8) -> Vec<u8> {
@@ -24,7 +27,7 @@ fn png(salt: u8) -> Vec<u8> {
 fn app() -> (TempDir, Router) {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path()).unwrap();
-    (directory, imagebank_server::router(Arc::new(bank)))
+    (directory, imagebank_server::router(Arc::new(bank), PORT))
 }
 
 #[cfg(test)]
@@ -65,17 +68,22 @@ async fn json_of(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
 
 #[cfg(test)]
 fn get(uri: &str) -> Request<Body> {
-    Request::get(uri).body(Body::empty()).unwrap()
+    Request::get(uri)
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap()
 }
 
 #[cfg(test)]
 fn upload(image: &[u8], file_name: &str, entry: &Value) -> Request<Body> {
     Request::post("/v1/entries")
+        .header("host", HOST)
         .header(
             "content-type",
             format!("multipart/form-data; boundary={BOUNDARY}"),
         )
         .header("x-imagebank-actor", "agent:test")
+        .header(CLIENT, "test-client")
         .body(multipart(image, file_name, entry))
         .unwrap()
 }
@@ -113,7 +121,9 @@ async fn an_upload_is_found_served_annotated_and_journaled() {
     let change = Request::builder()
         .method(Method::PATCH)
         .uri(format!("/v1/entries/{id}/annotation"))
+        .header("host", HOST)
         .header("content-type", "application/json")
+        .header(CLIENT, "test-client")
         .body(Body::from(json!({"status": "keep", "rating": 5}).to_string()))
         .unwrap();
     let (annotated_status, annotation) = json_of(&app, change).await;
@@ -162,7 +172,9 @@ async fn creating_a_project_twice_answers_created_then_ok() {
     let (_directory, app) = app();
     let create = || {
         Request::post("/v1/projects")
+            .header("host", HOST)
             .header("content-type", "application/json")
+            .header(CLIENT, "test-client")
             .body(Body::from(json!({"name": "shangdi"}).to_string()))
             .unwrap()
     };
@@ -180,4 +192,77 @@ async fn a_public_address_is_refused() {
         refused,
         imagebank_server::ServeError::NotLoopback { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_foreign_host_is_misdirected_and_reads_nothing() {
+    let (_directory, app) = app();
+    let request = Request::get("/v1/projects")
+        .header("host", "evil.example:7420")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::MISDIRECTED_REQUEST, "misdirected".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_foreign_origin_cannot_write() {
+    let (_directory, app) = app();
+    let request = Request::post("/v1/projects")
+        .header("host", HOST)
+        .header("origin", "http://evil.example")
+        .header("content-type", "application/json")
+        .header(CLIENT, "herrscher")
+        .body(Body::from(json!({"name": "shangdi"}).to_string()))
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::FORBIDDEN, "forbidden_origin".to_owned())
+    );
+    let (_, projects) = json_of(&app, get("/v1/projects")).await;
+    assert_eq!(projects, json!([]));
+}
+
+#[tokio::test]
+async fn a_write_without_the_client_header_is_refused_and_stores_nothing() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let request = Request::post("/v1/projects")
+        .header("host", HOST)
+        .header("content-type", "application/json")
+        .body(Body::from(json!({"name": "shangdi"}).to_string()))
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::FORBIDDEN, "client_header_required".to_owned())
+    );
+    let (_, projects) = json_of(&app, get("/v1/projects")).await;
+    assert_eq!(projects, json!([]));
+    let image = Request::post("/v1/entries")
+        .header("host", HOST)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(multipart(&png(4), "b.png", &entry))
+        .unwrap();
+    assert_eq!(
+        error_of(&app, image).await,
+        (StatusCode::FORBIDDEN, "client_header_required".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_loopback_origin_naming_its_client_may_write() {
+    let (_directory, app) = app();
+    let request = Request::post("/v1/projects")
+        .header("host", "localhost:7420")
+        .header("origin", "http://localhost:7420")
+        .header("content-type", "application/json")
+        .header(CLIENT, "herrscher")
+        .body(Body::from(json!({"name": "shangdi"}).to_string()))
+        .unwrap();
+    assert_eq!(json_of(&app, request).await.0, StatusCode::CREATED);
 }

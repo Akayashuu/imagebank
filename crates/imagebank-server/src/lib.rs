@@ -19,6 +19,7 @@
 //! ```
 
 mod error;
+mod guard;
 mod routes;
 mod search;
 mod upload;
@@ -77,7 +78,8 @@ pub async fn serve(
     bank: Bank,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    axum::serve(listener, router(Arc::new(bank)))
+    let port = listener.local_addr()?.port();
+    axum::serve(listener, router(Arc::new(bank), port))
         .with_graceful_shutdown(shutdown)
         .await
 }

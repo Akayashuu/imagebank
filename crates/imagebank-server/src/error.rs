@@ -19,6 +19,12 @@ pub(crate) enum ApiError {
     Invalid { reason: String },
     #[error("the body is over the size limit")]
     TooLarge,
+    #[error("the Host header is not this server's address")]
+    MisdirectedHost,
+    #[error("the Origin header is not this server's address")]
+    ForeignOrigin,
+    #[error("writes need a non-empty x-imagebank-client header")]
+    ClientHeaderRequired,
     #[error("the worker running the request stopped")]
     Worker(#[from] JoinError),
 }
@@ -35,6 +41,9 @@ impl ApiError {
             Self::Bank(error) => bank_status(error),
             Self::Invalid { .. } => (StatusCode::BAD_REQUEST, "invalid"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
+            Self::MisdirectedHost => (StatusCode::MISDIRECTED_REQUEST, "misdirected"),
+            Self::ForeignOrigin => (StatusCode::FORBIDDEN, "forbidden_origin"),
+            Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }
     }
@@ -45,7 +54,10 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Name(_) | BankError::Hash(_) | BankError::Input(_) => (StatusCode::BAD_REQUEST, "invalid"),
         BankError::Image(UnsupportedImage::TooLarge { .. }) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
         BankError::Image(
-            UnsupportedImage::Format | UnsupportedImage::Header { .. } | UnsupportedImage::Dimensions(_),
+            UnsupportedImage::Format
+            | UnsupportedImage::Header { .. }
+            | UnsupportedImage::Dimensions(_)
+            | UnsupportedImage::ZeroSize { .. },
         ) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
         BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         BankError::Conflict { .. } => (StatusCode::CONFLICT, "conflict"),
