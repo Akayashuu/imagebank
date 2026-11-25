@@ -20,6 +20,7 @@
 
 mod error;
 mod guard;
+mod range;
 mod routes;
 mod search;
 mod transport;

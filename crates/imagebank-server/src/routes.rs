@@ -1,5 +1,6 @@
 use std::fmt::Display;
-use std::io;
+use std::io::{self, SeekFrom};
+use std::path::Path as FsPath;
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,7 +10,8 @@ use axum::extract::multipart::MultipartRejection;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, State};
 use axum::http::header::{
-    CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, ETAG, IF_NONE_MATCH, X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
+    X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware;
@@ -23,7 +25,7 @@ use imagebank_core::{
 };
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task;
 use tokio::time::timeout;
@@ -33,6 +35,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
+use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
 
@@ -48,6 +51,7 @@ const STREAM_CHUNK: usize = 64 * 1024;
 const ACTOR_HEADER: &str = "x-imagebank-actor";
 const DEFAULT_ACTOR: &str = "api";
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+const BYTES_UNIT: &str = "bytes";
 
 type Shared = State<Arc<Bank>>;
 
@@ -257,18 +261,29 @@ fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
         .any(|candidate| candidate == etag || candidate == "*")
 }
 
-fn file_chunks(file: File) -> impl Stream<Item = io::Result<Bytes>> {
-    stream::unfold(file, |mut file| async move {
+fn file_chunks<R: AsyncRead + Unpin>(reader: R) -> impl Stream<Item = io::Result<Bytes>> {
+    stream::unfold(reader, |mut reader| async move {
         let mut chunk = vec![0; STREAM_CHUNK];
-        match file.read(&mut chunk).await {
+        match reader.read(&mut chunk).await {
             Ok(0) => None,
             Ok(read) => {
                 chunk.truncate(read);
-                Some((Ok(Bytes::from(chunk)), file))
+                Some((Ok(Bytes::from(chunk)), reader))
             }
-            Err(error) => Some((Err(error), file)),
+            Err(error) => Some((Err(error), reader)),
         }
     })
+}
+
+fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
+    move |source| {
+        BankError::Io {
+            action: FileAction::Read,
+            path: path.to_path_buf(),
+            source,
+        }
+        .into()
+    }
 }
 
 async fn image(
@@ -286,32 +301,71 @@ async fn image(
         )
             .into_response());
     }
-    let file = File::open(&path).await.map_err(|source| BankError::Io {
-        action: FileAction::Read,
-        path: path.clone(),
-        source,
-    })?;
-    let length = file
-        .metadata()
-        .await
-        .map_err(|source| BankError::Io {
-            action: FileAction::Read,
-            path,
-            source,
-        })?
-        .len();
-    Ok(image_response(format, length, etag, file))
+    let mut file = File::open(&path).await.map_err(unreadable(&path))?;
+    let length = file.metadata().await.map_err(unreadable(&path))?.len();
+    match delivery(&headers, length) {
+        Delivery::Whole => Ok(image_response(
+            format,
+            etag,
+            ImageBody {
+                status: StatusCode::OK,
+                length,
+                content_range: None,
+            },
+            file_chunks(file),
+        )),
+        Delivery::Part { start, end } => {
+            file.seek(SeekFrom::Start(start))
+                .await
+                .map_err(unreadable(&path))?;
+            let part_length = end.saturating_sub(start).saturating_add(1);
+            Ok(image_response(
+                format,
+                etag,
+                ImageBody {
+                    status: StatusCode::PARTIAL_CONTENT,
+                    length: part_length,
+                    content_range: Some(format!("bytes {start}-{end}/{length}")),
+                },
+                file_chunks(file.take(part_length)),
+            ))
+        }
+        Delivery::Unsatisfiable => Ok((
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            [
+                (ACCEPT_RANGES, BYTES_UNIT.to_owned()),
+                (CONTENT_RANGE, format!("bytes */{length}")),
+            ],
+        )
+            .into_response()),
+    }
 }
 
-fn image_response(format: ImageFormat, length: u64, etag: String, file: File) -> Response {
-    (
-        [
-            (CONTENT_TYPE, format.media_type().to_owned()),
-            (CONTENT_LENGTH, length.to_string()),
-            (ETAG, etag),
-            (CACHE_CONTROL, IMMUTABLE.to_owned()),
-        ],
-        Body::from_stream(file_chunks(file)),
-    )
-        .into_response()
+struct ImageBody {
+    status: StatusCode,
+    length: u64,
+    content_range: Option<String>,
+}
+
+fn image_response(
+    format: ImageFormat,
+    etag: String,
+    body: ImageBody,
+    chunks: impl Stream<Item = io::Result<Bytes>> + Send + 'static,
+) -> Response {
+    let parts = [
+        (CONTENT_TYPE, format.media_type().to_owned()),
+        (CONTENT_LENGTH, body.length.to_string()),
+        (ETAG, etag),
+        (CACHE_CONTROL, IMMUTABLE.to_owned()),
+        (ACCEPT_RANGES, BYTES_UNIT.to_owned()),
+    ];
+    let mut response = (body.status, parts, Body::from_stream(chunks)).into_response();
+    if let Some(value) = body
+        .content_range
+        .and_then(|range| HeaderValue::try_from(range).ok())
+    {
+        response.headers_mut().insert(CONTENT_RANGE, value);
+    }
+    response
 }

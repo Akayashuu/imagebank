@@ -405,3 +405,70 @@ async fn writes_wait_for_a_slot_and_answer_busy_when_the_bank_stays_held() {
     assert_eq!(answered, 12);
     drop(gate);
 }
+
+#[tokio::test]
+async fn a_range_answers_the_bytes_asked_for_and_nothing_else() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let (_, added) = json_of(&app, upload(&png(9), "range.png", &entry)).await;
+    let hash = added["image"]["hash"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/images/{hash}");
+    let whole = png(9);
+    let length = whole.len();
+
+    let ranged = |range: &str| {
+        Request::get(&uri)
+            .header("host", HOST)
+            .header("range", range)
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    let response = app.clone().oneshot(ranged("bytes=2-5")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        response.headers()["content-range"],
+        format!("bytes 2-5/{length}").as_str()
+    );
+    assert_eq!(response.headers()["content-length"], "4");
+    assert_eq!(response.headers()["accept-ranges"], "bytes");
+    let ranged_bytes = body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(ranged_bytes.as_ref(), &whole[2..=5]);
+
+    let tail = app.clone().oneshot(ranged("bytes=-3")).await.unwrap();
+    assert_eq!(tail.status(), StatusCode::PARTIAL_CONTENT);
+    let tail_bytes = body::to_bytes(tail.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(tail_bytes.as_ref(), &whole[length - 3..]);
+
+    let open = app.clone().oneshot(ranged("bytes=10-")).await.unwrap();
+    assert_eq!(open.status(), StatusCode::PARTIAL_CONTENT);
+    let open_bytes = body::to_bytes(open.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(open_bytes.as_ref(), &whole[10..]);
+
+    let past_end = app
+        .clone()
+        .oneshot(ranged(&format!("bytes=5-{}", length + 100)))
+        .await
+        .unwrap();
+    assert_eq!(past_end.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        past_end.headers()["content-range"],
+        format!("bytes 5-{}/{length}", length - 1).as_str()
+    );
+
+    let unsatisfiable = app
+        .clone()
+        .oneshot(ranged(&format!("bytes={length}-")))
+        .await
+        .unwrap();
+    assert_eq!(unsatisfiable.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+    assert_eq!(
+        unsatisfiable.headers()["content-range"],
+        format!("bytes */{length}").as_str()
+    );
+
+    let several = app.clone().oneshot(ranged("bytes=0-1,4-5")).await.unwrap();
+    assert_eq!(several.status(), StatusCode::OK);
+    let several_bytes = body::to_bytes(several.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(several_bytes.as_ref(), whole.as_slice());
+}
