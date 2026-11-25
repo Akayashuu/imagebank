@@ -78,6 +78,29 @@ fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
 }
 
 #[test]
+fn a_failed_add_leaves_its_blob_for_gc_to_collect_only_after_an_hour() {
+    let (directory, bank) = bank();
+    bank.add(png(16, 16, 5), &new_entry("dice"), &owner()).unwrap();
+    let rejected = bank
+        .add(png(16, 16, 6), &new_entry("dice"), &owner())
+        .unwrap_err();
+    assert!(matches!(rejected, BankError::Conflict { .. }));
+    assert_eq!(files_under(&directory.path().join("data").join("blobs")), 2);
+    assert_eq!(bank.collect_garbage().unwrap().blobs_removed, 0);
+}
+
+#[cfg(test)]
+fn files_under(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() { files_under(&path) } else { 1 }
+        })
+        .sum()
+}
+
+#[test]
 fn search_filters_on_annotation_generation_and_text() {
     let (_directory, bank) = bank();
     let kept = bank.add(png(8, 8, 3), &new_entry("cat"), &owner()).unwrap();
