@@ -24,7 +24,20 @@ The directory is created with mode `0700` on first use.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - One image is at most 32 MiB. The format and the size come from the file
-  header; anything that is not PNG, WebP, GIF or JPEG is refused.
+  header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
+  is an image with a zero width or a zero height (415 `unsupported_image`).
+- Writing bytes that are already stored renews the file's modification
+  time, so `gc` counts a re-added image as recent again.
+- `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
+  a symlink, is neither followed nor removed.
+
+## Export
+
+`imagebank export` writes a collection into an empty target directory. The
+files go first into a staging folder `.imagebank-export-*` beside the target,
+which is renamed to the target only once complete. A failed export removes
+the staging folder and leaves no target behind. The staging folder is
+created with mode `0700`, and the exported folder keeps that mode.
 
 ## SQLite
 

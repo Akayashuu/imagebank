@@ -57,10 +57,24 @@ An image with no match is imported without a generation record.
 
 ## Secrets
 
-A key named `secret`, `token`, `password`, `api_key`, `apikey` or
-`authorization`, or ending with `_token`, `_secret` or `_password`, anywhere
-in a manifest is dropped, at any depth, before anything is stored. The
-report lists every dropped key under `dropped_secrets`.
+A key named `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
+`authorization`, `cookie`, `private_key`, `access_key`, `secret_key` or
+`client_secret`, or ending with `_token`, `_secret`, `_password`, `_api_key`,
+`_private_key` or `_access_key`, anywhere in a manifest is dropped, at any
+depth, before anything is stored. The match ignores letter case and reads
+`-` as `_`, so `API-Key` is dropped too. The report lists each dropped key
+once under `dropped_secrets`.
+
+## Failures that stop one thing only
+
+A `manifest.json` that cannot be read, is not valid JSON or is not a JSON
+object is listed in `failures` with its path and the reason. That batch is
+skipped whole: its images are not imported and its collection is not
+described. Fix the manifest and import again.
+
+An image whose name is longer than 200 characters, or holds a character a
+name cannot hold, is listed in `failures` and left out; the rest of its
+batch goes on.
 
 ## Report
 

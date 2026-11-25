@@ -25,3 +25,4 @@ made, and lets people and agents find, view and judge them across projects.
 | [0004](adr/0004-loopback-without-authentication.md) | the HTTP API listens on loopback only and has no authentication yet |
 | [0005](adr/0005-hand-written-mcp-transport.md) | the MCP server is a small hand-written JSON-RPC loop over stdio |
 | [0006](adr/0006-every-change-is-journaled.md) | every annotation change is journaled with its actor |
+| [0007](adr/0007-host-origin-and-client-header-checks.md) | requests must name the loopback server, and writes must name their client |
