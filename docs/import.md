@@ -101,4 +101,5 @@ left out without stopping the import.
 
 An image already present under the same name in the same collection is
 skipped, so running the import again after a new batch only adds the new
-images. `--dry-run` prints what would be added and changes nothing.
+images. `--dry-run` runs the same checks as a real import (manifest, secrets, image
+validation) and reports the same counts and failures, but changes nothing.

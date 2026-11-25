@@ -52,7 +52,7 @@ fn a_dry_run_writes_nothing() {
         dry_run: true,
     };
     let report = bank.import(&incoming, &options, &owner()).unwrap();
-    assert_eq!(report.added, 4);
+    assert_eq!((report.added, report.linked, report.failures.len()), (3, 2, 1));
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
 }
 
@@ -208,4 +208,15 @@ fn a_refused_image_with_a_matching_job_is_neither_added_nor_linked() {
     .unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!((report.added, report.linked, report.failures.len()), (0, 0, 1));
+}
+
+#[test]
+fn a_dry_run_reports_exactly_what_the_real_run_reports() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    let mut dry = bank.import(&incoming, &import_options(true), &owner()).unwrap();
+    let real = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    dry.dry_run = false;
+    assert_eq!(dry, real);
 }

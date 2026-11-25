@@ -116,16 +116,16 @@ impl Bank {
             }
         };
         let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
-        if let Some(manifest) = &manifest
-            && !options.dry_run
-        {
+        if let Some(manifest) = &manifest {
             let metadata = manifest.metadata(&mut report.dropped_secrets);
-            self.catalog.describe_collection(
-                &options.project,
-                &batch.collection,
-                &manifest.purpose(),
-                &metadata,
-            )?;
+            if !options.dry_run {
+                self.catalog.describe_collection(
+                    &options.project,
+                    &batch.collection,
+                    &manifest.purpose(),
+                    &metadata,
+                )?;
+            }
         }
         for (relative_path, name) in image_names(&batch.directory) {
             let name = match name {
@@ -146,11 +146,6 @@ impl Bank {
                 manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
             });
             let linked = generation.is_some();
-            if options.dry_run {
-                report.added = report.added.saturating_add(1);
-                report.linked = report.linked.saturating_add(u64::from(linked));
-                continue;
-            }
             let path = batch.directory.join(&relative_path);
             let entry = NewEntry {
                 project: options.project.clone(),
@@ -161,8 +156,15 @@ impl Bank {
                 generation,
                 annotation: AnnotationChange::default(),
             };
-            match Self::read_image_file(&path).and_then(|bytes| self.add(&bytes, &entry, actor)) {
-                Ok(_) => {
+            let outcome = if options.dry_run {
+                Self::check_image_file(&path)
+            } else {
+                Self::read_image_file(&path)
+                    .and_then(|bytes| self.add(&bytes, &entry, actor))
+                    .map(drop)
+            };
+            match outcome {
+                Ok(()) => {
                     report.added = report.added.saturating_add(1);
                     report.linked = report.linked.saturating_add(u64::from(linked));
                 }
