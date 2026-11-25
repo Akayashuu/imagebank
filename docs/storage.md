@@ -51,7 +51,11 @@ The directory is created with mode `0700` on first use.
 `imagebank export` writes a collection into an empty target directory. The
 files go first into a staging folder `.imagebank-export-*` beside the target,
 which is renamed to the target only once complete. A failed export removes
-the staging folder and leaves no target behind. The staging folder is
+the staging folder and leaves no target behind. Each image is written under
+`sources/` at the path its name gives, `:` making sub-folders. Two names that
+would give one file get a counter (`_2`), and a file name longer than 255
+bytes is shortened at a character boundary; the manifest's `source` field
+records the path each entry got. The staging folder is
 created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.

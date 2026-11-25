@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::Path;
 
+use walkdir::WalkDir;
+
 use imagebank_core::{
     AnnotationChange, BankError, Generation, ImportOptions, JournalField, Missing, NewEntry, Origin, Rating,
     SearchQuery, Status,
@@ -45,7 +47,7 @@ fn an_added_image_comes_back_with_its_bytes_and_story() {
 
 #[cfg(test)]
 fn blob_files(blobs: &Path) -> usize {
-    walkdir::WalkDir::new(blobs)
+    WalkDir::new(blobs)
         .into_iter()
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
@@ -287,4 +289,39 @@ fn a_target_that_names_no_folder_is_refused_before_any_write() {
         })
         .count();
     assert_eq!(leftovers, 0);
+}
+
+#[cfg(test)]
+fn exported_files(sources: &Path) -> Vec<String> {
+    WalkDir::new(sources)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
+#[test]
+fn entries_whose_names_map_to_one_file_each_keep_their_own_image() {
+    let (directory, bank) = bank();
+    bank.add(&png(8, 8, 1), &new_entry("a:"), &owner()).unwrap();
+    bank.add(&png(8, 8, 2), &new_entry("a:_"), &owner()).unwrap();
+    let target = directory.path().join("out");
+    bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
+    assert_eq!(exported_files(&target.join("sources")).len(), 2);
+}
+
+#[test]
+fn a_long_entry_name_is_exported_under_file_names_that_fit() {
+    let (directory, bank) = bank();
+    let folder = "é".repeat(150);
+    bank.add(&png(8, 8, 1), &new_entry(&"é".repeat(200)), &owner())
+        .unwrap();
+    bank.add(&png(8, 8, 2), &new_entry(&format!("{folder}:x")), &owner())
+        .unwrap();
+    let target = directory.path().join("out");
+    bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
+    let files = exported_files(&target.join("sources"));
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|file| file.len() <= 255), "{files:?}");
 }
