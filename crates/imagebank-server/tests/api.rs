@@ -1,6 +1,7 @@
 //! The API through its router, request by request.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::body::{self, Body};
@@ -8,6 +9,7 @@ use axum::http::{Method, Request, StatusCode};
 use imagebank_core::Bank;
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::task::JoinSet;
 use tower::ServiceExt;
 
 const BOUNDARY: &str = "imagebank-test-boundary";
@@ -311,4 +313,95 @@ async fn a_rating_filter_that_is_not_a_number_is_invalid_and_named() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid");
     assert!(body["error"]["message"].as_str().unwrap().contains("`five`"));
+}
+
+#[tokio::test]
+async fn every_response_says_no_sniffing_and_same_origin() {
+    let (_directory, app) = app();
+    let response = app.clone().oneshot(get("/v1/health")).await.unwrap();
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.headers()["cross-origin-resource-policy"], "same-origin");
+    let missing = app.clone().oneshot(get("/v1/nothing-here")).await.unwrap();
+    assert_eq!(missing.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(missing.headers()["cross-origin-resource-policy"], "same-origin");
+}
+
+#[tokio::test]
+async fn an_image_streams_with_its_hash_as_etag_and_answers_304() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let (_, added) = json_of(&app, upload(&png(7), "stream.png", &entry)).await;
+    let hash = added["image"]["hash"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/images/{hash}");
+
+    let response = app.clone().oneshot(get(&uri)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["content-type"], "image/png");
+    assert_eq!(response.headers()["etag"], format!("\"{hash}\"").as_str());
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(
+        response.headers()["content-length"],
+        png(7).len().to_string().as_str()
+    );
+    assert!(
+        response.headers()["cache-control"]
+            .to_str()
+            .unwrap()
+            .contains("immutable")
+    );
+    let bytes = body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(bytes.as_ref(), png(7).as_slice());
+
+    let etag = format!("\"{hash}\"");
+    let revalidate = Request::get(&uri)
+        .header("host", HOST)
+        .header("if-none-match", etag.as_str())
+        .body(Body::empty())
+        .unwrap();
+    let (status, body) = send(&app, revalidate).await;
+    assert_eq!(status, StatusCode::NOT_MODIFIED);
+    assert_eq!(body, Vec::<u8>::new());
+
+    let stale = Request::get(&uri)
+        .header("host", HOST)
+        .header("if-none-match", "\"not-this-one\"")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&app, stale).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn writes_wait_for_a_slot_and_answer_busy_when_the_bank_stays_held() {
+    use std::fs::File;
+    use std::time::Instant;
+
+    let (directory, app) = app();
+    let gate = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(directory.path().join("gc.lock"))
+        .unwrap();
+    gate.lock().unwrap();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let started = Instant::now();
+    let mut uploads = JoinSet::new();
+    for salt in 0..12 {
+        let app = app.clone();
+        let entry = entry.clone();
+        uploads.spawn(async move {
+            let (status, body) = error_of(&app, upload(&png(salt), "held.png", &entry)).await;
+            (status, body, Instant::now())
+        });
+    }
+    let mut answered = 0;
+    while let Some(outcome) = uploads.join_next().await {
+        let (status, code, finished) = outcome.unwrap();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(code, "busy");
+        assert!(finished.duration_since(started) < Duration::from_secs(30));
+        answered += 1;
+    }
+    assert_eq!(answered, 12);
+    drop(gate);
 }

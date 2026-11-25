@@ -10,6 +10,8 @@ publish.workspace = true
 
 [dependencies]
 axum.workspace = true
+futures-util.workspace = true
+hyper-util.workspace = true
 imagebank-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -22,6 +22,7 @@ mod error;
 mod guard;
 mod routes;
 mod search;
+mod transport;
 mod upload;
 
 use std::io;
@@ -79,7 +80,5 @@ pub async fn serve(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let port = listener.local_addr()?.port();
-    axum::serve(listener, router(Arc::new(bank), port))
-        .with_graceful_shutdown(shutdown)
-        .await
+    transport::run(listener, router(Arc::new(bank), port), shutdown).await
 }
