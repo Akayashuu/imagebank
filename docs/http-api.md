@@ -9,14 +9,14 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid` | a field, a query parameter or the body does not parse, or a rating is not a whole number |
+| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, or the request has more than one `Host` header |
 | 403 | `forbidden_origin` | an `Origin` header that is not a loopback address of this server |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, or the image has no width or no height |
-| 421 | `misdirected` | a `Host` header that is not a loopback name of this server |
+| 421 | `misdirected` | a `Host` header that is not a loopback name of this server, or an absolute-form request URI whose authority is not one |
 | 503 | `busy` | the index stayed locked by another writer for five seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
 
@@ -30,6 +30,12 @@ Every request is checked before its route runs
 - `Host` must be `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`,
   with the port the server listens on. Any other host answers 421
   `misdirected` and reads nothing.
+- A request that carries more than one `Host` header answers 400 `invalid`,
+  as RFC 9112 section 3.2 requires, and reads nothing.
+- A request whose URI is in absolute form, such as
+  `http://evil.example:7420/v1/entries`, names its own authority. That
+  authority must be one of the three names above with the port, else the
+  request answers 421 `misdirected` even when its `Host` header is allowed.
 - An `Origin` header, which browsers send, must be one of those names with
   `http://` in front. Any other origin answers 403 `forbidden_origin`.
 - A write (any method but `GET` or `HEAD`) must carry a non-empty

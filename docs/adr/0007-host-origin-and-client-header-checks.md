@@ -14,7 +14,9 @@ as same-origin. Either lets a page write to the bank or read it.
 
 Every request passes a guard before its route runs:
 
-- the `Host` header must be a loopback name with the server's port, else 421
+- the `Host` header must be a loopback name with the server's port, else 421;
+  more than one `Host` header answers 400 (RFC 9112 section 3.2), and an
+  absolute-form request URI must name an allowed authority, else 421
   `misdirected`;
 - an `Origin` header, when present, must be a loopback origin, else 403
   `forbidden_origin`;

@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::extract::{Request, State};
 use axum::http::header::{HOST, ORIGIN};
-use axum::http::{HeaderMap, HeaderValue, Method};
+use axum::http::{HeaderMap, HeaderValue, Method, Uri};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
@@ -32,8 +32,11 @@ impl Guard {
         }
     }
 
-    fn check(&self, method: &Method, headers: &HeaderMap) -> Result<(), ApiError> {
-        if !admits(&self.hosts, headers.get(HOST)) {
+    fn check(&self, method: &Method, uri: &Uri, headers: &HeaderMap) -> Result<(), ApiError> {
+        if headers.get_all(HOST).iter().count() > 1 {
+            return Err(ApiError::invalid("the request has more than one Host header"));
+        }
+        if !admits(&self.hosts, headers.get(HOST)) || !self.allows_authority(uri) {
             return Err(ApiError::MisdirectedHost);
         }
         if headers.contains_key(ORIGIN) && !admits(&self.origins, headers.get(ORIGIN)) {
@@ -43,6 +46,11 @@ impl Guard {
             return Err(ApiError::ClientHeaderRequired);
         }
         Ok(())
+    }
+
+    fn allows_authority(&self, uri: &Uri) -> bool {
+        uri.authority()
+            .is_none_or(|authority| self.hosts.iter().any(|host| host == authority.as_str()))
     }
 }
 
@@ -64,7 +72,7 @@ fn names_its_client(headers: &HeaderMap) -> bool {
 }
 
 pub(crate) async fn enforce(State(guard): State<Arc<Guard>>, request: Request, next: Next) -> Response {
-    match guard.check(request.method(), request.headers()) {
+    match guard.check(request.method(), request.uri(), request.headers()) {
         Ok(()) => next.run(request).await,
         Err(error) => error.into_response(),
     }

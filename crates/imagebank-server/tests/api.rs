@@ -266,3 +266,49 @@ async fn a_loopback_origin_naming_its_client_may_write() {
         .unwrap();
     assert_eq!(json_of(&app, request).await.0, StatusCode::CREATED);
 }
+
+#[tokio::test]
+async fn a_request_with_two_host_headers_is_invalid() {
+    let (_directory, app) = app();
+    let request = Request::get("/v1/projects")
+        .header("host", HOST)
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::BAD_REQUEST, "invalid".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn an_absolute_uri_naming_a_foreign_authority_is_misdirected() {
+    let (_directory, app) = app();
+    let request = Request::get("http://evil.example:7420/v1/projects")
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::MISDIRECTED_REQUEST, "misdirected".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn an_absolute_uri_naming_a_loopback_authority_is_served() {
+    let (_directory, app) = app();
+    let request = Request::get("http://127.0.0.1:7420/v1/health")
+        .header("host", HOST)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(json_of(&app, request).await.0, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_rating_filter_that_is_not_a_number_is_invalid_and_named() {
+    let (_directory, app) = app();
+    let (status, body) = json_of(&app, get("/v1/entries?min_rating=five")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(body["error"]["code"], "invalid");
+    assert!(body["error"]["message"].as_str().unwrap().contains("`five`"));
+}
