@@ -24,3 +24,8 @@ directly.
 3. `cargo test --locked --workspace`
 4. `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`
 5. no file over 500 lines, no `//` comment, no `#[allow]`, no en or em dash
+
+The hook runs on every push, branch deletions included, and is per clone.
+`git push --no-verify` skips it. `check.sh` runs its build and tests under
+`systemd-run --user` (the memory cap), so a host without a user systemd session
+refuses the push.

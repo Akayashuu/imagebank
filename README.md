@@ -63,6 +63,11 @@ The hook runs `./check.sh`, then `cargo deny --locked check` and
 `cargo-deny` and `cargo-machete` on the `PATH`; it stops with a message naming
 any that is missing. It honours `CARGO_TARGET_DIR` when set.
 
+The hook runs on every push, branch deletions included. It is per clone, so
+run the `git config` line in each clone. `git push --no-verify` skips it.
+`check.sh` runs its build and tests under `systemd-run --user` to cap memory,
+so a host without a user systemd session refuses every push.
+
 ## License
 
 MIT
