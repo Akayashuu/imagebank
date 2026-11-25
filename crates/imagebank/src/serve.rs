@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
+use std::time::Duration;
 
 use imagebank_core::Bank;
 use tokio::runtime::Builder;
@@ -9,6 +10,8 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::failure::Failure;
+
+const BLOCKING_SHUTDOWN_BOUND: Duration = Duration::from_secs(15);
 
 /// What stopped the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,12 +65,14 @@ pub(crate) fn run(bank: Bank, listen: SocketAddr) -> Result<(), Failure> {
         .enable_all()
         .build()
         .map_err(Failure::Runtime)?;
-    runtime.block_on(async {
+    let outcome = runtime.block_on(async {
         let shutdown = Shutdown::install().map_err(Failure::Runtime)?;
         let listener = imagebank_server::bind(listen).await?;
         tracing::info!(%listen, data = %bank.root().display(), "serving");
         imagebank_server::serve(listener, bank, shutdown.wait())
             .await
             .map_err(Failure::Serve)
-    })
+    });
+    runtime.shutdown_timeout(BLOCKING_SHUTDOWN_BOUND);
+    outcome
 }

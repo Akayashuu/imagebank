@@ -34,7 +34,7 @@ impl Exit {
                 Self::DataError
             }
             BankError::NotFound(_) => Self::NoInput,
-            BankError::Busy(_) => Self::Unavailable,
+            BankError::Busy(_) | BankError::Held { .. } => Self::Unavailable,
             BankError::Conflict { .. } => Self::CannotCreate,
             BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => Self::IoError,
         }
