@@ -23,8 +23,9 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 
 The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
 
-A write that waits longer than 60 seconds answers 408 without a JSON body.
-The server does not cancel the write: it may still commit. A client that
+A request that takes longer than 60 seconds answers 408 without a JSON body.
+The timeout covers every request. The server does not cancel a write: it may
+still commit. A client that
 retries the same upload must expect 409 `conflict` for the same name, and
 should treat that 409 as success after it checks that the entry exists in the
 collection. The lock that makes a write wait is described in

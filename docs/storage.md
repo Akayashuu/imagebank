@@ -40,8 +40,8 @@ The directory is created with mode `0700` on first use.
 - The lock is not fair: `flock` gives no queue, so a steady stream of adds can
   delay a waiting `gc`, and `gc` blocks every add for its whole sweep. Run
   `imagebank gc` when no import or agent session is writing. An add that waits
-  behind a long sweep can outlast the HTTP request timeout (60 s): the server
-  answers 408 while the add still commits. A client that retries after a 408
+  behind a long sweep can outlast the HTTP request timeout (60 s), which
+  applies to every request: the server answers 408 while the add still commits. A client that retries after a 408
   gets 409 `conflict` for the same name, and must check the collection: when
   the entry is there, the add succeeded.
 
