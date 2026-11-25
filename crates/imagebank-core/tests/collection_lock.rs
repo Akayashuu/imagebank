@@ -1,6 +1,9 @@
 //! A collection in flight and a gc run exclude each other.
 
 use std::fs;
+use std::sync::mpsc::{self, Receiver};
+use std::thread;
+use std::time::Duration;
 
 use imagebank_core::{Actor, AnnotationChange, Bank, Generation, NewEntry, Origin, Slug};
 use tempfile::TempDir;
@@ -47,61 +50,86 @@ fn bank() -> (TempDir, Bank) {
     (directory, bank)
 }
 
-#[test]
-fn an_add_waits_while_a_collection_holds_the_bank() {
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Duration;
-    let (directory, bank) = bank();
-    let collection = fs::File::options()
+const WINDOW: Duration = Duration::from_secs(1);
+const RELEASE_LIMIT: Duration = Duration::from_secs(10);
+
+#[cfg(test)]
+fn spawn_op<'scope, 'env, F>(scope: &'scope thread::Scope<'scope, 'env>, op: F) -> Receiver<()>
+where
+    F: FnOnce() + Send + 'scope,
+{
+    let (done, finished) = mpsc::channel();
+    scope.spawn(move || {
+        op();
+        done.send(()).unwrap();
+    });
+    finished
+}
+
+#[cfg(test)]
+fn lock_file(directory: &TempDir) -> fs::File {
+    fs::File::options()
         .create(true)
         .write(true)
         .truncate(false)
         .open(directory.path().join("data/gc.lock"))
-        .unwrap();
-    collection.lock().unwrap();
-    let (done, finished) = mpsc::channel();
-    let early = thread::scope(|scope| {
-        scope.spawn(|| {
+        .unwrap()
+}
+
+#[test]
+fn an_add_waits_while_a_collection_holds_the_bank() {
+    let (directory, bank) = bank();
+    thread::scope(|scope| {
+        let control = spawn_op(scope, || {
             bank.add(&png(32, 32, 2), &new_entry("octopus"), &owner())
                 .unwrap();
-            done.send(()).unwrap();
         });
-        let early = finished.recv_timeout(Duration::from_millis(200)).is_ok();
+        assert!(
+            control.recv_timeout(WINDOW).is_ok(),
+            "the control add must finish within the window"
+        );
+        let collection = lock_file(&directory);
+        collection.lock().unwrap();
+        let held = spawn_op(scope, || {
+            bank.add(&png(32, 32, 3), &new_entry("squid"), &owner()).unwrap();
+        });
+        let finished_while_held = held.recv_timeout(WINDOW).is_ok();
         drop(collection);
-        if !early {
-            finished.recv().unwrap();
-        }
-        early
+        let released = finished_while_held || held.recv_timeout(RELEASE_LIMIT).is_ok();
+        assert!(
+            released,
+            "the add must finish once the collection releases the bank"
+        );
+        assert!(!finished_while_held, "an add must wait for a running collection");
     });
-    assert!(!early, "an add must wait for a running collection");
 }
 
 #[test]
 fn a_collection_waits_while_an_add_holds_the_bank() {
-    use std::sync::mpsc;
-    use std::thread;
-    use std::time::Duration;
     let (directory, bank) = bank();
-    let add = fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(directory.path().join("data/gc.lock"))
-        .unwrap();
-    add.lock_shared().unwrap();
-    let (done, finished) = mpsc::channel();
-    let early = thread::scope(|scope| {
-        scope.spawn(|| {
+    thread::scope(|scope| {
+        let control = spawn_op(scope, || {
             bank.collect_garbage().unwrap();
-            done.send(()).unwrap();
         });
-        let early = finished.recv_timeout(Duration::from_millis(200)).is_ok();
+        assert!(
+            control.recv_timeout(WINDOW).is_ok(),
+            "the control collection must finish within the window"
+        );
+        let add = lock_file(&directory);
+        add.lock_shared().unwrap();
+        let held = spawn_op(scope, || {
+            bank.collect_garbage().unwrap();
+        });
+        let finished_while_held = held.recv_timeout(WINDOW).is_ok();
         drop(add);
-        if !early {
-            finished.recv().unwrap();
-        }
-        early
+        let released = finished_while_held || held.recv_timeout(RELEASE_LIMIT).is_ok();
+        assert!(
+            released,
+            "the collection must finish once the add releases the bank"
+        );
+        assert!(
+            !finished_while_held,
+            "a collection must wait for an add in flight"
+        );
     });
-    assert!(!early, "a collection must wait for an add in flight");
 }
