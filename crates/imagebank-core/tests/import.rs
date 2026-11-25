@@ -193,3 +193,19 @@ fn a_batch_folder_whose_name_is_not_a_slug_is_a_failure_and_the_others_go_on() {
     assert_eq!(report.failures.len(), 1);
     assert!(report.failures.first().unwrap().path.ends_with("!!!"));
 }
+
+#[test]
+fn a_refused_image_with_a_matching_job_is_neither_added_nor_linked() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let batch = incoming.join("pets");
+    fs::create_dir_all(&batch).unwrap();
+    fs::write(batch.join("bad.png"), b"not an image at all").unwrap();
+    fs::write(
+        batch.join("manifest.json"),
+        r#"{"jobs":[{"name":"bad","prompt":"x","seed":1}]}"#,
+    )
+    .unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((report.added, report.linked, report.failures.len()), (0, 0, 1));
+}
