@@ -513,6 +513,7 @@ dependencies = [
  "imagebank-server",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "tracing",
