@@ -93,7 +93,9 @@ impl FromStr for Rating {
     type Err = InvalidInput;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let rating = text.parse::<i64>().unwrap_or(i64::MAX);
+        let rating = text.parse::<i64>().ok().ok_or_else(|| InvalidInput::RatingText {
+            text: text.to_owned(),
+        })?;
         Self::try_from(rating)
     }
 }
@@ -254,5 +256,14 @@ mod tests {
             serde_json::from_str(r#"{"status":"keep","tags_add":["hero"]}"#).unwrap();
         assert_eq!(change.status, Some(Status::Keep));
         assert!(!change.is_empty());
+    }
+
+    #[test]
+    fn a_rating_too_large_to_parse_is_named_as_written() {
+        let error = "99999999999999999999".parse::<Rating>().unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "a rating is 0 to 5, not `99999999999999999999`"
+        );
     }
 }

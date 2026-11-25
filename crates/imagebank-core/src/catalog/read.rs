@@ -4,7 +4,7 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
-use super::{Catalog, from_millis};
+use super::{Catalog, from_millis, id_of};
 use crate::entry::{Entry, EntryId};
 use crate::error::{BankError, Missing};
 use crate::image::{ImageFormat, ImageHash};
@@ -37,6 +37,32 @@ impl Catalog {
             Ok(SearchPage {
                 entries,
                 total: u64::try_from(total).map_err(BankError::corrupt)?,
+            })
+        })
+    }
+
+    pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {
+        self.read(|connection| {
+            project_id(connection, project)?
+                .map(|_| ())
+                .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))
+        })
+    }
+
+    pub(crate) fn require_collection(&self, project: &Slug, collection: &Slug) -> Result<(), BankError> {
+        self.read(|connection| {
+            id_of(
+                connection,
+                "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id \
+                 WHERE p.name = ? AND c.name = ?",
+                params![project.as_str(), collection.as_str()],
+            )?
+            .map(|_| ())
+            .ok_or_else(|| {
+                BankError::NotFound(Missing::Collection {
+                    project: project.clone(),
+                    collection: collection.clone(),
+                })
             })
         })
     }
@@ -190,7 +216,7 @@ pub(super) fn entry_in(connection: &Connection, id: EntryId) -> Result<Entry, Ba
 }
 
 pub(super) fn project_id(connection: &Connection, project: &Slug) -> Result<Option<i64>, BankError> {
-    super::id_of(
+    id_of(
         connection,
         "SELECT id FROM project WHERE name = ?",
         [project.as_str()],

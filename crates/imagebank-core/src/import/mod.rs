@@ -8,12 +8,13 @@ use serde::Serialize;
 use walkdir::WalkDir;
 
 use self::linker::Manifest;
+use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::Bank;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageFormat;
-use crate::name::{Actor, EntryName, Slug};
+use crate::name::{Actor, EntryName, InvalidName, Slug};
 
 const MANIFEST_FILE: &str = "manifest.json";
 
@@ -90,6 +91,8 @@ impl Bank {
             self.import_batch(&batch, options, actor, &mut report)?;
             report.collections = report.collections.saturating_add(1);
         }
+        let mut listed = HashSet::new();
+        report.dropped_secrets.retain(|key| listed.insert(key.clone()));
         Ok(report)
     }
 
@@ -101,9 +104,16 @@ impl Bank {
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let manifest_path = batch.directory.join(MANIFEST_FILE);
-        let manifest = fs::read_to_string(&manifest_path)
-            .ok()
-            .and_then(|text| Manifest::parse(&text));
+        let manifest = match Manifest::load(&manifest_path) {
+            Ok(manifest) => manifest,
+            Err(error) => {
+                report.failures.push(ImportFailure {
+                    path: manifest_path,
+                    reason: Report(&error).to_string(),
+                });
+                return Ok(());
+            }
+        };
         let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
         if let Some(manifest) = &manifest
             && !options.dry_run
@@ -116,7 +126,17 @@ impl Bank {
                 &metadata,
             )?;
         }
-        for (relative_path, name) in image_names(&batch.directory)? {
+        for (relative_path, name) in image_names(&batch.directory) {
+            let name = match name {
+                Ok(name) => name,
+                Err(error) => {
+                    report.failures.push(ImportFailure {
+                        path: batch.directory.join(&relative_path),
+                        reason: Report(&error).to_string(),
+                    });
+                    continue;
+                }
+            };
             if existing.contains(name.as_str()) {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
@@ -203,7 +223,7 @@ fn holds_images(directory: &Path) -> bool {
     image_files(directory).next().is_some()
 }
 
-fn image_names(directory: &Path) -> Result<Vec<(String, EntryName)>, BankError> {
+fn image_names(directory: &Path) -> Vec<(String, Result<EntryName, InvalidName>)> {
     let relative_paths: Vec<String> = image_files(directory)
         .filter_map(|path| path.strip_prefix(directory).ok().map(slash_path))
         .collect();
@@ -221,12 +241,16 @@ fn image_names(directory: &Path) -> Result<Vec<(String, EntryName)>, BankError> 
         } else {
             stem.to_owned()
         };
-        let name: EntryName = text.parse()?;
-        if seen.insert(name.clone()) {
-            named.push((path, name));
+        match text.parse::<EntryName>() {
+            Ok(name) => {
+                if seen.insert(name.clone()) {
+                    named.push((path, Ok(name)));
+                }
+            }
+            Err(error) => named.push((path, Err(error))),
         }
     }
-    Ok(named)
+    named
 }
 
 fn slash_path(path: &Path) -> String {

@@ -109,7 +109,8 @@ impl Bank {
     /// # Errors
     ///
     /// Returns [`BankError::Input`] when the page size is out of range or a
-    /// collection is given without its project.
+    /// collection is given without its project, and [`BankError::NotFound`]
+    /// when the project, or the collection in it, does not exist.
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
         if query.limit == 0 || query.limit > MAX_PAGE {
             return Err(InvalidInput::Limit {
@@ -120,6 +121,12 @@ impl Bank {
         }
         if query.collection.is_some() && query.project.is_none() {
             return Err(InvalidInput::CollectionWithoutProject.into());
+        }
+        if let Some(project) = &query.project {
+            self.catalog.require_project(project)?;
+            if let Some(collection) = &query.collection {
+                self.catalog.require_collection(project, collection)?;
+            }
         }
         self.catalog.search(query)
     }

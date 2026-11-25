@@ -151,6 +151,12 @@ pub enum InvalidInput {
         /// The refused rating.
         rating: i64,
     },
+    /// A rating that is not a whole number.
+    #[error("a rating is 0 to 5, not `{text}`")]
+    RatingText {
+        /// The refused text, as written.
+        text: String,
+    },
     /// A status that is not one of the four.
     #[error("`{status}` is not a status: unreviewed, keep, maybe or reject")]
     Status {

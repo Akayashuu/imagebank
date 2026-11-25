@@ -1,20 +1,52 @@
+use std::fs;
+use std::io;
+use std::path::Path;
+
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use crate::entry::Generation;
 use crate::image::ImageFormat;
 use crate::name::Slug;
 
-const SECRET_KEYS: [&str; 6] = [
+const SECRET_KEYS: [&str; 12] = [
     "secret",
     "token",
     "password",
+    "passwd",
     "api_key",
     "apikey",
     "authorization",
+    "cookie",
+    "private_key",
+    "access_key",
+    "secret_key",
+    "client_secret",
 ];
 type Job = Map<String, Value>;
 
-const SECRET_SUFFIXES: [&str; 3] = ["_token", "_secret", "_password"];
+const SECRET_SUFFIXES: [&str; 6] = [
+    "_token",
+    "_secret",
+    "_password",
+    "_api_key",
+    "_private_key",
+    "_access_key",
+];
+
+/// Why a manifest could not be read as a JSON object.
+#[derive(Debug, Error)]
+pub(super) enum ManifestError {
+    /// The file exists but cannot be read.
+    #[error("cannot read the manifest")]
+    Read(#[source] io::Error),
+    /// The text is not JSON.
+    #[error("the manifest is not valid JSON")]
+    Json(#[source] serde_json::Error),
+    /// The JSON is not an object.
+    #[error("the manifest is not a JSON object")]
+    NotAnObject,
+}
 
 /// How well a manifest object points at an image; a higher rank wins, then a longer reference.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -33,15 +65,23 @@ pub(super) struct Manifest {
 }
 
 impl Manifest {
-    pub(super) fn parse(text: &str) -> Option<Self> {
-        let Value::Object(root) = serde_json::from_str(text).ok()? else {
-            return None;
+    pub(super) fn load(path: &Path) -> Result<Option<Self>, ManifestError> {
+        match fs::read_to_string(path) {
+            Ok(text) => Self::parse(&text).map(Some),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(ManifestError::Read(error)),
+        }
+    }
+
+    pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
+        let Value::Object(root) = serde_json::from_str(text).map_err(ManifestError::Json)? else {
+            return Err(ManifestError::NotAnObject);
         };
         let mut jobs = Vec::new();
         for value in root.values() {
             collect_objects(value, &mut jobs);
         }
-        Some(Self { root, jobs })
+        Ok(Self { root, jobs })
     }
 
     pub(super) fn purpose(&self) -> String {
@@ -199,8 +239,9 @@ fn pixel_size(value: &Value) -> Option<u32> {
 }
 
 fn is_secret(key: &str) -> bool {
-    let lower = key.to_ascii_lowercase();
-    SECRET_KEYS.contains(&lower.as_str()) || SECRET_SUFFIXES.iter().any(|suffix| lower.ends_with(suffix))
+    let normalized = key.to_ascii_lowercase().replace('-', "_");
+    SECRET_KEYS.contains(&normalized.as_str())
+        || SECRET_SUFFIXES.iter().any(|suffix| normalized.ends_with(suffix))
 }
 
 fn strip_secrets(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
@@ -308,5 +349,57 @@ mod tests {
         assert!(metadata.contains_key("api"));
         assert_eq!(batch.purpose(), "pets");
         assert_eq!(dropped, ["password", "api_key", "token"]);
+    }
+
+    #[test]
+    fn exact_secret_names_are_dropped_in_any_case_and_spelling() {
+        for key in [
+            "secret",
+            "token",
+            "password",
+            "passwd",
+            "api_key",
+            "apikey",
+            "authorization",
+            "cookie",
+            "private_key",
+            "access_key",
+            "secret_key",
+            "client_secret",
+            "API-Key",
+            "Secret_Key",
+            "Cookie",
+        ] {
+            assert!(is_secret(key), "{key} should be dropped");
+        }
+    }
+
+    #[test]
+    fn secret_suffixes_are_dropped() {
+        for key in [
+            "github_token",
+            "db_secret",
+            "root_password",
+            "openai_api_key",
+            "ssh_private_key",
+            "aws_access_key",
+            "x-api-key",
+        ] {
+            assert!(is_secret(key), "{key} should be dropped");
+        }
+    }
+
+    #[test]
+    fn ordinary_keys_are_kept() {
+        for key in [
+            "prompt",
+            "seed",
+            "keyboard",
+            "monkey",
+            "tokens_count",
+            "description",
+        ] {
+            assert!(!is_secret(key), "{key} should be kept");
+        }
     }
 }
