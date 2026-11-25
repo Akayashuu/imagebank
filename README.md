@@ -51,6 +51,18 @@ API, the MCP tools, the command line, the import format and the decisions.
 the house checks: no `unsafe`, typed errors, no `unwrap` outside tests,
 rustdoc as the only comment, lints fixed and never silenced.
 
+The gate is local: there is no hosted CI. Enable the pre-push hook once per
+clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs `./check.sh`, then `cargo deny --locked check` and
+`cargo machete`, and refuses the push if one of them fails. It needs
+`cargo-deny` and `cargo-machete` on the `PATH`; it stops with a message naming
+any that is missing. It honours `CARGO_TARGET_DIR` when set.
+
 ## License
 
 MIT

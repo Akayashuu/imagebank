@@ -17,7 +17,7 @@ directly.
 
 ## Quality chain
 
-`./check.sh` runs what CI runs:
+`./check.sh` runs what the pre-push hook runs (`.githooks/pre-push`, enabled with `git config core.hooksPath .githooks`). There is no hosted CI: the hook is the only gate, by decision. The hook also runs `cargo deny --locked check` and `cargo machete` after `./check.sh`:
 
 1. `cargo fmt --all --check`
 2. `cargo clippy --locked --workspace --all-targets -- -D warnings`

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+
+require() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        echo "pre-push: the tool '$1' is missing, install it before pushing (cargo install $2)" >&2
+        exit 1
+    fi
+}
+
+require cargo-deny cargo-deny
+require cargo-machete cargo-machete
+
+./check.sh
+cargo deny --locked check
+cargo machete
