@@ -195,6 +195,14 @@ async fn a_public_address_is_refused() {
 }
 
 #[tokio::test]
+async fn a_bound_listener_holds_a_loopback_address() {
+    let listener = imagebank_server::bind("127.0.0.1:0".parse().unwrap())
+        .await
+        .unwrap();
+    assert!(listener.local_addr().unwrap().ip().is_loopback());
+}
+
+#[tokio::test]
 async fn a_foreign_host_is_misdirected_and_reads_nothing() {
     let (_directory, app) = app();
     let request = Request::get("/v1/projects")

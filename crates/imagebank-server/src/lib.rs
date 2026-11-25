@@ -53,19 +53,37 @@ pub enum ServeError {
     },
 }
 
+/// A TCP listener that only [`bind`] can build, so it always holds a loopback address.
+#[derive(Debug)]
+pub struct LoopbackListener {
+    listener: TcpListener,
+}
+
+impl LoopbackListener {
+    /// The address the listener holds.
+    ///
+    /// # Errors
+    ///
+    /// Returns the I/O error the system reports for the socket.
+    pub fn local_addr(&self) -> io::Result<SocketAddr> {
+        self.listener.local_addr()
+    }
+}
+
 /// Binds `address`, refusing anything but a loopback address.
 ///
 /// # Errors
 ///
 /// Returns [`ServeError::NotLoopback`] for any other address and
 /// [`ServeError::Bind`] when the socket cannot be bound.
-pub async fn bind(address: SocketAddr) -> Result<TcpListener, ServeError> {
+pub async fn bind(address: SocketAddr) -> Result<LoopbackListener, ServeError> {
     if !address.ip().is_loopback() {
         return Err(ServeError::NotLoopback { address });
     }
-    TcpListener::bind(address)
+    let listener = TcpListener::bind(address)
         .await
-        .map_err(|source| ServeError::Bind { address, source })
+        .map_err(|source| ServeError::Bind { address, source })?;
+    Ok(LoopbackListener { listener })
 }
 
 /// Serves the API on `listener` until `shutdown` completes, then lets open requests finish.
@@ -74,12 +92,12 @@ pub async fn bind(address: SocketAddr) -> Result<TcpListener, ServeError> {
 ///
 /// Returns the I/O error that stopped the accept loop.
 pub async fn serve(
-    listener: TcpListener,
+    listener: LoopbackListener,
     bank: Bank,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
     let port = listener.local_addr()?.port();
-    axum::serve(listener, router(Arc::new(bank), port))
+    axum::serve(listener.listener, router(Arc::new(bank), port))
         .with_graceful_shutdown(shutdown)
         .await
 }
