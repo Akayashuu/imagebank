@@ -86,7 +86,7 @@ sequenceDiagram
     participant Db as SQLite
 
     Door->>Bank: add(NewEntry: bytes, project, collection, name, generation?, annotation?)
-    Bank->>Bank: sniff format and size from the header, refuse anything that is not an image
+    Bank->>Bank: sniff format and size from the header, walk the container to its end, refuse anything that is not an image
     Bank->>Blobs: put(bytes)
     Blobs->>Blobs: sha256, write blobs/ab/<hash>.tmp, fsync, rename
     Blobs-->>Bank: ImageHash (already there: nothing written)

@@ -9,13 +9,9 @@ use imagebank_core::{
 };
 use tempfile::TempDir;
 
-#[cfg(test)]
-fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
-    bytes
-}
+mod common;
+
+use common::png;
 
 #[cfg(test)]
 fn slug(text: &str) -> Slug {

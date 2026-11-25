@@ -17,9 +17,19 @@ const CLIENT: &str = "x-imagebank-client";
 
 #[cfg(test)]
 fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
     bytes
 }
 
@@ -146,6 +156,12 @@ async fn errors_carry_their_code() {
     let entry = json!({"project": "enderbot", "collection": "pets"});
     assert_eq!(
         error_of(&app, upload(b"not an image", "x.png", &entry)).await,
+        (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image".to_owned())
+    );
+    let mut trailing = png(5);
+    trailing.push(0);
+    assert_eq!(
+        error_of(&app, upload(&trailing, "trailing.png", &entry)).await,
         (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image".to_owned())
     );
     json_of(&app, upload(&png(2), "a.png", &entry)).await;
