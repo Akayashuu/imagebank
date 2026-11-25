@@ -256,15 +256,15 @@ fn image_names(directory: &Path) -> Vec<(String, Result<EntryName, InvalidName>)
         } else {
             base.clone()
         };
-        let text = unused_text(text, &taken);
+        let text = unused_text(&text, &taken);
         taken.insert(text.clone());
         named.push((path.clone(), text.parse::<EntryName>()));
     }
     named
 }
 
-fn unused_text(text: String, taken: &HashSet<String>) -> String {
-    let mut candidate = text.clone();
+fn unused_text(text: &str, taken: &HashSet<String>) -> String {
+    let mut candidate = text.to_owned();
     let mut counter: u64 = 2;
     while taken.contains(&candidate) {
         candidate = format!("{text}:{counter}");
