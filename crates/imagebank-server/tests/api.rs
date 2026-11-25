@@ -195,6 +195,30 @@ async fn a_public_address_is_refused() {
 }
 
 #[tokio::test]
+async fn a_request_from_another_site_is_refused_and_same_origin_is_served() {
+    let (_directory, app) = app();
+    for site in ["cross-site", "same-site"] {
+        let request = Request::get("/v1/projects")
+            .header("host", HOST)
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            error_of(&app, request).await,
+            (StatusCode::FORBIDDEN, "cross_site".to_owned())
+        );
+    }
+    for site in ["same-origin", "none"] {
+        let request = Request::get("/v1/projects")
+            .header("host", HOST)
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&app, request).await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
 async fn a_bound_listener_holds_a_loopback_address() {
     let listener = imagebank_server::bind("127.0.0.1:0".parse().unwrap())
         .await

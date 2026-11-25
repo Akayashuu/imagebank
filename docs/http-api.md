@@ -11,6 +11,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 |---|---|---|
 | 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags or sends a note over 64 KiB, or the request has more than one `Host` header |
 | 403 | `forbidden_origin` | an `Origin` header that is not a loopback address of this server |
+| 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
 | 408 | (no JSON body) | the request took longer than 60 s, usually a write waiting behind `imagebank gc`; the write may still commit, see below |
@@ -46,6 +47,9 @@ Every request is checked before its route runs
   request answers 421 `misdirected` even when its `Host` header is allowed.
 - An `Origin` header, which browsers send, must be one of those names with
   `http://` in front. Any other origin answers 403 `forbidden_origin`.
+- A `Sec-Fetch-Site` header of `cross-site` or `same-site` answers 403
+  `cross_site`, for reads and writes alike. `same-origin` and `none`, which
+  is what curl and the desktop client send, are served.
 - A write (any method but `GET` or `HEAD`) must carry a non-empty
   `X-Imagebank-Client` header naming the client, for example `herrscher`.
   Without it the answer is 403 `client_header_required`. A web page in

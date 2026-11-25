@@ -20,6 +20,10 @@ Every request passes a guard before its route runs:
   `misdirected`;
 - an `Origin` header, when present, must be a loopback origin, else 403
   `forbidden_origin`;
+- a `Sec-Fetch-Site` header of `cross-site` or `same-site` answers 403
+  `cross_site`; `same-origin` and `none` pass. Browsers send it on every
+  request, so a page of another site cannot read the bank through a
+  top-level or subresource request either;
 - a write must carry a non-empty `X-Imagebank-Client` header, else 403
   `client_header_required`.
 
