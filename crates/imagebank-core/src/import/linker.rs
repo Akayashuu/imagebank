@@ -32,6 +32,8 @@ const SECRET_KEYS: [&str; 19] = [
 ];
 type Job = Map<String, Value>;
 
+const TOKEN_SUFFIX: &str = "_token";
+
 const SECRET_SUFFIXES: [&str; 5] = ["_secret", "_password", "_api_key", "_private_key", "_access_key"];
 
 /// Why a manifest could not be read as a JSON object.
@@ -238,14 +240,19 @@ fn pixel_size(value: &Value) -> Option<u32> {
     }
 }
 
-fn is_secret(key: &str) -> bool {
+fn is_secret(key: &str, value: &Value) -> bool {
     let normalized = key.to_ascii_lowercase().replace('-', "_");
     SECRET_KEYS.contains(&normalized.as_str())
         || SECRET_SUFFIXES.iter().any(|suffix| normalized.ends_with(suffix))
+        || (normalized.ends_with(TOKEN_SUFFIX) && value.is_string())
 }
 
 fn strip_secrets(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
-    let secret_keys: Vec<String> = object.keys().filter(|key| is_secret(key)).cloned().collect();
+    let secret_keys: Vec<String> = object
+        .iter()
+        .filter(|(key, value)| is_secret(key, value))
+        .map(|(key, _)| key.clone())
+        .collect();
     for key in secret_keys {
         object.remove(&key);
         dropped.push(key);
@@ -370,7 +377,7 @@ mod tests {
             "Secret_Key",
             "Cookie",
         ] {
-            assert!(is_secret(key), "{key} should be dropped");
+            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
         }
     }
 
@@ -384,8 +391,53 @@ mod tests {
             "aws_access_key",
             "x-api-key",
         ] {
-            assert!(is_secret(key), "{key} should be dropped");
+            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
         }
+    }
+
+    #[test]
+    fn provider_tokens_with_a_string_value_are_dropped() {
+        let batch = manifest(
+            r#"{"purpose":"pets","github_token":"ghp_x","hf_token":"hf_x","slack_token":"xoxb-x",
+                "discord_token":"d","gitlab_token":"g"}"#,
+        );
+        let mut dropped = Vec::new();
+        let metadata = batch.metadata(&mut dropped);
+        assert!(!metadata.keys().any(|key| key.ends_with("_token")));
+        for key in [
+            "github_token",
+            "hf_token",
+            "slack_token",
+            "discord_token",
+            "gitlab_token",
+        ] {
+            assert!(
+                dropped.iter().any(|dropped| dropped == key),
+                "{key} should be dropped"
+            );
+        }
+    }
+
+    #[test]
+    fn token_counts_and_flags_are_kept_whatever_the_key() {
+        let batch = manifest(
+            r#"{"purpose":"pets","prompt_token":5,"max_tokens":256,"tokens_used":3,
+                "keyframe":true,"cache_token":false,"stop_token":null,"sampling_token":[1]}"#,
+        );
+        let mut dropped = Vec::new();
+        let metadata = batch.metadata(&mut dropped);
+        for key in [
+            "prompt_token",
+            "max_tokens",
+            "tokens_used",
+            "keyframe",
+            "cache_token",
+            "stop_token",
+            "sampling_token",
+        ] {
+            assert!(metadata.contains_key(key), "{key} should be kept");
+        }
+        assert_eq!(dropped, Vec::<String>::new());
     }
 
     #[test]
@@ -399,14 +451,14 @@ mod tests {
             "session_token",
             "api_token",
         ] {
-            assert!(is_secret(key), "{key} should be dropped");
+            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
         }
     }
 
     #[test]
     fn token_words_in_prompts_and_counts_are_kept() {
         for key in ["prompt_token", "max_tokens", "tokens_used", "keyframe"] {
-            assert!(!is_secret(key), "{key} should be kept");
+            assert!(!is_secret(key, &Value::Null), "{key} should be kept");
         }
     }
 
@@ -420,7 +472,7 @@ mod tests {
             "tokens_count",
             "description",
         ] {
-            assert!(!is_secret(key), "{key} should be kept");
+            assert!(!is_secret(key, &Value::Null), "{key} should be kept");
         }
     }
 }

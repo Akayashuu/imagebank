@@ -62,9 +62,12 @@ A key named `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
 `client_secret`, `access_token`, `refresh_token`, `auth_token`,
 `bearer_token`, `id_token`, `session_token` or `api_token`, or ending with
 `_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`, anywhere
-in a manifest is dropped, at any depth, before anything is stored. A key only
-ending with `_token` is kept, so `prompt_token`, `max_tokens` and
-`tokens_used` reach the metadata. The match ignores letter case and reads
+in a manifest is dropped, at any depth, before anything is stored. A key
+ending with `_token` is also dropped when its value is a JSON string, so
+`github_token: "ghp_..."` is dropped. The same key is kept when its value is a
+number, a boolean, `null`, an array or an object, so `prompt_token: 5`,
+`max_tokens: 256` and `tokens_used: 3` reach the metadata. The exact names
+above are dropped whatever their value. The match ignores letter case and reads
 `-` as `_`, so `API-Key` is dropped too. The report lists each dropped key
 once under `dropped_secrets`.
 
