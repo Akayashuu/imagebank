@@ -1,6 +1,7 @@
+use std::io;
 use std::process::ExitCode;
 
-use imagebank_core::BankError;
+use imagebank_core::{BankError, FileAction};
 
 use crate::failure::Failure;
 
@@ -28,12 +29,17 @@ impl Exit {
         }
     }
 
-    const fn of_bank(error: &BankError) -> Self {
+    fn of_bank(error: &BankError) -> Self {
         match error {
             BankError::Name(_) | BankError::Hash(_) | BankError::Image(_) | BankError::Input(_) => {
                 Self::DataError
             }
             BankError::NotFound(_) => Self::NoInput,
+            BankError::Io {
+                action: FileAction::Read | FileAction::List,
+                source,
+                ..
+            } if source.kind() == io::ErrorKind::NotFound => Self::NoInput,
             BankError::Busy(_) => Self::Unavailable,
             BankError::Conflict { .. } => Self::CannotCreate,
             BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => Self::IoError,
