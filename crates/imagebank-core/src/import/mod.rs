@@ -91,8 +91,6 @@ impl Bank {
             self.import_batch(&batch, options, actor, &mut report)?;
             report.collections = report.collections.saturating_add(1);
         }
-        let mut listed = HashSet::new();
-        report.dropped_secrets.retain(|key| listed.insert(key.clone()));
         Ok(report)
     }
 

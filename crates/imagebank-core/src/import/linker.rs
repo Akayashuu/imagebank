@@ -227,10 +227,16 @@ fn strip_secrets(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
         .collect();
     for key in secret_keys {
         object.remove(&key);
-        dropped.push(key);
+        record_dropped(dropped, key);
     }
     for value in object.values_mut() {
         strip_nested(value, dropped);
+    }
+}
+
+fn record_dropped(dropped: &mut Vec<String>, key: String) {
+    if !dropped.contains(&key) {
+        dropped.push(key);
     }
 }
 
@@ -328,6 +334,16 @@ mod tests {
         assert!(metadata.contains_key("api"));
         assert_eq!(batch.purpose(), "pets");
         assert_eq!(dropped, ["password", "api_key", "token"]);
+    }
+
+    #[test]
+    fn a_key_dropped_by_many_jobs_is_listed_once() {
+        let batch = manifest(r#"{"jobs":[{"name":"a","api_key":"k"},{"name":"b","api_key":"k"}]}"#);
+        let mut dropped = Vec::new();
+        for stem in ["a", "b"] {
+            batch.generation(&format!("{stem}.png"), &pixellab(), &mut dropped);
+        }
+        assert_eq!(dropped, ["api_key"]);
     }
 
     #[test]
