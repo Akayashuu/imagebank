@@ -24,7 +24,37 @@ The directory is created with mode `0700` on first use.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - One image is at most 32 MiB. The format and the size come from the file
-  header; anything that is not PNG, WebP, GIF or JPEG is refused.
+  header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
+  is an image with a zero width or a zero height (415 `unsupported_image`).
+- Writing bytes that are already stored renews the file's modification
+  time, so `gc` counts a re-added image as recent again.
+- `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
+  a symlink, is neither followed nor removed.
+- A file `gc.lock` in the data directory, created when the bank opens,
+  serialises collection against writes. Each add holds a shared lock from
+  the blob write until its catalog row is committed. `gc` holds the exclusive
+  lock for its whole run, including the read of the referenced hashes, so an
+  add in flight is never swept and a blob written by an add is never removed
+  before its row exists. The lock is an advisory `flock`, released when the
+  process ends.
+- The lock is not fair: `flock` gives no queue, so a steady stream of adds can
+  delay a waiting `gc`, and `gc` blocks every add for its whole sweep. Run
+  `imagebank gc` when no import or agent session is writing. An add that waits
+  behind a long sweep can outlast the HTTP request timeout (60 s), which
+  applies to every request: the server answers 408 while the add still
+  commits. A client that retries after a 408 gets 409 `conflict` for the same
+  name, and must check the collection: when the entry is there, the add
+  succeeded.
+
+## Export
+
+`imagebank export` writes a collection into an empty target directory. The
+files go first into a staging folder `.imagebank-export-*` beside the target,
+which is renamed to the target only once complete. A failed export removes
+the staging folder and leaves no target behind. The staging folder is
+created with mode `0700`, and the exported folder keeps that mode. A missing
+parent of the target is created with the default mode of the process (the
+umask applies), not `0700`: only the exported folder is private.
 
 ## SQLite
 

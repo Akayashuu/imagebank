@@ -23,6 +23,12 @@ defaults to `owner`.
 | `serve [--listen <addr>]` | runs the HTTP API |
 | `mcp` | runs the MCP server on stdio |
 
+`export` refuses, before it writes anything, a target that names no folder of
+its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.
+Such a target cannot be replaced by the rename that publishes the export, so
+the command exits 65 and names the path. Give the new directory's own name, for
+example `imagebank export <project> <collection> ./exported`.
+
 ## Exit codes
 
 | Code | Meaning |

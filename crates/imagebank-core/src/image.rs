@@ -201,11 +201,16 @@ impl ImageInfo {
         let size = imagesize::blob_size(bytes).map_err(|error| UnsupportedImage::Header {
             reason: error.to_string(),
         })?;
+        let width = u32::try_from(size.width)?;
+        let height = u32::try_from(size.height)?;
+        if width == 0 || height == 0 {
+            return Err(UnsupportedImage::ZeroSize { width, height });
+        }
         Ok(Self {
             hash: ImageHash::of(bytes),
             format,
-            width: u32::try_from(size.width)?,
-            height: u32::try_from(size.height)?,
+            width,
+            height,
             bytes: u64::try_from(bytes.len())?,
         })
     }
@@ -232,6 +237,14 @@ pub enum UnsupportedImage {
     /// The dimensions do not fit the bank's types.
     #[error("the image dimensions are out of range")]
     Dimensions(#[from] TryFromIntError),
+    /// The header declares no pixels: a width or a height of zero.
+    #[error("the image has no pixels: {width}x{height}")]
+    ZeroSize {
+        /// The declared width.
+        width: u32,
+        /// The declared height.
+        height: u32,
+    },
 }
 
 #[cfg(test)]
@@ -270,5 +283,17 @@ mod tests {
         );
         assert_eq!(first.as_str().parse::<ImageHash>().unwrap(), first);
         "ABC".parse::<ImageHash>().unwrap_err();
+    }
+
+    #[test]
+    fn an_image_with_no_pixels_is_refused() {
+        assert!(matches!(
+            ImageInfo::read(&fixture::png(0, 8, 1)),
+            Err(UnsupportedImage::ZeroSize { width: 0, height: 8 })
+        ));
+        assert!(matches!(
+            ImageInfo::read(&fixture::png(8, 0, 1)),
+            Err(UnsupportedImage::ZeroSize { width: 8, height: 0 })
+        ));
     }
 }

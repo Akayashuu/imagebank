@@ -17,10 +17,18 @@ directly.
 
 ## Quality chain
 
-`./check.sh` runs what CI runs:
+`./check.sh` runs what the pre-push hook runs (`.githooks/pre-push`, enabled
+with `git config core.hooksPath .githooks`). There is no hosted CI: the hook
+is the only gate, by decision. The hook also runs `cargo deny --locked check`
+and `cargo machete` after `./check.sh`:
 
 1. `cargo fmt --all --check`
 2. `cargo clippy --locked --workspace --all-targets -- -D warnings`
 3. `cargo test --locked --workspace`
 4. `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`
 5. no file over 500 lines, no `//` comment, no `#[allow]`, no en or em dash
+
+The hook runs on every push, branch deletions included, and is per clone.
+`git push --no-verify` skips it. `check.sh` runs its build and tests under
+`systemd-run --user` (the memory cap), so a host without a user systemd session
+refuses the push.

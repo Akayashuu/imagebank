@@ -43,6 +43,7 @@ impl BlobStore {
     pub(crate) fn put(&self, info: &ImageInfo, bytes: &[u8]) -> Result<PathBuf, BankError> {
         let path = self.path(&info.hash, info.format);
         if path.is_file() {
+            Self::renew(&path)?;
             return Ok(path);
         }
         let shard = self.root.join(info.hash.shard());
@@ -55,6 +56,12 @@ impl BlobStore {
         temp.persist(&path)
             .map_err(|failure| BankError::io(FileAction::Write, &path)(failure.error))?;
         Ok(path)
+    }
+
+    fn renew(path: &Path) -> Result<(), BankError> {
+        fs::File::open(path)
+            .and_then(|file| file.set_modified(SystemTime::now()))
+            .map_err(BankError::io(FileAction::Write, path))
     }
 
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
@@ -72,9 +79,11 @@ impl BlobStore {
             return Ok(report);
         }
         for shard in list(&self.root)? {
-            if shard.is_dir() {
+            if is_plain_dir(&shard) {
                 for file in list(&shard)? {
-                    Self::collect_file(&file, referenced, min_age, &mut report)?;
+                    if is_plain_file(&file) {
+                        Self::collect_file(&file, referenced, min_age, &mut report)?;
+                    }
                 }
             }
         }
@@ -122,6 +131,14 @@ fn is_older_than(file: &Path, min_age: Duration) -> bool {
         .is_some_and(|age| age >= min_age)
 }
 
+fn is_plain_dir(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
+}
+
+fn is_plain_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
+}
+
 fn list(directory: &Path) -> Result<Vec<PathBuf>, BankError> {
     let entries = fs::read_dir(directory).map_err(BankError::io(FileAction::List, directory))?;
     entries
@@ -162,5 +179,55 @@ mod tests {
         assert_eq!(report.blobs_removed, 1);
         assert!(store.path(&kept_info.hash, kept_info.format).is_file());
         assert!(!store.path(&dropped_info.hash, dropped_info.format).exists());
+    }
+
+    #[test]
+    fn writing_an_existing_blob_renews_its_age() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(directory.path().join("blobs"));
+        let bytes = fixture::png(8, 8, 3);
+        let info = ImageInfo::read(&bytes).unwrap();
+        let path = store.put(&info, &bytes).unwrap();
+        let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
+        fs::File::open(&path)
+            .unwrap()
+            .set_modified(two_hours_ago)
+            .unwrap();
+        store.put(&info, &bytes).unwrap();
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(SystemTime::now().duration_since(modified).unwrap() < Duration::from_secs(60));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn garbage_collection_neither_follows_nor_deletes_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().unwrap();
+        let blobs = directory.path().join("blobs");
+        let outside = directory.path().join("outside");
+        fs::create_dir_all(&blobs).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("keep.png"), b"not ours").unwrap();
+        fs::create_dir(blobs.join("cd")).unwrap();
+        symlink(&outside, blobs.join("ab")).unwrap();
+        symlink(outside.join("keep.png"), blobs.join("cd/ef.png")).unwrap();
+        let report = BlobStore::new(blobs.clone())
+            .collect_garbage(&HashSet::new(), Duration::ZERO)
+            .unwrap();
+        assert_eq!(report.blobs_removed, 0);
+        assert!(outside.join("keep.png").is_file());
+        assert!(
+            fs::symlink_metadata(blobs.join("ab"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(
+            fs::symlink_metadata(blobs.join("cd/ef.png"))
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
     }
 }

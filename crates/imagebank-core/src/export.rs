@@ -1,12 +1,14 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
 use serde::Serialize;
 use serde_json::{Map, Value};
+use tempfile::TempDir;
 
 use crate::annotation::Annotation;
-use crate::bank::Bank;
+use crate::bank::{Bank, PRIVATE_DIR_MODE};
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
@@ -14,6 +16,8 @@ use crate::listing::{MAX_PAGE, SearchQuery};
 use crate::name::Slug;
 
 const SOURCES_DIR: &str = "sources";
+const MANIFEST_FILE: &str = "manifest.json";
+const STAGING_PREFIX: &str = ".imagebank-export-";
 
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -47,7 +51,10 @@ impl Bank {
     /// Writes a collection as `manifest.json` plus its images under `sources/`.
     ///
     /// Entry names holding `:` (frames imported from sub-folders) become
-    /// sub-folders again.
+    /// sub-folders again. The files are first written to a staging folder
+    /// beside `target`, which is renamed to `target` only once complete, so a
+    /// failed export leaves no partial folder behind. The published folder is
+    /// readable by its owner only.
     ///
     /// # Errors
     ///
@@ -60,6 +67,7 @@ impl Bank {
         collection: &Slug,
         target: &Path,
     ) -> Result<ExportReport, BankError> {
+        ensure_names_a_folder(target)?;
         let summary = self
             .collections(project)?
             .into_iter()
@@ -73,10 +81,11 @@ impl Bank {
         ensure_empty(target)?;
         let mut entries = self.all_entries(project, collection)?;
         entries.sort_by(|left, right| left.name.cmp(&right.name));
+        let staging = staging_dir(target)?;
         let mut exported = Vec::with_capacity(entries.len());
         for entry in &entries {
             let source = source_path(entry);
-            let destination = target.join(&source);
+            let destination = staging.path().join(&source);
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
             }
@@ -98,9 +107,10 @@ impl Bank {
             exported_at: Timestamp::now(),
             entries: exported,
         };
-        let manifest_path = target.join("manifest.json");
+        let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
         fs::write(&manifest_path, text).map_err(BankError::io(FileAction::Write, &manifest_path))?;
+        publish(&staging, target)?;
         Ok(ExportReport {
             directory: target.to_owned(),
             images: u64::try_from(entries.len()).unwrap_or(u64::MAX),
@@ -127,9 +137,21 @@ impl Bank {
     }
 }
 
+fn ensure_names_a_folder(target: &Path) -> Result<(), BankError> {
+    let text = target.to_string_lossy();
+    let last = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    if matches!(last, "" | "." | "..") {
+        return Err(InvalidInput::ExportTargetUnnamed {
+            path: target.to_owned(),
+        }
+        .into());
+    }
+    Ok(())
+}
+
 fn ensure_empty(target: &Path) -> Result<(), BankError> {
     if !target.exists() {
-        return fs::create_dir_all(target).map_err(BankError::io(FileAction::CreateDir, target));
+        return Ok(());
     }
     let mut listing = fs::read_dir(target).map_err(BankError::io(FileAction::List, target))?;
     if listing.next().is_some() {
@@ -139,6 +161,26 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
         .into());
     }
     Ok(())
+}
+
+fn staging_dir(target: &Path) -> Result<TempDir, BankError> {
+    let parent = match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
+    tempfile::Builder::new()
+        .prefix(STAGING_PREFIX)
+        .permissions(fs::Permissions::from_mode(PRIVATE_DIR_MODE))
+        .tempdir_in(parent)
+        .map_err(BankError::io(FileAction::CreateDir, parent))
+}
+
+fn publish(staging: &TempDir, target: &Path) -> Result<(), BankError> {
+    if target.exists() {
+        fs::remove_dir(target).map_err(BankError::io(FileAction::Write, target))?;
+    }
+    fs::rename(staging.path(), target).map_err(BankError::io(FileAction::Write, target))
 }
 
 fn source_path(entry: &Entry) -> String {

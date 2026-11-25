@@ -124,6 +124,12 @@ impl McpServer {
             },
         };
         let id = request.id?;
+        if id.is_null() {
+            return Some(Reply::answer(
+                Value::Null,
+                Err(RpcError::new(INVALID_REQUEST, "a request id must not be null")),
+            ));
+        }
         if request.jsonrpc != "2.0" {
             return Some(Reply::answer(
                 id,

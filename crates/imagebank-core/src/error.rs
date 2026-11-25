@@ -99,6 +99,8 @@ pub enum FileAction {
     List,
     /// Removing a file.
     Remove,
+    /// Opening or locking the bank's lock file.
+    Lock,
 }
 
 impl fmt::Display for FileAction {
@@ -109,6 +111,7 @@ impl fmt::Display for FileAction {
             Self::CreateDir => "create the directory",
             Self::List => "list",
             Self::Remove => "remove",
+            Self::Lock => "lock",
         })
     }
 }
@@ -151,6 +154,12 @@ pub enum InvalidInput {
         /// The refused rating.
         rating: i64,
     },
+    /// A rating that is not a whole number.
+    #[error("a rating is 0 to 5, not `{text}`")]
+    RatingText {
+        /// The refused text, as written.
+        text: String,
+    },
     /// A status that is not one of the four.
     #[error("`{status}` is not a status: unreviewed, keep, maybe or reject")]
     Status {
@@ -184,6 +193,12 @@ pub enum InvalidInput {
     #[error("{} is not empty, export into a new directory", path.display())]
     ExportTarget {
         /// The directory.
+        path: PathBuf,
+    },
+    /// An export target that names no folder of its own, so it cannot be replaced.
+    #[error("{} names no folder of its own, give the new directory's name", path.display())]
+    ExportTargetUnnamed {
+        /// The target as given.
         path: PathBuf,
     },
     /// A directory to import that holds no image.

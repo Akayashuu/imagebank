@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 pub(crate) const PARSE_ERROR: i64 = -32_700;
@@ -10,10 +10,18 @@ pub(crate) const INVALID_PARAMS: i64 = -32_602;
 #[derive(Debug, Deserialize)]
 pub(crate) struct Request {
     pub(crate) jsonrpc: String,
+    #[serde(default, deserialize_with = "present")]
     pub(crate) id: Option<Value>,
     pub(crate) method: String,
     #[serde(default)]
     pub(crate) params: Value,
+}
+
+fn present<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
 }
 
 /// A JSON-RPC failure answered instead of a result.

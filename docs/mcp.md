@@ -32,6 +32,19 @@ client sends no usable name.
 Results are JSON text content. `bank_get` with `view: true` adds an `image`
 content item: the stored bytes in base64 with their MIME type, unchanged.
 
+## Requests that fail
+
+A message without an `id` is a notification and gets no reply. A message
+whose `id` is `null` is an invalid request: it gets one reply with `id: null`
+and error code `-32600`. A line that is not JSON gets `-32700`.
+
+## Local paths
+
+`bank_add` reads the image file at the path it is given, and `bank_import`
+reads the folder it is given, with the privileges of the process that runs
+`imagebank mcp`. The server cannot tell which paths an agent should reach, so
+the client is trusted with every local file it can name.
+
 ## Guidance for agents
 
 The tool descriptions carry the rules an agent needs:

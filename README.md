@@ -47,9 +47,30 @@ API, the MCP tools, the command line, the import format and the decisions.
 
 ## Development
 
-`./check.sh` runs fmt, clippy with warnings denied, the tests, the docs and
-the house checks: no `unsafe`, typed errors, no `unwrap` outside tests,
-rustdoc as the only comment, lints fixed and never silenced.
+`./check.sh` runs fmt, clippy with warnings denied, the tests and the docs,
+then its own greps. Clippy enforces the workspace lints: `unsafe_code` is
+forbidden, and `unwrap_used`, `expect_used`, `panic` and `missing_docs` are
+denied with `-D warnings` (unwrap, expect and panic are allowed in tests
+only, through `clippy.toml`). The greps reject plain `//` comments, `#[allow]`
+and `#[expect]`, files over 500 lines, and en or em dashes in `.rs`, `.md` and
+`.toml` files. Typed errors are held by review, not by a tool.
+
+The gate is local: there is no hosted CI. Enable the pre-push hook once per
+clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+The hook runs `./check.sh`, then `cargo deny --locked check` and
+`cargo machete`, and refuses the push if one of them fails. It needs
+`cargo-deny` and `cargo-machete` on the `PATH`; it stops with a message naming
+the first one that is missing. It honours `CARGO_TARGET_DIR` when set.
+
+The hook runs on every push, branch deletions included. It is per clone, so
+run the `git config` line in each clone. `git push --no-verify` skips it.
+`check.sh` runs its build and tests under `systemd-run --user` to cap memory,
+so a host without a user systemd session refuses every push.
 
 ## License
 
