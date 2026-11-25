@@ -80,8 +80,8 @@ fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
 #[test]
 fn search_filters_on_annotation_generation_and_text() {
     let (_directory, bank) = bank();
-    let kept = bank.add(&png(8, 8, 3), &new_entry("cat"), &owner()).unwrap();
-    bank.add(&png(8, 8, 4), &new_entry("dog"), &owner()).unwrap();
+    let kept = bank.add(png(8, 8, 3), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 4), &new_entry("dog"), &owner()).unwrap();
     let change = AnnotationChange {
         status: Some(Status::Keep),
         rating: Some(Rating::try_from(4).unwrap()),
@@ -144,7 +144,7 @@ fn projects_and_collections_count_their_entries() {
     let (summary, created) = bank.create_project(&slug("shangdi"), "the mmorpg").unwrap();
     assert!(created);
     assert_eq!(summary.entries, 0);
-    bank.add(&png(8, 8, 5), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 5), &new_entry("cat"), &owner()).unwrap();
     let projects = bank.projects().unwrap();
     let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
     assert_eq!(names, ["enderbot", "shangdi"]);
@@ -339,7 +339,7 @@ fn each_dropped_secret_is_listed_once() {
 #[test]
 fn a_search_in_an_unknown_project_or_collection_is_not_found() {
     let (_directory, bank) = bank();
-    bank.add(&png(8, 8, 25), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 25), &new_entry("cat"), &owner()).unwrap();
     let unknown_project = SearchQuery {
         project: Some(slug("nowhere")),
         ..SearchQuery::default()

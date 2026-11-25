@@ -1,8 +1,9 @@
 use std::env;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, TryLockError};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, GcReport};
@@ -18,6 +19,9 @@ const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 const GC_LOCK_FILE: &str = "gc.lock";
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
+/// The longest an add waits for a running `gc`, kept under the HTTP request timeout.
+pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_POLL: Duration = Duration::from_millis(20);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
@@ -30,12 +34,6 @@ pub struct Bank {
     pub(crate) blobs: BlobStore,
 }
 
-#[derive(Clone, Copy)]
-enum LockKind {
-    Shared,
-    Exclusive,
-}
-
 fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
     let path = root.join(GC_LOCK_FILE);
     fs::File::options()
@@ -46,13 +44,29 @@ fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
         .map_err(BankError::io(FileAction::Lock, path))
 }
 
-fn lock_file(root: &Path, kind: LockKind) -> Result<fs::File, BankError> {
+fn lock_shared_within(root: &Path, wait: Duration) -> Result<fs::File, BankError> {
     let file = open_lock_file(root)?;
-    let locked = match kind {
-        LockKind::Shared => file.lock_shared(),
-        LockKind::Exclusive => file.lock(),
-    };
-    locked.map_err(BankError::io(FileAction::Lock, root.join(GC_LOCK_FILE)))?;
+    let started = Instant::now();
+    loop {
+        match file.try_lock_shared() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if started.elapsed() < wait => thread::sleep(LOCK_POLL),
+            Err(TryLockError::WouldBlock) => return Err(BankError::Held { waited: wait }),
+            Err(TryLockError::Error(source)) => {
+                return Err(BankError::Io {
+                    action: FileAction::Lock,
+                    path: root.join(GC_LOCK_FILE),
+                    source,
+                });
+            }
+        }
+    }
+}
+
+fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
+    let file = open_lock_file(root)?;
+    file.lock()
+        .map_err(BankError::io(FileAction::Lock, root.join(GC_LOCK_FILE)))?;
     Ok(file)
 }
 
@@ -95,14 +109,18 @@ impl Bank {
 
     /// Stores an image and places it in a collection.
     ///
+    /// Waits at most [`SHARED_LOCK_WAIT`] for a running collection.
+    ///
     /// # Errors
     ///
     /// Returns [`BankError::Image`] when the bytes are not a stored format,
+    /// [`BankError::Held`] when a collection holds the bank past the wait,
     /// [`BankError::Conflict`] when the name is taken in that collection, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
-    pub fn add(&self, bytes: &[u8], entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
+    pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
+        let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
-        let _writing = lock_file(&self.root, LockKind::Shared)?;
+        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         self.blobs.put(&image, bytes)?;
         self.catalog.add_entry(entry, &image, actor)
     }
@@ -226,8 +244,21 @@ impl Bank {
     ///
     /// Returns [`BankError::NotFound`] when no image has that hash.
     pub fn image(&self, hash: &ImageHash) -> Result<(ImageFormat, Vec<u8>), BankError> {
+        let (format, path) = self.image_file(hash)?;
+        Ok((
+            format,
+            fs::read(&path).map_err(BankError::io(FileAction::Read, path))?,
+        ))
+    }
+
+    /// The format and the file of an image, for callers that stream it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no image has that hash.
+    pub fn image_file(&self, hash: &ImageHash) -> Result<(ImageFormat, PathBuf), BankError> {
         let format = self.catalog.image_format(hash)?;
-        Ok((format, self.blobs.read(hash, format)?))
+        Ok((format, self.blobs.path(hash, format)))
     }
 
     /// Removes blobs no image refers to and temporary files left by interrupted writes.
@@ -239,7 +270,7 @@ impl Bank {
     ///
     /// Returns [`BankError::Io`] when a file cannot be listed or removed.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
-        let _sweeping = lock_file(&self.root, LockKind::Exclusive)?;
+        let _sweeping = lock_exclusive(&self.root)?;
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
     }
