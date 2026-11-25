@@ -38,11 +38,13 @@ The directory is created with mode `0700` on first use.
   before its row exists. The lock is an advisory `flock`, released when the
   process ends.
 - The lock is not fair: `flock` gives no queue, so a steady stream of adds can
-  delay a waiting `gc`, and `gc` blocks every add for its whole sweep. Run
-  `imagebank gc` when no import or agent session is writing. An add that waits
-  behind a long sweep can outlast the HTTP request timeout (60 s), which
-  applies to every request: the server answers 408 while the add still
-  commits. A client that retries after a 408 gets 409 `conflict` for the same
+  delay a waiting `gc`. An add waits at most `SHARED_LOCK_WAIT` (10 seconds)
+  for a running `gc`, then fails with a `Held` error: the server answers 503
+  `busy` and the CLI exits unavailable, and nothing is written. `gc` itself
+  still blocks on its exclusive lock for its whole sweep, and no server route
+  runs `gc`, so only the CLI waits there. Run `imagebank gc` when no import or
+  agent session is writing. The 10-second bound keeps an add under the HTTP
+  request timeout (60 s), which applies to every request. A client that retries after a 408 gets 409 `conflict` for the same
   name, and must check the collection: when the entry is there, the add
   succeeded.
 
@@ -59,9 +61,13 @@ umask applies), not `0700`: only the exported folder is private.
 ## SQLite
 
 - Bundled SQLite through `rusqlite`, so the binary needs no system library.
-- `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`. WAL lets
-  readers run while one writer commits; the busy timeout makes a second
-  writer wait instead of failing.
+- `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`,
+  `busy_timeout = 5000`. WAL lets readers run while one writer commits; the
+  busy timeout makes a second writer wait instead of failing. With
+  `synchronous = NORMAL` a commit is durable at each WAL checkpoint rather than
+  on every commit: a power loss can drop the last committed writes, but the
+  database stays consistent. A dropped row leaves its blob unreferenced, which
+  `gc` removes after an hour.
 - Every write is one `BEGIN IMMEDIATE` transaction, so the write lock is
   taken at the start and a transaction never fails halfway on a lock.
 - The schema version is `PRAGMA user_version`. Migrations are SQL files
@@ -72,6 +78,12 @@ umask applies), not `0700`: only the exported folder is private.
 Every door opens its own connection per call. Any number of processes can
 read; writers queue on the SQLite lock for up to five seconds, after which
 the call fails with a `busy` error the caller may retry.
+
+The server runs at most 4 uploads at once; further uploads wait up to 10
+seconds for a slot and then answer 503 `busy`. On SIGTERM the server stops
+accepting and drains open requests, each bounded by the 60-second request
+timeout; blocking work still running after that is abandoned 15 seconds
+later, so a parked lock wait cannot keep the process alive.
 
 ## Backup
 

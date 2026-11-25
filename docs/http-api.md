@@ -18,10 +18,19 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, or the image has no width or no height |
 | 421 | `misdirected` | a `Host` header that is not a loopback name of this server, or an absolute-form request URI whose authority is not one |
-| 503 | `busy` | the index stayed locked by another writer for five seconds |
+| 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
 
 The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
+
+Every response carries `X-Content-Type-Options: nosniff` and
+`Cross-Origin-Resource-Policy: same-origin`.
+
+The connection layer bounds its resources: a request header that is not
+complete within 10 seconds closes the connection, and at most 256 connections
+are served at once; the next one waits until a slot frees up. Writes pass an
+admission gate of 4 concurrent uploads, each waiting at most 10 seconds for a
+slot before the 503 `busy` answer.
 
 A request that takes longer than 60 seconds answers 408 without a JSON body.
 The timeout covers every request. The server does not cancel a write: it may
@@ -73,7 +82,7 @@ Every request is checked before its route runs
 | `GET /v1/entries/{id}` | | `Entry` |
 | `PATCH /v1/entries/{id}/annotation` | `AnnotationChange` | `Annotation` |
 | `GET /v1/entries/{id}/history` | | `[JournalRow]`, oldest first |
-| `GET /v1/images/{hash}` | | the bytes, with the image's content type |
+| `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; no `Range` support |
 
 ### Search query
 
