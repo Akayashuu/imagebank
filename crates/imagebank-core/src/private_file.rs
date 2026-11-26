@@ -70,7 +70,7 @@ pub(crate) fn open_no_follow(path: &Path, action: FileAction) -> Result<File, Ba
         .map_err(|source| open_error(path, action, source))
 }
 
-fn open_error(path: &Path, action: FileAction, source: io::Error) -> BankError {
+pub(crate) fn open_error(path: &Path, action: FileAction, source: io::Error) -> BankError {
     if source.raw_os_error() == Some(libc::ELOOP) {
         refused(path, Refusal::Link)
     } else {

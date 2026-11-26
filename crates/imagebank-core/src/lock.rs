@@ -1,17 +1,26 @@
 use std::fs::{self, TryLockError};
+use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use rustix::fs::{AtFlags, Mode, OFlags, open as open_directory, openat, statat};
+use rustix::io::Errno;
+
 use crate::error::{BankError, FileAction, Refusal};
-use crate::private_file::{open_private, refused};
+use crate::private_file::{open_error, open_private, refused};
 
 pub(crate) const GC_LOCK_FILE: &str = "gc.lock";
 const LOCK_POLL: Duration = Duration::from_millis(20);
 
+static LIVE_ANCHORS: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
+
 #[derive(Debug)]
 pub(crate) struct LockAnchor {
+    root: OwnedFd,
     _pinned: fs::File,
     path: PathBuf,
     device: u64,
@@ -25,16 +34,44 @@ impl LockAnchor {
         let metadata = pinned
             .metadata()
             .map_err(BankError::io(FileAction::Lock, &path))?;
-        Ok(Self {
+        let directory = open_directory(
+            root,
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(lock_failure(root))?;
+        let anchor = Self {
+            root: directory,
+            _pinned: pinned,
+            path,
             device: metadata.dev(),
             inode: metadata.ino(),
-            path,
-            _pinned: pinned,
-        })
+        };
+        anchor.register()?;
+        Ok(anchor)
+    }
+
+    fn register(&self) -> Result<(), BankError> {
+        let mut live = LIVE_ANCHORS.lock().unwrap_or_else(PoisonError::into_inner);
+        let split = live.iter().any(|(path, device, inode)| {
+            *path == self.path && (*device, *inode) != (self.device, self.inode)
+        });
+        if split {
+            return Err(refused(&self.path, Refusal::Replaced));
+        }
+        live.push((self.path.clone(), self.device, self.inode));
+        Ok(())
     }
 
     fn open(&self) -> Result<fs::File, BankError> {
-        let file = open_private(&self.path, FileAction::Lock)?;
+        let descriptor = openat(
+            &self.root,
+            GC_LOCK_FILE,
+            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|errno| open_error(&self.path, FileAction::Lock, io::Error::from(errno)))?;
+        let file = fs::File::from(descriptor);
         self.ensure_same(&file)?;
         Ok(file)
     }
@@ -43,17 +80,33 @@ impl LockAnchor {
         let opened = file
             .metadata()
             .map_err(BankError::io(FileAction::Lock, &self.path))?;
-        let named = fs::symlink_metadata(&self.path).map_err(BankError::io(FileAction::Lock, &self.path))?;
-        if self.is(&opened) && self.is(&named) {
+        let named =
+            statat(&self.root, GC_LOCK_FILE, AtFlags::SYMLINK_NOFOLLOW).map_err(lock_failure(&self.path))?;
+        if self.is(opened.dev(), opened.ino()) && self.is(named.st_dev, named.st_ino) {
             Ok(())
         } else {
             Err(refused(&self.path, Refusal::Replaced))
         }
     }
 
-    fn is(&self, metadata: &fs::Metadata) -> bool {
-        metadata.dev() == self.device && metadata.ino() == self.inode
+    fn is(&self, device: u64, inode: u64) -> bool {
+        device == self.device && inode == self.inode
     }
+}
+
+impl Drop for LockAnchor {
+    fn drop(&mut self) {
+        let mut live = LIVE_ANCHORS.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(position) = live.iter().position(|(path, device, inode)| {
+            *path == self.path && *device == self.device && *inode == self.inode
+        }) {
+            live.swap_remove(position);
+        }
+    }
+}
+
+fn lock_failure(path: &Path) -> impl Fn(Errno) -> BankError + '_ {
+    move |errno| BankError::io(FileAction::Lock, path)(io::Error::from(errno))
 }
 
 pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
@@ -89,3 +142,6 @@ fn acquire(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
