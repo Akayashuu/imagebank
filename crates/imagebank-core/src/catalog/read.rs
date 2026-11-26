@@ -271,10 +271,10 @@ impl Filter {
             filter.add("g.seed = ?", [SqlValue::Integer(seed)]);
         }
         if let Some(needle) = query.text.as_deref().filter(|needle| !needle.trim().is_empty()) {
-            let pattern = like_pattern(needle.trim());
+            let pattern = like_pattern(&needle.trim().to_lowercase());
             filter.add(
-                "(e.name LIKE ? ESCAPE '\\' OR g.prompt LIKE ? ESCAPE '\\' \
-                 OR g.negative LIKE ? ESCAPE '\\' OR a.note LIKE ? ESCAPE '\\')",
+                "(casefold(e.name) LIKE ? ESCAPE '\\' OR casefold(g.prompt) LIKE ? ESCAPE '\\' \
+                 OR casefold(g.negative) LIKE ? ESCAPE '\\' OR casefold(a.note) LIKE ? ESCAPE '\\')",
                 [text(&pattern), text(&pattern), text(&pattern), text(&pattern)],
             );
         }

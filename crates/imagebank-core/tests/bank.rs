@@ -469,3 +469,22 @@ fn a_malformed_manifest_under_a_dry_run_counts_nothing_for_its_batch() {
     assert_eq!(report.failures.len(), 1);
     assert!(report.failures[0].path.ends_with("manifest.json"));
 }
+
+#[test]
+fn a_text_search_folds_case_beyond_ascii() {
+    let (_directory, bank) = bank();
+    let mut entry = new_entry("octopus");
+    if let Some(generation) = entry.generation.as_mut() {
+        generation.prompt = Some("Un CAFÉ au lit".to_owned());
+    }
+    bank.add(&png(32, 32, 1), &entry, &owner()).unwrap();
+    for needle in ["café", "CAFÉ", "Café"] {
+        let page = bank
+            .search(&SearchQuery {
+                text: Some(needle.to_owned()),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(page.total, 1, "search for {needle}");
+    }
+}

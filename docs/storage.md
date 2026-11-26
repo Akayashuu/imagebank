@@ -86,6 +86,9 @@ with each page.
   `entry(created_at, id)`, which serve the newest-first order of the listing
   without a temporary sort, and `generation(generator)` for the generator
   filter.
+- The text search folds case with Unicode lowercasing: each connection
+  registers a `casefold` SQL function, so `CAFÉ` matches `café`. SQLite's
+  own `LIKE` folds ASCII only.
 
 ## Concurrency
 
