@@ -20,6 +20,13 @@ pub(super) const ENTRY_JOINS: &str = "FROM entry e \
      JOIN annotation a ON a.entry_id = e.id \
      LEFT JOIN generation g ON g.entry_id = e.id";
 
+pub(super) const ENTRY_JOINS_ENTRY_FIRST: &str = "FROM entry e INDEXED BY entry_created \
+     CROSS JOIN collection c ON c.id = e.collection_id \
+     CROSS JOIN project p ON p.id = c.project_id \
+     CROSS JOIN image i ON i.hash = e.image_hash \
+     CROSS JOIN annotation a ON a.entry_id = e.id \
+     LEFT JOIN generation g ON g.entry_id = e.id";
+
 #[derive(Debug)]
 pub(super) struct RawEntry {
     id: i64,

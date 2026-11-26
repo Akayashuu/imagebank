@@ -124,6 +124,12 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
+- A search filtered by status reads the entries newest first from the
+  `entry_created` index and looks each annotation up by its key, so a page
+  needs no temporary sort. On the 200,000-entry fixture a status page took
+  115 ms before and 39 ms after through the CLI, and the count that runs
+  before each page is unchanged at about 30 ms. Other filters keep the
+  earlier join order.
 - Core search can continue from a keyset cursor: `SearchQuery::after` takes the
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text

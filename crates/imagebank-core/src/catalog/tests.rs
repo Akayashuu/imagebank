@@ -11,6 +11,7 @@ use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
 use crate::error::BankError;
 use crate::image::ImageInfo;
+use crate::listing::SearchQuery;
 use crate::name::{Actor, Slug};
 
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
@@ -268,6 +269,41 @@ fn both_uniqueness_lookups_are_index_searches() {
     let connection = catalog.connect().unwrap();
     assert!(plan_of(&connection, TAKEN_NAME).contains("(collection_id=? AND name=?)"));
     assert!(plan_of(&connection, CLASHING_SKELETON).contains("(collection_id=? AND name_skeleton=?)"));
+}
+
+#[test]
+fn a_status_search_reads_its_entries_in_order_without_sorting() {
+    let (_directory, catalog) = catalog();
+    catalog
+        .write(|transaction| {
+            Ok(transaction.execute_batch(
+                "INSERT INTO project (id, name, created_at) VALUES (1, 'pets', 0);
+                 INSERT INTO collection (id, project_id, name, created_at)
+                     VALUES (1, 1, 'cats-1', 0), (2, 1, 'cats-2', 0), (3, 1, 'cats-3', 0), (4, 1, 'cats-4', 0);
+                 WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
+                 INSERT INTO image (hash, format, width, height, bytes, created_at)
+                     SELECT 'h' || i, 'png', 1, 1, 1, 0 FROM numbers;
+                 WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
+                 INSERT INTO entry (id, collection_id, image_hash, name, origin, created_at, name_skeleton, name_casefold)
+                     SELECT i, i % 4 + 1, 'h' || i, 'cat-' || i, 'uploaded', i, 'cat-' || i, 'cat-' || i FROM numbers;
+                 WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
+                 INSERT INTO annotation (entry_id, status, rating, note, updated_at, note_casefold)
+                     SELECT i, CASE i % 4 WHEN 0 THEN 'keep' WHEN 1 THEN 'maybe' WHEN 2 THEN 'reject' ELSE 'unreviewed' END,
+                         0, '', 0, '' FROM numbers;
+                 WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
+                 INSERT INTO generation (entry_id, generator, seed) SELECT i, 'gen-' || (i % 7), i FROM numbers;
+                 ANALYZE;",
+            )?)
+        })
+        .unwrap();
+    let query = SearchQuery {
+        statuses: vec!["keep".parse().unwrap(), "maybe".parse().unwrap()],
+        ..SearchQuery::default()
+    };
+    let plan = catalog
+        .read(|connection| super::read::search_plan(connection, &query))
+        .unwrap();
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
 
 fn plan_of(connection: &Connection, sql: &str) -> String {

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
-use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
+use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, ENTRY_JOINS_ENTRY_FIRST, RawEntry, parse_object};
 use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
@@ -247,13 +247,20 @@ fn count(value: i64) -> Result<u64, BankError> {
 
 #[derive(Clone)]
 struct Filter {
+    joins: &'static str,
     conditions: Vec<String>,
     values: Vec<SqlValue>,
 }
 
 impl Filter {
     fn from_query(query: &SearchQuery) -> Self {
+        let joins = if query.statuses.is_empty() {
+            ENTRY_JOINS
+        } else {
+            ENTRY_JOINS_ENTRY_FIRST
+        };
         let mut filter = Self {
+            joins,
             conditions: Vec::new(),
             values: Vec::new(),
         };
@@ -296,7 +303,8 @@ impl Filter {
 
     fn ordered_entries_sql(&self) -> String {
         format!(
-            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.created_at DESC, e.id DESC",
+            "SELECT {ENTRY_COLUMNS} {} {} ORDER BY e.created_at DESC, e.id DESC",
+            self.joins,
             self.clause()
         )
     }
@@ -326,6 +334,16 @@ impl Filter {
             format!("WHERE {}", self.conditions.join(" AND "))
         }
     }
+}
+
+#[cfg(test)]
+pub(super) fn search_plan(connection: &Connection, query: &SearchQuery) -> Result<String, BankError> {
+    let filter = Filter::from_query(query);
+    let sql = format!("EXPLAIN QUERY PLAN {} LIMIT 100", filter.ordered_entries_sql());
+    let mut statement = connection.prepare(&sql)?;
+    let details = statement.query_map(params_from_iter(&filter.values), |row| row.get::<_, String>(3))?;
+    let lines: Vec<String> = details.collect::<Result<_, _>>()?;
+    Ok(lines.join("\n"))
 }
 
 fn next_cursor(entries: &[Entry], limit: u32) -> Option<Cursor> {
