@@ -83,6 +83,13 @@ impl FromStr for Cursor {
             text: text.to_owned(),
         };
         let (millis, id) = text.split_once('.').ok_or_else(refused)?;
+        let (negative, digits) = match millis.strip_prefix('-') {
+            Some(digits) => (true, digits),
+            None => (false, millis),
+        };
+        if !is_canonical_digits(digits) || (negative && digits == "0") || !is_canonical_digits(id) {
+            return Err(refused());
+        }
         let created_at = millis
             .parse::<i64>()
             .ok()
@@ -91,6 +98,12 @@ impl FromStr for Cursor {
         let id = id.parse::<EntryId>().ok().ok_or_else(refused)?;
         Ok(Self { created_at, id })
     }
+}
+
+fn is_canonical_digits(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'))
 }
 
 impl Serialize for Cursor {
@@ -195,4 +208,44 @@ pub struct JournalRow {
     pub before: Option<String>,
     /// The value after, absent for a removal.
     pub after: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::Cursor;
+
+    #[test]
+    fn a_canonical_cursor_reads_back_as_the_same_text() {
+        for text in ["0.1", "1795695318810.1", "-1.1", "-1795695318810.9"] {
+            let cursor = Cursor::from_str(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert_eq!(cursor.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_non_canonical_or_signed_cursor_is_refused() {
+        for text in [
+            "+1795695318810.1",
+            "1795695318810.+1",
+            "01795695318810.1",
+            "1795695318810.01",
+            "-0.1",
+            "1795695318810.-1",
+            "--1.1",
+            "+.1",
+            "1795695318810.",
+            ".1",
+            "1795695318810",
+            "",
+            " 1795695318810.1",
+            "1795695318810.1 ",
+            "1795695318810.0",
+            "1795695318810.1.2",
+            "99999999999999999999.1",
+        ] {
+            assert!(Cursor::from_str(text).is_err(), "{text:?} must be refused");
+        }
+    }
 }

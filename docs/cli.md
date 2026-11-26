@@ -26,8 +26,9 @@ terminal. `--actor` defaults to `owner`.
 | `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
 
 `search` prints a `next<TAB><cursor>` line after the entries when the page is
-full. Pass that cursor to `--after` to read the following page. A malformed
-cursor exits 65.
+full. Pass that cursor to `--after` to read the following page. A cursor for an
+entry created before 1970 starts with `-`, so pass it as `--after=<cursor>`,
+otherwise the shell parser reads it as a flag. A malformed cursor exits 65.
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.
