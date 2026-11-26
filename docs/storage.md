@@ -23,6 +23,12 @@ The directory is created with mode `0700` on first use.
   renamed. A crash leaves at worst a `.tmp` file, never a truncated blob.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
+- An add writes its blob before its catalog row. When the row write fails (a
+  `busy` error, a 503 at the server), the blob stays on disk with no row: an
+  orphan. The add does not delete it, because a concurrent add of the same
+  bytes may have just committed a row for that same file. `gc` removes the
+  orphan once its modification time is older than `GARBAGE_MIN_AGE` (one
+  hour) and no row refers to it.
 - One image is at most 32 MiB. The format and the size come from the file
   header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
   is an image with a zero width or a zero height (415 `unsupported_image`).
