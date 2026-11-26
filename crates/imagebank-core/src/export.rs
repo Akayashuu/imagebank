@@ -23,6 +23,7 @@ const SOURCES_DIR: &str = "sources";
 const MANIFEST_FILE: &str = "manifest.json";
 const STAGING_PREFIX: &str = ".imagebank-export-";
 const FILE_NAME_MAX_BYTES: usize = 255;
+const EXPORT_PAGE_ENTRIES: usize = 500;
 
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -127,7 +128,32 @@ impl Bank {
     }
 
     fn all_entries(&self, project: &Slug, collection: &Slug) -> Result<Vec<Entry>, BankError> {
-        self.collection_entries(project, collection)
+        read_in_pages(
+            EXPORT_PAGE_ENTRIES,
+            |after, limit| {
+                self.catalog
+                    .collection_entries_after(project, collection, after, limit)
+            },
+            |entry: &Entry| entry.id.get(),
+        )
+    }
+}
+
+fn read_in_pages<T>(
+    page_size: usize,
+    mut page: impl FnMut(i64, usize) -> Result<Vec<T>, BankError>,
+    key: impl Fn(&T) -> i64,
+) -> Result<Vec<T>, BankError> {
+    let mut items = Vec::new();
+    let mut after = 0;
+    loop {
+        let batch = page(after, page_size)?;
+        let last_page = batch.len() < page_size || batch.is_empty();
+        after = batch.last().map_or(after, &key);
+        items.extend(batch);
+        if last_page {
+            return Ok(items);
+        }
     }
 }
 
@@ -264,8 +290,44 @@ fn ancestors(path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourcePlan, publish};
+    use super::{SourcePlan, publish, read_in_pages};
     use std::fs;
+
+    #[test]
+    fn every_entry_is_read_across_pages_once() {
+        let stored: Vec<i64> = (1..=5).collect();
+        let read = read_in_pages(
+            2,
+            |after, limit| {
+                Ok(stored
+                    .iter()
+                    .copied()
+                    .filter(|id| *id > after)
+                    .take(limit)
+                    .collect())
+            },
+            |id: &i64| *id,
+        )
+        .unwrap();
+        assert_eq!(read, stored);
+    }
+
+    #[test]
+    fn an_empty_collection_reads_nothing() {
+        let read = read_in_pages(
+            2,
+            |after, limit| {
+                Ok(Vec::<i64>::new()
+                    .into_iter()
+                    .filter(|id| *id > after)
+                    .take(limit)
+                    .collect())
+            },
+            |id: &i64| *id,
+        )
+        .unwrap();
+        assert_eq!(read, Vec::<i64>::new());
+    }
 
     #[test]
     fn names_differing_only_by_case_get_distinct_sources() {

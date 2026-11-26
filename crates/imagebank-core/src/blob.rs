@@ -111,11 +111,16 @@ impl BlobStore {
 
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
-        let mut file = open_blob(&path)?;
+        let file = open_blob(&path)?;
         let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .map_err(BankError::io(FileAction::Read, &path))?;
-        if ImageHash::of(&bytes) == *hash {
+        file.take(
+            u64::try_from(MAX_IMAGE_BYTES)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )
+        .read_to_end(&mut bytes)
+        .map_err(BankError::io(FileAction::Read, &path))?;
+        if bytes.len() <= MAX_IMAGE_BYTES && ImageHash::of(&bytes) == *hash {
             Ok(bytes)
         } else {
             Err(integrity(&path))

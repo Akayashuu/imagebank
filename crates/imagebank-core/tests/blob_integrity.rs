@@ -9,7 +9,7 @@ use std::io::Read;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
-use imagebank_core::{BankError, Refusal};
+use imagebank_core::{BankError, MAX_IMAGE_BYTES, Refusal};
 use walkdir::WalkDir;
 
 use entries::new_entry;
@@ -27,6 +27,19 @@ fn stored_blob(data: &Path, hash: &str) -> PathBuf {
                 .is_some_and(|name| name.starts_with(hash))
         })
         .unwrap()
+}
+
+#[test]
+fn a_stored_file_over_the_image_limit_is_refused_as_integrity() {
+    let (directory, bank) = bank();
+    let data = directory.path().join("data");
+    let added = bank.add(png(32, 32, 1), &new_entry("octopus"), &owner()).unwrap();
+    let blob = stored_blob(&data, &added.image.hash.to_string());
+    fs::write(&blob, vec![0_u8; MAX_IMAGE_BYTES + 1]).unwrap();
+    assert!(matches!(
+        bank.image(&added.image.hash),
+        Err(BankError::Integrity { .. })
+    ));
 }
 
 #[test]

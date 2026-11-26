@@ -69,6 +69,8 @@ following links each time it opens.
 - Every read of a blob (the image bytes, the server's image route, export, the
   MCP view) hashes the file before its bytes leave the bank. A file that does
   not hash to its name is refused with an integrity error and is never served.
+  A file larger than the image limit (32 MiB) is refused the same way, and the
+  read stops at that limit rather than reading the file whole.
   Writing bytes that are already stored hashes the stored copy the same way,
   and replaces it when it is damaged.
 - A blob path that is a symlink is refused on read. On write it is replaced by
@@ -117,10 +119,14 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
-The entries are read in one ordered query, not page by page: the export keeps
-the newest-first order of the listing and needs no `OFFSET`, whose cost grew
-with each page. Measured on 100,000 entries (release build, three runs each): a
-full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
+The entries are read in pages of 500, each page a query for the entries after
+the last id of the previous one, so no single query holds the whole collection
+and no `OFFSET` is needed, whose cost grew with each page. The manifest still
+holds the metadata of every entry in memory, but never the image bytes, which
+are read one file at a time. Before paging, the export read all entries in one
+ordered query: measured on 100,000 entries (release build, three runs each), a
+full export took 33 to 39 s then and 1.3 to 3.3 s after the change to a single
+query. The paged version has not been measured.
 
 ## SQLite
 
