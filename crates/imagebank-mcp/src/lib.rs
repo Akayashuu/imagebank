@@ -179,10 +179,7 @@ impl McpServer {
                     .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
                 Ok(self.call_tool(&call.name, call.arguments))
             }
-            _unknown => Err(RpcError::new(
-                METHOD_NOT_FOUND,
-                format!("`{method}` is not a method of this server"),
-            )),
+            _unknown => Err(RpcError::new(METHOD_NOT_FOUND, "this server has no such method")),
         }
     }
 

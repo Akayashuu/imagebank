@@ -270,6 +270,19 @@ fn a_search_page_over_the_maximum_is_a_tool_error_not_a_clamp() {
 }
 
 #[test]
+fn an_unknown_method_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let method = "m".repeat(10_240);
+    let replies = session(
+        &directory,
+        &[json!({"jsonrpc": "2.0", "id": 1, "method": &method})],
+    );
+    let message = replies[0]["error"]["message"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&method));
+}
+
+#[test]
 fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("casino_a.png"), png(1)).unwrap();
