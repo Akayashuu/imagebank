@@ -256,18 +256,12 @@ fn a_root_replaced_between_its_check_and_its_open_takes_no_write() {
     let directory = TempDir::new().unwrap();
     let root = directory.path().join("data");
     let moved = directory.path().join("moved");
-    let bank = Bank::open_checked(&root, |path| {
+    let opened = Bank::open_checked(&root, |path| {
         fs::rename(path, &moved).unwrap();
         fs::create_dir(path).unwrap();
-    })
-    .unwrap();
-    let refused = bank.add(
-        fixture::png(8, 8, 3),
-        &entry_named("octopus"),
-        &"owner".parse::<Actor>().unwrap(),
-    );
+    });
     assert!(matches!(
-        refused,
+        opened,
         Err(BankError::Refused {
             refusal: Refusal::Replaced,
             ..

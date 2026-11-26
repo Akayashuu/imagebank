@@ -99,7 +99,7 @@ impl Bank {
         let blob_dir = Arc::new(root.open_child(BLOB_DIR)?);
         let anchor = Arc::new(LockAnchor::pin(&root)?);
         Ok(Self {
-            catalog: Catalog::open(&root.pinned_path().join(INDEX_FILE))?,
+            catalog: Catalog::open(&root, INDEX_FILE)?,
             blobs: BlobStore::new(Arc::clone(&blob_dir)),
             anchor,
             #[cfg(test)]

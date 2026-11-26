@@ -1,3 +1,4 @@
+mod held;
 mod migrate;
 mod read;
 mod row;
@@ -5,31 +6,31 @@ mod row;
 mod tests;
 mod write;
 
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
+use self::held::HeldDatabase;
 use self::migrate::migrate;
 
 use crate::confusables::casefold;
-use crate::error::{BankError, FileAction};
-use crate::private_file::{open_private, refuse_link_if_present, sidecars_of};
+use crate::error::BankError;
+use crate::root::PinnedDir;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub(crate) struct Catalog {
-    path: PathBuf,
+    held: Arc<HeldDatabase>,
 }
 
 impl Catalog {
-    pub(crate) fn open(path: &Path) -> Result<Self, BankError> {
-        open_private(path, FileAction::Write)?;
+    pub(crate) fn open(root: &PinnedDir, name: &str) -> Result<Self, BankError> {
         let catalog = Self {
-            path: path.to_owned(),
+            held: Arc::new(HeldDatabase::open(root, name)?),
         };
         let mut connection = catalog.connect()?;
         migrate(&mut connection)?;
@@ -37,13 +38,18 @@ impl Catalog {
     }
 
     fn connect(&self) -> Result<Connection, BankError> {
-        refuse_link_if_present(&self.path)?;
-        for sidecar in sidecars_of(&self.path) {
-            refuse_link_if_present(&sidecar)?;
-        }
-        let connection = Connection::open_with_flags(&self.path, OpenFlags::default())?;
+        self.connect_between(|| {})
+    }
+
+    fn connect_between(&self, between_check_and_open: impl FnOnce()) -> Result<Connection, BankError> {
+        self.held.check()?;
+        between_check_and_open();
+        let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let connection = Connection::open_with_flags(self.held.path(), flags)?;
+        self.held.check()?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        self.held.check()?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.create_scalar_function(
             "casefold",

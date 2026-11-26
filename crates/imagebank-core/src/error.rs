@@ -132,6 +132,8 @@ pub enum Refusal {
     Replaced,
     /// The path is on a network filesystem, whose locks and renames the bank cannot rely on.
     NetworkFilesystem,
+    /// The path is not a regular file, so it cannot be the bank's database.
+    NotRegular,
 }
 
 impl fmt::Display for Refusal {
@@ -142,6 +144,7 @@ impl fmt::Display for Refusal {
             Self::NotOwned => "is not owned by the current user",
             Self::Replaced => "was replaced while the bank was open",
             Self::NetworkFilesystem => "is on a network filesystem, which the bank does not support",
+            Self::NotRegular => "is not a regular file",
         })
     }
 }

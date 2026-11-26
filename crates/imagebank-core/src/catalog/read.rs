@@ -364,10 +364,12 @@ mod tests {
 
     use super::{Catalog, Filter};
     use crate::listing::SearchQuery;
+    use crate::root::PinnedDir;
 
     fn plan_for(query: &SearchQuery) -> String {
         let directory = TempDir::new().expect("temp dir");
-        let catalog = Catalog::open(&directory.path().join("imagebank.db")).expect("catalog");
+        let root = PinnedDir::open_root(directory.path()).expect("root");
+        let catalog = Catalog::open(&root, "imagebank.db").expect("catalog");
         let filter = Filter::from_query(query);
         catalog
             .read(|connection| {

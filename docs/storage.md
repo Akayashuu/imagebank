@@ -183,7 +183,8 @@ images under one name. The files go first into a staging folder
 `.imagebank-export-*` beside the target, which is renamed to the target only once complete. The staging folder is
 created and written through a descriptor the bank holds open, and before the
 rename the bank checks that its name still refers to that folder. The rename
-never replaces an existing target. A failed export removes the staging folder
+is `renameat2` with `RENAME_NOREPLACE` on the two held descriptors, so it never replaces
+an existing target. A filesystem without that flag refuses the export: there is no plain-rename fallback. A failed export removes the staging folder
 and leaves no target behind. The parent folder of the target is taken as the
 user named it: links among its components are followed, as for any path the
 user gives. Each image is written under
@@ -222,6 +223,13 @@ above), so a long reading phase on a busy bank is the case to watch.
 ## SQLite
 
 - Bundled SQLite through `rusqlite`, so the binary needs no system library.
+- The database is opened through the held data directory descriptor. Its name is
+  checked against the held file before the open, after it, and after WAL is set:
+  a link is refused, and so is a file whose device and inode differ from the held
+  one. SQLite is told not to follow a link on the final path component
+  (`SQLITE_OPEN_NOFOLLOW`). The `-wal` and `-shm` files are checked for links and
+  owner only: SQLite creates and deletes them at each last close, so their identity
+  cannot be pinned.
 - `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`,
   `busy_timeout = 5000`. WAL lets readers run while one writer commits; the
   busy timeout makes a second writer wait instead of failing. With
