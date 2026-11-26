@@ -83,9 +83,6 @@ pub enum BankError {
     Migration {
         /// The step that failed.
         version: i64,
-        /// What the index reported.
-        #[source]
-        source: rusqlite::Error,
     },
     /// The index holds a value this version cannot read.
     #[error("the index holds an unreadable value: {reason}")]
@@ -161,10 +158,10 @@ impl BankError {
     pub(crate) fn in_migration(self, version: i64) -> Self {
         if let Self::Database {
             action: IndexAction::Statement,
-            source,
+            ..
         } = self
         {
-            Self::Migration { version, source }
+            Self::Migration { version }
         } else {
             self
         }

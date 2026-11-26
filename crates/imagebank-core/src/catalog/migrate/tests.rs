@@ -124,3 +124,19 @@ fn a_failed_migration_names_its_step_and_nothing_else() {
     let message = migrate(&mut connection).unwrap_err().to_string();
     assert_eq!(message, "migration 6 failed to run a statement");
 }
+
+#[test]
+fn a_failed_migration_reports_no_sqlite_text() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut connection = Connection::open(directory.path().join("index.sqlite")).unwrap();
+    register_functions(&connection).unwrap();
+    connection.pragma_update(None, "foreign_keys", false).unwrap();
+    connection.execute_batch(INIT).unwrap();
+    connection.execute_batch("DROP TABLE annotation;").unwrap();
+    connection.pragma_update(None, "user_version", 5).unwrap();
+    let error = migrate(&mut connection).unwrap_err();
+    let rendered = crate::Report(&error).to_string();
+    assert!(!rendered.contains("annotation"), "{rendered}");
+    assert!(!rendered.contains("no such"), "{rendered}");
+    assert_eq!(rendered, "migration 6 failed to run a statement");
+}
