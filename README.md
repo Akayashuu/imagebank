@@ -65,25 +65,31 @@ Clippy enforces the workspace lints: `unsafe_code` is forbidden, and
 rejects plain `//` comments, skipping string, char and same-line block comment
 spans; a multi-line string or block comment is not tracked. It also rejects
 `#[allow]` and `#[expect]`, files over 500 lines, and en or em dashes in any
-text file of the repository (YAML, Markdown, TOML, shell and the rest). Typed
-errors are held by review, not by a tool.
+file of the repository (YAML, Markdown, TOML, shell and the rest). The dash
+check reads every file as bytes, so a file that is not valid UTF-8 fails it, and
+so does a grep that cannot run. Each grep rule fails closed: a grep error is a
+failure, never a clean result. Typed errors are held by review, not by a tool.
 
-The cargo checks run under `systemd-run --user` with a 6 GB memory cap. If the
-cap cannot be set up, `check.sh` exits with an error instead of running
-uncapped. On a GitHub runner (`GITHUB_ACTIONS=true`) the checks run uncapped
-with a warning. Setting `IMAGEBANK_UNCAPPED=1` runs them uncapped on any
-machine, also with a warning.
+The cargo checks run under `systemd-run --user` with a 6 GB memory cap
+(`MemoryMax=6G`, `MemorySwapMax=0`). If the cap cannot be set up, `check.sh`
+exits with an error instead of running uncapped. There are two opt-outs, and
+both run uncapped with a warning. `IMAGEBANK_UNCAPPED=1` is the only value that
+runs uncapped on any machine: any other set value, `0`, `yes` or empty included,
+stops with an error. `GITHUB_ACTIONS=true` lets a GitHub runner run uncapped
+when no cap can be set up; it is meant for the runner only, not for a developer
+machine.
 
 ## CI
 
 `.github/workflows/ci.yml` runs on every pull request and on every push to
-`main`, on GitHub-hosted `ubuntu-latest` runners. Each job calls one named
-check of `check.sh`: `fmt` and `rules` share a job, and `clippy`, `test`,
-`doc`, `deny` and `machete` each have their own, so they run in parallel. The
-toolchain comes from `rust-toolchain.toml`. The workflow has read-only
-permissions and no secrets, and every third-party action is pinned to a commit
-SHA. Pushes to `main` are never cancelled; a newer pull request run cancels
-the older one.
+`main`, on GitHub-hosted `ubuntu-24.04` runners. Each job calls named checks of
+`check.sh`: `fmt` and `rules` share a job, `deny` and `machete` share one job
+(`cargo deny` and `cargo machete` installed by pinned version), and `clippy`,
+`test` and `doc` each have their own, so they run in parallel. The toolchain
+comes from `rust-toolchain.toml`. The workflow has read-only permissions and no
+secrets, and every third-party action is pinned to a commit SHA. Dependabot
+proposes the SHA bumps weekly, and each bump is checked by hand. Pushes to
+`main` are never cancelled; a newer pull request run cancels the older one.
 
 ## Pre-push hook
 
