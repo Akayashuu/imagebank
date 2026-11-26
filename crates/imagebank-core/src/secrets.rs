@@ -1,6 +1,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 const REDACTED: &str = "[redacted]";
@@ -111,14 +112,16 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
         .collect()
 });
 
-/// How many keys a manifest lost and how many of its values were redacted, never their names.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Findings {
-    pub(super) dropped: u64,
-    pub(super) redacted: u64,
+/// How many keys were dropped and how many values redacted, never their names.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Redaction {
+    /// Keys dropped outside the allowlist, with their values.
+    pub dropped: u64,
+    /// Values redacted as credentials, the keys kept.
+    pub redacted: u64,
 }
 
-pub(super) fn is_allowed_key(key: &str) -> bool {
+pub(crate) fn is_allowed_key(key: &str) -> bool {
     folded_key(key).is_some_and(|folded| ALLOWED_KEYS.contains(&folded.as_str()))
 }
 
@@ -143,11 +146,11 @@ fn folded_key(key: &str) -> Option<String> {
     })
 }
 
-pub(super) fn strip_object(object: &mut Map<String, Value>, findings: &mut Findings) {
+pub(crate) fn strip_object(object: &mut Map<String, Value>, findings: &mut Redaction) {
     strip_fields(object, None, findings);
 }
 
-fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings: &mut Findings) {
+fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings: &mut Redaction) {
     let unknown: Vec<String> = object
         .keys()
         .filter(|key| !is_allowed(parent, key))
@@ -168,7 +171,7 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
 }
 
 /// Redacts the credential shapes in a text field such as a prompt, counting each redaction.
-pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
+pub(crate) fn scrub_text(text: &str, findings: &mut Redaction) -> String {
     match redact(text) {
         Some(clean) => {
             findings.redacted = findings.redacted.saturating_add(1);
@@ -178,7 +181,7 @@ pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
     }
 }
 
-fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Findings) -> bool {
+fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Redaction) -> bool {
     match value {
         Value::String(text) => {
             if let Some(clean) = redact(text) {

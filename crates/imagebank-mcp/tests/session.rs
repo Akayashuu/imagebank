@@ -249,3 +249,34 @@ fn an_annotate_over_the_tag_cap_is_a_tool_error_that_writes_nothing() {
     assert!(message.contains("at most 256"), "{message}");
     assert_eq!(text_of(fetched)["annotation"]["tags"], json!([]));
 }
+
+#[test]
+fn an_agent_add_keeps_no_generation_secret_and_counts_what_it_dropped() {
+    let directory = tempfile::tempdir().unwrap();
+    let image = directory.path().join("secret.png");
+    fs::write(&image, png(9)).unwrap();
+    let replies = session(
+        &directory,
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-03-26", "clientInfo": {"name": "Claude Code"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            call(
+                2,
+                "bank_add",
+                &json!({
+                    "path": image, "project": "enderbot", "collection": "pets",
+                    "generation": {"generator": "pixellab", "options": {
+                        "api_key": "sk-LEAKKEY123456789", "steps": 20, "style": "sk-LEAKTOKEN123456789"
+                    }}
+                }),
+            ),
+        ],
+    );
+    let everything: String = replies.iter().map(Value::to_string).collect();
+    assert!(!everything.contains("LEAK"), "{everything}");
+    assert!(!everything.contains("api_key"), "{everything}");
+    let added = text_of(&replies[1]);
+    assert_eq!(added["redaction"]["dropped"], 1);
+    assert_eq!(added["redaction"]["redacted"], 1);
+}

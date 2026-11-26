@@ -9,6 +9,7 @@ use crate::annotation::{Annotation, AnnotationChange};
 use crate::error::InvalidInput;
 use crate::image::ImageInfo;
 use crate::name::{EntryName, InvalidName, Slug};
+use crate::secrets::{self, Redaction};
 
 /// The number that identifies an entry in the bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -121,6 +122,15 @@ impl Generation {
             options: Map::new(),
         }
     }
+
+    pub(crate) fn scrubbed(&self, redaction: &mut Redaction) -> Self {
+        let mut clean = self.clone();
+        clean.model = clean.model.map(|text| secrets::scrub_text(&text, redaction));
+        clean.prompt = clean.prompt.map(|text| secrets::scrub_text(&text, redaction));
+        clean.negative = clean.negative.map(|text| secrets::scrub_text(&text, redaction));
+        secrets::strip_object(&mut clean.options, redaction);
+        clean
+    }
 }
 
 /// An image placed in a collection under a name, with what is known of it.
@@ -168,6 +178,21 @@ pub struct NewEntry {
 }
 
 impl NewEntry {
+    pub(crate) fn scrubbed(&self) -> (Self, Redaction) {
+        let mut redaction = Redaction::default();
+        let generation = self
+            .generation
+            .as_ref()
+            .map(|generation| generation.scrubbed(&mut redaction));
+        (
+            Self {
+                generation,
+                ..self.clone()
+            },
+            redaction,
+        )
+    }
+
     /// Names an entry after a file's stem when no name is given.
     ///
     /// # Errors

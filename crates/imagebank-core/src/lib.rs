@@ -32,11 +32,12 @@ mod listing;
 mod name;
 mod private_file;
 mod report;
+mod secrets;
 
 pub use annotation::{
     Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Rating, Status,
 };
-pub use bank::{Bank, SHARED_LOCK_WAIT};
+pub use bank::{Added, Bank, SHARED_LOCK_WAIT};
 pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
 pub use error::{BankError, FileAction, InvalidInput, Missing};
@@ -51,3 +52,4 @@ pub use listing::{
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;
+pub use secrets::Redaction;

@@ -1,6 +1,8 @@
 //! The command line run as a process: the exit code a failed command leaves.
 
+use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
@@ -80,4 +82,89 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     let missing = data.path().join("absent");
     let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(78));
+}
+
+#[cfg(test)]
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[cfg(test)]
+fn add_with(data: &TempDir, image: &Path, extra: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .arg("--data")
+        .arg(data.path())
+        .arg("add")
+        .arg(image)
+        .args([
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+        ])
+        .args(extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_secret_in_the_options_never_reaches_the_stored_entry() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = r#"{"api_key":"sk-LEAKKEY123456789","steps":20,"style":"sk-LEAKTOKEN123456789"}"#;
+    let added = add_with(&data, &image, &["--options", options], b"");
+    assert_eq!(added.status.code(), Some(0));
+    let shown = imagebank(&data, &["--json", "show", "1"]);
+    let stored = String::from_utf8_lossy(&shown.stdout);
+    assert!(!stored.contains("LEAK"), "{stored}");
+    assert!(!stored.contains("api_key"), "{stored}");
+    assert!(stored.contains("steps"), "{stored}");
+}
+
+#[test]
+fn options_read_from_stdin_are_stored_and_the_report_counts_them() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = br#"{"api_key":"sk-LEAKKEY123456789","steps":20,"style":"sk-LEAKTOKEN123456789"}"#;
+    let added = add_with(&data, &image, &["--options-file", "-"], options);
+    assert_eq!(added.status.code(), Some(0));
+    let reported = String::from_utf8_lossy(&added.stdout);
+    assert!(
+        reported.contains("dropped 1 keys, redacted 1 values"),
+        "{reported}"
+    );
+    assert!(!reported.contains("LEAK"), "{reported}");
+    let shown = imagebank(&data, &["--json", "show", "1"]);
+    assert!(!String::from_utf8_lossy(&shown.stdout).contains("LEAK"));
+}
+
+#[test]
+fn an_options_file_that_is_missing_exits_74() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let missing = data.path().join("absent.json");
+    let added = add_with(&data, &image, &["--options-file", missing.to_str().unwrap()], b"");
+    assert_eq!(added.status.code(), Some(74));
 }

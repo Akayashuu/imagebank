@@ -229,12 +229,12 @@ async fn add(
     };
     let upload = upload?;
     let bank = state.bank;
-    let entry = task::spawn_blocking(move || {
+    let added = task::spawn_blocking(move || {
         let _permit = permit;
-        bank.add(upload.bytes, &upload.entry, &actor)
+        bank.add_reporting(upload.bytes, &upload.entry, &actor)
     })
     .await??;
-    Ok((StatusCode::CREATED, Json(entry)).into_response())
+    Ok((StatusCode::CREATED, Json(added)).into_response())
 }
 
 async fn entry(

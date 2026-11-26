@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use serde::Serialize;
+
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, GcReport};
 use crate::catalog::Catalog;
@@ -16,6 +18,17 @@ use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
+use crate::secrets::Redaction;
+
+/// An entry as stored, with the secrets its generation lost on the way in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Added {
+    /// The entry as stored.
+    #[serde(flatten)]
+    pub entry: Entry,
+    /// Keys dropped and values redacted from the generation, counts only.
+    pub redaction: Redaction,
+}
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -129,20 +142,44 @@ impl Bank {
     /// [`BankError::Conflict`] when the name is taken in that collection,
     /// [`BankError::Confusable`] when another name there reads the same, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
+    ///
+    /// Secrets in the generation are dropped or redacted first, as [`Bank::add_reporting`] reports.
     pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
+        self.add_reporting(bytes, entry, actor).map(|added| added.entry)
+    }
+
+    /// Stores an image like [`Bank::add`] and reports what was dropped or redacted from its generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Image`] when the bytes are not a stored format,
+    /// [`BankError::Held`] when a collection holds the bank past the wait,
+    /// [`BankError::Conflict`] when the name is taken in that collection,
+    /// [`BankError::Confusable`] when another name there reads the same, and
+    /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
+    pub fn add_reporting(
+        &self,
+        bytes: impl AsRef<[u8]>,
+        entry: &NewEntry,
+        actor: &Actor,
+    ) -> Result<Added, BankError> {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
+        let (entry, redaction) = entry.scrubbed();
         entry.annotation.check_limits()?;
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        self.catalog.check_name_free(entry)?;
+        self.catalog.check_name_free(&entry)?;
         let mut written = Vec::new();
         let outcome = self
             .blobs
             .put_all([(&image, bytes)], &mut written)
-            .and_then(|()| self.catalog.add_entry(entry, &image, actor));
+            .and_then(|()| self.catalog.add_entry(&entry, &image, actor));
         drop(writing);
         match outcome {
-            Ok(added) => Ok(added),
+            Ok(added) => Ok(Added {
+                entry: added,
+                redaction,
+            }),
             Err(error) => {
                 self.remove_unreferenced(&written);
                 Err(error)
