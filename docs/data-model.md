@@ -94,8 +94,10 @@ absolute path of the machine. Each door writes its own form:
   reduced to its file name when absolute.
 - Import: the path relative to the imported folder.
 
-A path outside the root (or an absolute path reduced to its file name) shows
-only its file name, so two different files can show the same `source_path`.
+Where a door drops the folder (an absolute path given to the CLI or to the HTTP
+upload), only the file name is kept, so two different files can show the same
+`source_path`. The MCP door never drops the folder: it refuses a path outside
+its roots.
 
 ## Names
 
