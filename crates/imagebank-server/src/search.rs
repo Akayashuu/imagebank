@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::str::FromStr;
 
-use imagebank_core::SearchQuery;
+use imagebank_core::{Cursor, InvalidInput, SearchQuery};
 
 use crate::error::ApiError;
 
@@ -19,11 +19,17 @@ pub(crate) fn search_query(pairs: Vec<(String, String)>) -> Result<SearchQuery, 
             "text" => query.text = Some(value),
             "limit" => query.limit = parsed(&key, &value)?,
             "offset" => query.offset = parsed(&key, &value)?,
-            "after" => query.after = Some(parsed(&key, &value)?),
+            "after" => query.after = Some(cursor(&value)?),
             _unknown => return Err(ApiError::invalid(format!("`{key}` is not a search parameter"))),
         }
     }
     Ok(query)
+}
+
+fn cursor(value: &str) -> Result<Cursor, ApiError> {
+    value
+        .parse()
+        .map_err(|error: InvalidInput| ApiError::invalid(error.to_string()))
 }
 
 fn parsed<T>(key: &str, value: &str) -> Result<T, ApiError>
@@ -75,6 +81,9 @@ mod tests {
         let query = search_query(pairs(&[("after", "1700000000000.5")])).unwrap();
         assert_eq!(query.after.unwrap().to_string(), "1700000000000.5");
         let malformed = search_query(pairs(&[("after", "nonsense")])).unwrap_err();
-        assert!(malformed.to_string().starts_with("`after`: "), "{malformed}");
+        assert_eq!(
+            malformed.to_string(),
+            "`after` is not a search cursor, pass the `next` of a previous page"
+        );
     }
 }

@@ -79,19 +79,16 @@ impl FromStr for Cursor {
     type Err = InvalidInput;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let refused = || InvalidInput::Cursor {
-            text: text.to_owned(),
-        };
-        let (millis, id) = text.split_once('.').ok_or_else(refused)?;
+        let (millis, id) = text.split_once('.').ok_or(InvalidInput::Cursor)?;
         if !is_canonical_digits(millis) || !is_canonical_digits(id) {
-            return Err(refused());
+            return Err(InvalidInput::Cursor);
         }
         let created_at = millis
             .parse::<i64>()
             .ok()
             .and_then(|millis| Timestamp::from_millisecond(millis).ok())
-            .ok_or_else(refused)?;
-        let id = id.parse::<EntryId>().ok().ok_or_else(refused)?;
+            .ok_or(InvalidInput::Cursor)?;
+        let id = id.parse::<EntryId>().ok().ok_or(InvalidInput::Cursor)?;
         Ok(Self { created_at, id })
     }
 }
@@ -245,5 +242,14 @@ mod tests {
         ] {
             assert!(Cursor::from_str(text).is_err(), "{text:?} must be refused");
         }
+    }
+
+    #[test]
+    fn a_refused_cursor_message_does_not_echo_the_input() {
+        let text = "1700000000000.5".repeat(700);
+        let message = Cursor::from_str(&text).unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+        assert!(!message.contains("1700000000000"));
     }
 }

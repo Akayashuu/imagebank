@@ -254,11 +254,8 @@ pub enum InvalidInput {
         what: &'static str,
     },
     /// A search cursor that was not taken from a previous page.
-    #[error("`{text}` is not a search cursor, pass the `next` of a previous page")]
-    Cursor {
-        /// The refused text.
-        text: String,
-    },
+    #[error("`after` is not a search cursor, pass the `next` of a previous page")]
+    Cursor,
     /// A file name without a usable stem to name the entry after.
     #[error("`{file}` has no usable name, pass one")]
     NoName {

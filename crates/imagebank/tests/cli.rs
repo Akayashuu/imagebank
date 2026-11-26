@@ -146,3 +146,17 @@ fn a_search_prints_its_next_cursor_and_a_malformed_one_exits_65() {
         Some(0)
     );
 }
+
+#[test]
+fn a_malformed_cursor_is_named_without_echoing_it() {
+    let data = TempDir::new().unwrap();
+    let echoed = "9".repeat(10_240);
+    let refused = imagebank(&data, &["search", "--after", &echoed]);
+    assert_eq!(refused.status.code(), Some(65));
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        stderr.contains("`after` is not a search cursor, pass the `next` of a previous page"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&echoed));
+}
