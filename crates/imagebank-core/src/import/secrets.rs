@@ -68,6 +68,10 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         "$1=[redacted]",
     ),
     (
+        r"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)[ \t]*[=:][ \t]*)[^\s,;\x22'\n]+([,;\x22'\n]|$)",
+        "$1[redacted]$2",
+    ),
+    (
         r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|hf_|sk-|AKIA)[A-Za-z0-9_-]{8,}",
         REDACTED,
     ),

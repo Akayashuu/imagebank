@@ -308,3 +308,30 @@ fn allowed_counter_keys_drop_non_numeric_values_whatever_their_type() {
         assert!(is_secret("tokens", &value), "{value} should be dropped");
     }
 }
+
+#[test]
+fn a_secret_word_before_a_single_token_redacts_it_whatever_its_length() {
+    for (text, leaked) in [
+        ("password: hunter2", "hunter2"),
+        ("db password: LEAK-HUNTER", "LEAK-HUNTER"),
+        ("password=hunter2, next", "hunter2"),
+        ("api_key: ab; done", "ab"),
+        ("note token: X9\n", "X9"),
+    ] {
+        let (clean, dropped) = stripped(&json!({ "memo": text }));
+        assert!(!clean.to_string().contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(dropped, ["memo"]);
+    }
+}
+
+#[test]
+fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
+    for text in [
+        "a token: a gold coin on a table",
+        "password: the gold key is here",
+    ] {
+        let (clean, dropped) = stripped(&json!({ "prompt": text }));
+        assert_eq!(clean["prompt"], text);
+        assert_eq!(dropped, Vec::<String>::new());
+    }
+}

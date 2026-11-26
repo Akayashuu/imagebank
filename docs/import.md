@@ -124,6 +124,13 @@ A match is redacted and the key is recorded as holding a credential:
   whose value is a single token of at least 16 characters with no space
   (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value; prose such as
   "a token: a gold coin" is left alone;
+- a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
+  `credential`, `authorization`, `api_key`, `private_key`, `access_key`)
+  followed by `:` or `=` and one token with no space, which ends the value or
+  is followed by `,`, `;`, a newline or a quote, loses that token whatever its
+  length: `password: hunter2` and `db password: LEAK-HUNTER` keep their word
+  and lose the value. A token followed by more words is prose, so
+  "a token: a gold coin on a table" is left intact;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
