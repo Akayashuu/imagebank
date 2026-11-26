@@ -233,4 +233,6 @@ fn is_base64_blob(text: &str) -> bool {
 }
 
 #[cfg(test)]
+mod differential_tests;
+#[cfg(test)]
 mod tests;
