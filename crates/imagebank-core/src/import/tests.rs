@@ -225,3 +225,25 @@ fn a_root_that_is_a_link_is_named_as_typed_not_by_its_target() {
     let error = bank.import(&link, &options, &actor).unwrap_err();
     assert_eq!(error.to_string(), "cannot list host");
 }
+
+#[test]
+fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let resolved = directory.path().join("batch");
+    fs::create_dir(&resolved).unwrap();
+    fs::File::create(resolved.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let typed = directory.path().join("typed-name");
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import_named(&resolved, &typed, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
+}

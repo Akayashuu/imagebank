@@ -88,10 +88,25 @@ impl Bank {
         options: &ImportOptions,
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
+        self.import_named(root, root, options, actor)
+    }
+
+    /// Imports the folder at `root`, naming it in messages as `typed`.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Bank::import`].
+    pub fn import_named(
+        &self,
+        root: &Path,
+        typed: &Path,
+        options: &ImportOptions,
+        actor: &Actor,
+    ) -> Result<ImportReport, BankError> {
         let base = root
             .canonicalize()
-            .map_err(BankError::io(FileAction::List, root))?;
-        let shown = shown_root(root);
+            .map_err(BankError::io(FileAction::List, typed))?;
+        let shown = shown_root(typed);
         self.import_under(&base, options, actor)
             .map_err(|error| error.rebased(&base, &shown))
     }
