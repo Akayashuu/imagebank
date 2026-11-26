@@ -68,6 +68,22 @@ grep_rule() {
     esac
 }
 
+dash_rule() {
+    local status=0
+    local file
+    while IFS= read -r -d '' file; do
+        if ! iconv -f UTF-8 -t UTF-8 < "$file" >/dev/null 2>&1; then
+            echo "$file: not valid UTF-8 (or unreadable), the dash check cannot read it" >&2
+            status=1
+            continue
+        fi
+        if ! LC_ALL=C grep_rule "$file: en or em dash as punctuation" -anP '\xE2\x80[\x93\x94]' "$file"; then
+            status=1
+        fi
+    done < <(find . \( -name .git -o -name target \) -prune -o -type f -print0)
+    return "$status"
+}
+
 run_rules() {
     local status=0
     local file lines
@@ -85,7 +101,7 @@ run_rules() {
     if ! grep_rule "lints are fixed, never silenced" -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
         status=1
     fi
-    if ! LC_ALL=C.UTF-8 grep_rule "no en or em dash as punctuation" -rnIP --exclude-dir=.git --exclude-dir=target '[\x{2013}\x{2014}]' .; then
+    if ! dash_rule; then
         status=1
     fi
     return "$status"
