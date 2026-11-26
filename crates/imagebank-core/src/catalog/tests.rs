@@ -1,3 +1,5 @@
+use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE;
@@ -270,4 +272,19 @@ fn plan_of(connection: &Connection, sql: &str) -> String {
         .map(Result::unwrap)
         .collect();
     details.join("\n")
+}
+
+fn swap_database_for_link_to_outside(path: &Path) {
+    let outside = path.with_file_name("outside.sqlite");
+    fs::rename(path, &outside).unwrap();
+    symlink(&outside, path).unwrap();
+}
+
+#[test]
+fn a_database_swapped_for_a_link_after_the_check_is_not_opened() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let mut catalog = Catalog::open(&path).unwrap();
+    catalog.after_check = Some(swap_database_for_link_to_outside);
+    assert!(catalog.connect().is_err());
 }
