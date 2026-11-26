@@ -17,8 +17,8 @@ use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::{lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
 use serde_json::Value;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 fn lock_is_free(bank: &Bank) {
     lock_exclusive_within(&bank.anchor, Duration::ZERO).unwrap();
@@ -427,4 +427,43 @@ fn a_sweep_waits_out_a_writer_holding_the_anchor_for_twelve_seconds() {
     let report = bank.collect_garbage().unwrap();
     release.join().unwrap();
     assert_eq!(report.blobs_removed, 3);
+}
+
+static EXPORT_ROWS: Mutex<Vec<(usize, usize)>> = Mutex::new(Vec::new());
+static EXPORT_WRITTEN: AtomicUsize = AtomicUsize::new(0);
+
+fn record_export_row(row: usize) {
+    EXPORT_ROWS
+        .lock()
+        .unwrap()
+        .push((row, EXPORT_WRITTEN.load(Ordering::SeqCst)));
+}
+
+fn count_export_write() {
+    EXPORT_WRITTEN.fetch_add(1, Ordering::SeqCst);
+}
+
+#[test]
+fn each_entry_is_written_as_the_query_yields_it() {
+    EXPORT_ROWS.lock().unwrap().clear();
+    EXPORT_WRITTEN.store(0, Ordering::SeqCst);
+    let directory = TempDir::new().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    let bytes = fixture::png(8, 8, 3);
+    for index in 0..5 {
+        bank.add(bytes.clone(), &entry_named(&format!("entry-{index:03}")), &owner)
+            .unwrap();
+    }
+    bank.before_export_row = Some(record_export_row);
+    bank.after_export_write = Some(count_export_write);
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    bank.export(&project, &collection, &directory.path().join("out"))
+        .unwrap();
+    let rows = EXPORT_ROWS.lock().unwrap().clone();
+    assert_eq!(rows.len(), 5);
+    for (row, written) in rows {
+        assert_eq!(written, row - 1, "row {row} seen with {written} files written");
+    }
 }

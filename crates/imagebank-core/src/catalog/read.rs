@@ -47,7 +47,7 @@ impl Catalog {
             ..SearchQuery::default()
         });
         let sql = format!(
-            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.id",
+            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.name",
             filter.clause()
         );
         let mut statement = connection.prepare(&sql)?;

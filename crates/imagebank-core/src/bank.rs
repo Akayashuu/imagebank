@@ -54,6 +54,10 @@ pub struct Bank {
     pub(crate) after_staging_created: Option<fn(&Path)>,
     #[cfg(test)]
     pub(crate) before_publish: Option<fn(&Path)>,
+    #[cfg(test)]
+    pub(crate) before_export_row: Option<fn(usize)>,
+    #[cfg(test)]
+    pub(crate) after_export_write: Option<fn()>,
 }
 
 pub(crate) struct StagedImage {
@@ -112,6 +116,10 @@ impl Bank {
             after_staging_created: None,
             #[cfg(test)]
             before_publish: None,
+            #[cfg(test)]
+            before_export_row: None,
+            #[cfg(test)]
+            after_export_write: None,
             root: Arc::new(root),
             blob_dir,
         })

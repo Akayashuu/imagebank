@@ -86,6 +86,12 @@ impl Staging {
     }
 
     pub(super) fn write_new(&self, relative: &str, bytes: &[u8]) -> Result<(), BankError> {
+        let (path, mut file) = self.open_new(relative)?;
+        file.write_all(bytes)
+            .map_err(BankError::io(FileAction::Write, &path))
+    }
+
+    pub(super) fn open_new(&self, relative: &str) -> Result<(PathBuf, File), BankError> {
         let mut folders: Vec<&str> = relative.split('/').collect();
         let file_name = folders.pop().unwrap_or_default();
         let mut chain: Vec<OwnedFd> = Vec::with_capacity(folders.len());
@@ -101,9 +107,7 @@ impl Staging {
         let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let descriptor = openat(parent, file_name, flags, Mode::from_raw_mode(FILE_MODE))
             .map_err(|errno| write_error(&path, errno))?;
-        File::from(descriptor)
-            .write_all(bytes)
-            .map_err(BankError::io(FileAction::Write, &path))
+        Ok((path, File::from(descriptor)))
     }
 
     pub(super) fn clear_empty_target(&self, target: &Path, target_name: &OsStr) -> Result<(), BankError> {

@@ -3,9 +3,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use jiff::Timestamp;
 use serde::Serialize;
-use serde_json::{Map, Value};
 
 use crate::annotation::Annotation;
 use crate::bank::Bank;
@@ -16,8 +14,10 @@ use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
 use crate::name::Slug;
 
+mod manifest;
 mod staging;
 
+use manifest::{ManifestWriter, to_json_line};
 use staging::Staging;
 
 const SOURCES_DIR: &str = "sources";
@@ -33,16 +33,6 @@ pub struct ExportReport {
     pub directory: PathBuf,
     /// Images copied under `sources/`.
     pub images: u64,
-}
-
-#[derive(Serialize)]
-struct ExportManifest<'bank> {
-    project: &'bank Slug,
-    collection: &'bank Slug,
-    purpose: &'bank str,
-    metadata: &'bank Map<String, Value>,
-    exported_at: Timestamp,
-    entries: Vec<ExportedEntry<'bank>>,
 }
 
 #[derive(Serialize)]
@@ -77,7 +67,7 @@ impl Bank {
         target: &Path,
     ) -> Result<ExportReport, BankError> {
         let target_name = folder_name(target)?;
-        let (summary, mut entries) = self.catalog.snapshot(|connection| {
+        let (staging, images) = self.catalog.snapshot(|connection| {
             let summary = Catalog::collections_in(connection, project)?
                 .into_iter()
                 .find(|summary| summary.name == *collection)
@@ -87,53 +77,51 @@ impl Bank {
                         collection: collection.clone(),
                     })
                 })?;
-            let mut entries = Vec::new();
+            ensure_empty(target)?;
+            let staging = Staging::create(parent_of(target))?;
+            #[cfg(test)]
+            if let Some(hook) = self.after_staging_created {
+                hook(staging.path());
+            }
+            let mut manifest =
+                ManifestWriter::begin(&staging, project, collection, &summary.purpose, &summary.metadata)?;
+            let mut plan = SourcePlan::default();
+            let mut rows = 0_usize;
             Catalog::for_each_collection_entry(connection, project, collection, |entry| {
-                entries.push(entry);
+                rows = rows.saturating_add(1);
+                #[cfg(test)]
+                if let Some(hook) = self.before_export_row {
+                    hook(rows);
+                }
+                let source = plan.place(&entry);
+                let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
+                staging.reserve(bytes.len())?;
+                staging.write_new(&source, &bytes)?;
+                #[cfg(test)]
+                if let Some(hook) = self.after_export_write {
+                    hook();
+                }
+                let line = to_json_line(&ExportedEntry {
+                    name: entry.name.as_str(),
+                    source,
+                    image: &entry.image,
+                    generation: entry.generation.as_ref(),
+                    annotation: &entry.annotation,
+                })?;
+                staging.reserve(line.len())?;
+                manifest.entry(&line)?;
                 #[cfg(test)]
                 if let Some(hook) = self
                     .between_export_pages
-                    .filter(|_| entries.len() % EXPORT_PAGE_ENTRIES == 0)
+                    .filter(|_| rows.is_multiple_of(EXPORT_PAGE_ENTRIES))
                 {
                     hook(self);
                 }
                 Ok(())
             })?;
-            Ok((summary, entries))
+            manifest.finish()?;
+            Ok((staging, rows))
         })?;
-        ensure_empty(target)?;
-        entries.sort_by(|left, right| left.name.cmp(&right.name));
-        let mut plan = SourcePlan::default();
-        let sources: Vec<String> = entries.iter().map(|entry| plan.place(entry)).collect();
-        let staging = Staging::create(parent_of(target))?;
-        #[cfg(test)]
-        if let Some(hook) = self.after_staging_created {
-            hook(staging.path());
-        }
-        let mut exported = Vec::with_capacity(entries.len());
-        for (entry, source) in entries.iter().zip(sources) {
-            let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
-            staging.reserve(bytes.len())?;
-            staging.write_new(&source, &bytes)?;
-            exported.push(ExportedEntry {
-                name: entry.name.as_str(),
-                source,
-                image: &entry.image,
-                generation: entry.generation.as_ref(),
-                annotation: &entry.annotation,
-            });
-        }
-        let manifest = ExportManifest {
-            project,
-            collection,
-            purpose: &summary.purpose,
-            metadata: &summary.metadata,
-            exported_at: Timestamp::now(),
-            entries: exported,
-        };
-        let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
-        staging.reserve(text.len())?;
-        staging.write_new(MANIFEST_FILE, text.as_bytes())?;
         staging.clear_empty_target(target, target_name)?;
         #[cfg(test)]
         if let Some(hook) = self.before_publish {
@@ -142,7 +130,7 @@ impl Bank {
         staging.publish(target, target_name)?;
         Ok(ExportReport {
             directory: target.to_owned(),
-            images: u64::try_from(entries.len()).unwrap_or(u64::MAX),
+            images: u64::try_from(images).unwrap_or(u64::MAX),
         })
     }
 }
