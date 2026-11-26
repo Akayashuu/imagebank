@@ -68,7 +68,11 @@ spans; a multi-line string or block comment is not tracked. It also rejects
 file of the repository (YAML, Markdown, TOML, shell and the rest). The dash
 check reads every file as bytes, so a file that is not valid UTF-8 fails it, and
 so does a grep that cannot run. Each grep rule fails closed: a grep error is a
-failure, never a clean result. Typed errors are held by review, not by a tool.
+failure, never a clean result. The list of image types is closed: png, jpg,
+jpeg, webp, gif, avif and ico. A file with one of these extensions is skipped
+only when its first bytes match that format. Any other binary format fails the
+gate until the list and its magic bytes are extended, and an empty image file
+fails too. Typed errors are held by review, not by a tool.
 
 The cargo checks run under `systemd-run --user` with a 6 GB memory cap
 (`MemoryMax=6G`, `MemorySwapMax=0`). If the cap cannot be set up, `check.sh`
