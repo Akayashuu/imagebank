@@ -216,16 +216,6 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn image_hashes(&self) -> Result<HashSet<String>, BankError> {
-        self.read(|connection| {
-            let mut statement = connection.prepare("SELECT hash FROM image")?;
-            let hashes = statement
-                .query_map([], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            Ok(hashes)
-        })
-    }
-
     pub(crate) fn entry_names(
         &self,
         project: &Slug,

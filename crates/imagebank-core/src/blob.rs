@@ -337,8 +337,11 @@ mod tests {
     ) -> Result<GcReport, BankError> {
         let mut report = GcReport::default();
         let blobs = held_directory(store.root());
-        for garbage in store.find_garbage(referenced, min_age, blobs.as_fd())? {
-            garbage.remove(&mut report)?;
+        let mut walk = store.garbage_walk(min_age, blobs.as_fd())?;
+        for garbage in walk.next_batch(usize::MAX)? {
+            if garbage.is_temp() || !referenced.contains(garbage.stem()) {
+                garbage.remove(&mut report)?;
+            }
         }
         Ok(report)
     }

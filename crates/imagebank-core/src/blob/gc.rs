@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::VecDeque;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
@@ -58,30 +58,79 @@ impl Garbage {
 }
 
 impl BlobStore {
-    pub(crate) fn find_garbage(
-        &self,
-        referenced: &HashSet<String>,
+    pub(crate) fn garbage_walk<'a>(
+        &'a self,
         min_age: Duration,
-        blobs: BorrowedFd<'_>,
-    ) -> Result<Vec<Garbage>, BankError> {
-        let mut found = Vec::new();
-        for shard in names(&blobs, self.root())? {
-            let shard_path = self.root().join(&shard);
-            let Some(shard_dir) = open_shard(blobs, &shard, &shard_path)? else {
+        blobs: BorrowedFd<'a>,
+    ) -> Result<GarbageWalk<'a>, BankError> {
+        Ok(GarbageWalk {
+            blobs,
+            root: self.root(),
+            min_age,
+            shards: names(&blobs, self.root())?.into(),
+            shard: None,
+            #[cfg(test)]
+            after_shard_open: self.after_shard_open,
+        })
+    }
+}
+
+pub(crate) struct GarbageWalk<'a> {
+    blobs: BorrowedFd<'a>,
+    root: &'a Path,
+    min_age: Duration,
+    shards: VecDeque<String>,
+    shard: Option<Shard>,
+    #[cfg(test)]
+    after_shard_open: Option<fn(&Path)>,
+}
+
+struct Shard {
+    descriptor: Rc<OwnedFd>,
+    path: PathBuf,
+    names: VecDeque<String>,
+}
+
+impl GarbageWalk<'_> {
+    pub(crate) fn next_batch(&mut self, limit: usize) -> Result<Vec<Garbage>, BankError> {
+        let mut batch = Vec::new();
+        while batch.len() < limit {
+            if self.shard.is_none() && !self.next_shard()? {
+                break;
+            }
+            let Some(shard) = self.shard.as_mut() else {
+                break;
+            };
+            let Some(name) = shard.names.pop_front() else {
+                self.shard = None;
+                continue;
+            };
+            if let Some(garbage) = candidate(&shard.descriptor, &shard.path, name, self.min_age)? {
+                batch.push(garbage);
+            }
+        }
+        Ok(batch)
+    }
+
+    fn next_shard(&mut self) -> Result<bool, BankError> {
+        while let Some(shard) = self.shards.pop_front() {
+            let path = self.root.join(&shard);
+            let Some(descriptor) = open_shard(self.blobs, &shard, &path)? else {
                 continue;
             };
             #[cfg(test)]
             if let Some(hook) = self.after_shard_open {
-                hook(&shard_path);
+                hook(&path);
             }
-            let shard_dir = Rc::new(shard_dir);
-            for name in names(&*shard_dir, &shard_path)? {
-                if let Some(garbage) = candidate(&shard_dir, &shard_path, name, referenced, min_age)? {
-                    found.push(garbage);
-                }
-            }
+            let names = names(&descriptor, &path)?.into();
+            self.shard = Some(Shard {
+                descriptor: Rc::new(descriptor),
+                path,
+                names,
+            });
+            return Ok(true);
         }
-        Ok(found)
+        Ok(false)
     }
 }
 
@@ -131,7 +180,6 @@ fn candidate(
     shard: &Rc<OwnedFd>,
     shard_path: &Path,
     name: String,
-    referenced: &HashSet<String>,
     min_age: Duration,
 ) -> Result<Option<Garbage>, BankError> {
     let path = shard_path.join(&name);
@@ -140,13 +188,10 @@ fn candidate(
         Err(Errno::NOENT) => return Ok(None),
         Err(errno) => return Err(errno_error(&path, errno)),
     };
-    if FileType::from_raw_mode(listed.st_mode) != FileType::RegularFile {
+    if FileType::from_raw_mode(listed.st_mode) != FileType::RegularFile || !is_older_than(&listed, min_age) {
         return Ok(None);
     }
-    let is_temp = name.starts_with(TEMP_PREFIX);
-    let stem = name.split('.').next().unwrap_or_default();
-    let removable = (is_temp || !referenced.contains(stem)) && is_older_than(&listed, min_age);
-    Ok(removable.then(|| Garbage {
+    Ok(Some(Garbage {
         shard: Rc::clone(shard),
         shard_path: shard_path.to_owned(),
         name,
@@ -169,18 +214,13 @@ fn is_older_than(listed: &Stat, min_age: Duration) -> bool {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::fs::symlink;
+    use std::path::Path;
     use std::time::Duration;
 
-    use tempfile::TempDir;
-
-    use std::collections::HashSet;
-
-    use std::path::Path;
-
-    use std::os::fd::{AsFd, OwnedFd};
-
     use rustix::fs::{Mode, open};
+    use tempfile::TempDir;
 
     use super::super::{BlobStore, GcReport};
 
@@ -211,10 +251,8 @@ mod tests {
         store.after_shard_open = Some(swap_shard_for_link_to_outside);
         let mut report = GcReport::default();
         let held = held_directory(&blobs);
-        for garbage in store
-            .find_garbage(&HashSet::new(), Duration::ZERO, held.as_fd())
-            .unwrap()
-        {
+        let mut walk = store.garbage_walk(Duration::ZERO, held.as_fd()).unwrap();
+        for garbage in walk.next_batch(usize::MAX).unwrap() {
             garbage.remove(&mut report).unwrap();
         }
         assert_eq!(fs::read(outside.join("abcdef.png")).unwrap(), b"outside");
@@ -230,9 +268,7 @@ mod tests {
         fs::rename(&data, directory.path().join("moved")).unwrap();
         fs::create_dir_all(data.join("blobs").join("ab")).unwrap();
         let store = BlobStore::open_at(&data.join("blobs"));
-        let found = store
-            .find_garbage(&HashSet::new(), Duration::ZERO, held.as_fd())
-            .unwrap();
-        assert_eq!(found.len(), 1);
+        let mut walk = store.garbage_walk(Duration::ZERO, held.as_fd()).unwrap();
+        assert_eq!(walk.next_batch(usize::MAX).unwrap().len(), 1);
     }
 }

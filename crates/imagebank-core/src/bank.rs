@@ -13,7 +13,7 @@ use crate::error::{BankError, InvalidInput, Missing};
 use crate::file::{read_regular_file, read_regular_file_within};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
-use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within};
+use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within, lock_sweep_within};
 use crate::name::{Actor, Slug};
 use crate::root::PinnedDir;
 
@@ -385,30 +385,27 @@ impl Bank {
     /// made before the error stay made.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
         self.anchor.ensure_current()?;
-        let referenced = self.catalog.image_hashes()?;
-        let found = self
+        let mut walk = self
             .blobs
-            .find_garbage(&referenced, GARBAGE_MIN_AGE, self.blob_dir.descriptor())?;
+            .garbage_walk(GARBAGE_MIN_AGE, self.blob_dir.descriptor())?;
         let mut report = GcReport::default();
-        let mut pending = found.as_slice();
         loop {
-            let (batch, rest) = pending.split_at(pending.len().min(GARBAGE_BATCH_FILES));
+            let batch = walk.next_batch(GARBAGE_BATCH_FILES)?;
             #[cfg(test)]
             if let Some(hook) = self.between_batches {
                 hook(self);
             }
-            self.sweep_batch(batch, &mut report)?;
-            if rest.is_empty() {
+            self.sweep_batch(&batch, &mut report)?;
+            if batch.len() < GARBAGE_BATCH_FILES {
                 return Ok(report);
             }
             hand_over(&self.anchor)?;
-            pending = rest;
         }
     }
 
     fn sweep_batch(&self, batch: &[Garbage], report: &mut GcReport) -> Result<(), BankError> {
         let hashes: Vec<Option<ImageHash>> = batch.iter().map(kept_hash).collect();
-        let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
+        let _sweeping = lock_sweep_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
         let candidates: Vec<&ImageHash> = hashes.iter().flatten().collect();
         let stored = self.catalog.stored_among(&candidates)?;
         for (garbage, hash) in batch.iter().zip(&hashes) {

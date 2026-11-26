@@ -2,7 +2,7 @@ use std::fs::{self, TryLockError};
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -14,7 +14,9 @@ use crate::private_file::{ensure_owned, open_error, refused};
 use crate::root::PinnedDir;
 
 const GC_INTENT_FILE: &str = "gc.intent";
+const GC_SWEEP_FILE: &str = "gc.sweep";
 const LOCK_POLL: Duration = Duration::from_millis(5);
+const SWEEP_YIELD: Duration = Duration::from_millis(1);
 const HANDOVER_GAP: Duration = Duration::from_millis(10);
 
 static LIVE_ANCHORS: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
@@ -82,11 +84,11 @@ impl LockAnchor {
         self.open().map(drop)
     }
 
-    fn intent(&self) -> Result<(PathBuf, fs::File), BankError> {
-        let path = self.path.join(GC_INTENT_FILE);
+    fn marker(&self, name: &str) -> Result<(PathBuf, fs::File), BankError> {
+        let path = self.path.join(name);
         let descriptor = openat(
             &self.root,
-            GC_INTENT_FILE,
+            name,
             OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::RUSR | Mode::WUSR,
         )
@@ -98,15 +100,28 @@ impl LockAnchor {
     }
 
     fn announce_waiter(&self) -> Result<fs::File, BankError> {
-        let (path, intent) = self.intent()?;
+        let (path, intent) = self.marker(GC_INTENT_FILE)?;
         intent
             .lock_shared()
             .map_err(BankError::io(FileAction::Lock, &path))?;
         Ok(intent)
     }
 
-    fn writers_waiting(&self) -> Result<bool, BankError> {
-        let (path, intent) = self.intent()?;
+    fn sweep_announced(&self) -> Result<bool, BankError> {
+        let (path, sweep) = self.marker(GC_SWEEP_FILE)?;
+        match sweep.try_lock_shared() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(source)) => Err(BankError::Io {
+                action: FileAction::Lock,
+                path,
+                source,
+            }),
+        }
+    }
+
+    pub(crate) fn writers_waiting(&self) -> Result<bool, BankError> {
+        let (path, intent) = self.marker(GC_INTENT_FILE)?;
         match intent.try_lock() {
             Ok(()) => Ok(false),
             Err(TryLockError::WouldBlock) => Ok(true),
@@ -136,7 +151,31 @@ impl Drop for LockAnchor {
 
 pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
     let _announced = anchor.announce_waiter()?;
-    acquire(anchor, wait, fs::File::try_lock_shared)
+    let file = anchor.open()?;
+    let started = Instant::now();
+    loop {
+        let sweep_waiting = anchor.sweep_announced()?;
+        if !sweep_waiting {
+            match file.try_lock_shared() {
+                Ok(()) => {
+                    anchor.ensure_same(&file)?;
+                    return Ok(file);
+                }
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(source)) => {
+                    return Err(BankError::Io {
+                        action: FileAction::Lock,
+                        path: anchor.path.clone(),
+                        source,
+                    });
+                }
+            }
+        }
+        if started.elapsed() >= wait {
+            return Err(BankError::Held { waited: wait });
+        }
+        thread::sleep(if sweep_waiting { SWEEP_YIELD } else { LOCK_POLL });
+    }
 }
 
 pub(crate) fn hand_over(anchor: &LockAnchor) -> Result<(), BankError> {
@@ -150,25 +189,48 @@ pub(crate) fn lock_exclusive_within(anchor: &LockAnchor, wait: Duration) -> Resu
     acquire(anchor, wait, fs::File::try_lock)
 }
 
+pub(crate) struct Sweeping {
+    _exclusive: fs::File,
+    _announce: fs::File,
+}
+
+pub(crate) fn lock_sweep_within(anchor: &LockAnchor, wait: Duration) -> Result<Sweeping, BankError> {
+    let (path, announce) = anchor.marker(GC_SWEEP_FILE)?;
+    wait_for(&path, &announce, wait, fs::File::try_lock)?;
+    let exclusive = lock_exclusive_within(anchor, wait)?;
+    Ok(Sweeping {
+        _exclusive: exclusive,
+        _announce: announce,
+    })
+}
+
 fn acquire(
     anchor: &LockAnchor,
     wait: Duration,
     attempt: fn(&fs::File) -> Result<(), TryLockError>,
 ) -> Result<fs::File, BankError> {
     let file = anchor.open()?;
+    wait_for(&anchor.path, &file, wait, attempt)?;
+    anchor.ensure_same(&file)?;
+    Ok(file)
+}
+
+fn wait_for(
+    path: &Path,
+    file: &fs::File,
+    wait: Duration,
+    attempt: fn(&fs::File) -> Result<(), TryLockError>,
+) -> Result<(), BankError> {
     let started = Instant::now();
     loop {
-        match attempt(&file) {
-            Ok(()) => {
-                anchor.ensure_same(&file)?;
-                return Ok(file);
-            }
+        match attempt(file) {
+            Ok(()) => return Ok(()),
             Err(TryLockError::WouldBlock) if started.elapsed() < wait => thread::sleep(LOCK_POLL),
             Err(TryLockError::WouldBlock) => return Err(BankError::Held { waited: wait }),
             Err(TryLockError::Error(source)) => {
                 return Err(BankError::Io {
                     action: FileAction::Lock,
-                    path: anchor.path.clone(),
+                    path: path.to_path_buf(),
                     source,
                 });
             }

@@ -1,4 +1,4 @@
-//! A write waits a bounded time behind a sweep that removes blobs in batches.
+//! Writers keep making progress while a sweep removes blobs in batches.
 
 #[path = "support/entries.rs"]
 mod entries;
@@ -7,6 +7,8 @@ mod support;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -15,8 +17,7 @@ use imagebank_core::Bank;
 use entries::new_entry;
 use support::{bank, owner, png};
 
-const MAX_ADD_WAIT: Duration = Duration::from_secs(1);
-const ADD_INTERVAL: Duration = Duration::from_millis(20);
+const WRITE_LATENCY_BOUND: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 fn plant_orphans(data: &Path, count: usize) {
@@ -31,18 +32,20 @@ fn plant_orphans(data: &Path, count: usize) {
 }
 
 #[cfg(test)]
-fn pictures() -> impl Iterator<Item = Vec<u8>> {
-    (1..=250_u8).flat_map(|width| (1..=250_u8).map(move |height| png(width, height, 1)))
+fn pictures(salt: u8) -> impl Iterator<Item = Vec<u8>> {
+    (1..=250_u8).flat_map(move |width| (1..=250_u8).map(move |height| png(width, height, salt)))
 }
 
 #[cfg(test)]
-struct Waits {
+struct Run {
+    removed: usize,
     failures: usize,
     samples: Vec<Duration>,
+    elapsed: Duration,
 }
 
 #[cfg(test)]
-impl Waits {
+impl Run {
     fn percentile(&self, per_hundred: usize) -> Duration {
         let mut sorted = self.samples.clone();
         sorted.sort();
@@ -56,62 +59,91 @@ impl Waits {
 }
 
 #[cfg(test)]
-fn sweep_with_writes(orphans: usize) -> (usize, Waits, Duration) {
+fn sweep_with_writers(orphans: usize, writers: u8) -> Run {
     let (directory, bank) = bank();
     let data = directory.path().join("data");
     plant_orphans(&data, orphans);
-    let writer = Bank::open(&data).unwrap();
+    let done = Arc::new(AtomicBool::new(false));
     let started = Instant::now();
     let sweep = thread::spawn(move || bank.collect_garbage());
-    let mut waits = Waits {
-        failures: 0,
-        samples: Vec::new(),
-    };
-    let mut next_write = (0..).zip(pictures());
-    while !sweep.is_finished() {
-        let Some((index, picture)) = next_write.next() else {
-            break;
-        };
-        let begun = Instant::now();
-        let outcome = writer.add(picture, &new_entry(&format!("sweep-{index}")), &owner());
-        waits.samples.push(begun.elapsed());
-        if outcome.is_err() {
-            waits.failures = waits.failures.saturating_add(1);
-        }
-        thread::sleep(ADD_INTERVAL);
+    let handles: Vec<_> = (0..writers)
+        .map(|salt| {
+            let data = data.clone();
+            let done = Arc::clone(&done);
+            thread::spawn(move || {
+                let writer = Bank::open(&data).unwrap();
+                let mut samples = Vec::new();
+                let mut failures = 0_usize;
+                for (index, picture) in (0_usize..).zip(pictures(salt)) {
+                    if done.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let begun = Instant::now();
+                    let outcome = writer.add(picture, &new_entry(&format!("sweep-{salt}-{index}")), &owner());
+                    samples.push(begun.elapsed());
+                    if outcome.is_err() {
+                        failures = failures.saturating_add(1);
+                    }
+                }
+                (samples, failures)
+            })
+        })
+        .collect();
+    let report = sweep.join().unwrap();
+    let elapsed = started.elapsed();
+    done.store(true, Ordering::Release);
+    let mut samples = Vec::new();
+    let mut failures = 0_usize;
+    for handle in handles {
+        let (writer_samples, writer_failures) = handle.join().unwrap();
+        samples.extend(writer_samples);
+        failures = failures.saturating_add(writer_failures);
     }
-    let report = sweep.join().unwrap().unwrap();
-    (
-        usize::try_from(report.blobs_removed).unwrap(),
-        waits,
-        started.elapsed(),
-    )
+    let removed = usize::try_from(report.unwrap().blobs_removed).unwrap();
+    Run {
+        removed,
+        failures,
+        samples,
+        elapsed,
+    }
 }
 
 #[test]
-fn a_write_waits_a_bounded_time_behind_a_sweep_of_many_batches() {
-    let (removed, waits, _) = sweep_with_writes(30_000);
-    assert_eq!(removed, 30_000);
-    assert_eq!(waits.failures, 0);
+fn five_writers_keep_writing_behind_a_sweep_of_many_batches() {
+    let run = sweep_with_writers(30_000, 5);
+    assert_eq!(run.removed, 30_000);
+    assert_eq!(run.failures, 0);
     assert!(
-        waits.worst() < MAX_ADD_WAIT,
+        run.worst() < WRITE_LATENCY_BOUND,
         "worst write wait {:?}",
-        waits.worst()
+        run.worst()
     );
 }
 
 #[test]
 #[ignore = "measurement: run with --release --ignored --nocapture"]
-fn measure_writes_behind_a_200k_sweep() {
-    let (removed, waits, elapsed) = sweep_with_writes(200_000);
+fn measure_three_writers_behind_a_200k_sweep() {
+    report_run(3, &sweep_with_writers(200_000, 3));
+}
+
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn measure_five_writers_behind_a_200k_sweep() {
+    report_run(5, &sweep_with_writers(200_000, 5));
+}
+
+#[cfg(test)]
+fn report_run(writers: u8, run: &Run) {
     writeln!(
         io::stdout().lock(),
-        "removed {removed} sweep {elapsed:?} writes {} failures {} p50 {:?} p95 {:?} max {:?}",
-        waits.samples.len(),
-        waits.failures,
-        waits.percentile(50),
-        waits.percentile(95),
-        waits.worst(),
+        "writers {writers} removed {} sweep {:?} writes {} failures {} p50 {:?} p95 {:?} max {:?}",
+        run.removed,
+        run.elapsed,
+        run.samples.len(),
+        run.failures,
+        run.percentile(50),
+        run.percentile(95),
+        run.worst(),
     )
     .unwrap();
 }
