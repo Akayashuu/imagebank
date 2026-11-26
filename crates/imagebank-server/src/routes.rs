@@ -67,8 +67,8 @@ impl FromRef<AppState> for Arc<Bank> {
     }
 }
 
-/// The whole API, over a shared bank, answering only to the loopback addresses on `port`.
-pub fn router(bank: Arc<Bank>, port: u16) -> Router {
+/// The whole API, over a shared bank, answering only to the `localhost` name.
+pub fn router(bank: Arc<Bank>) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
@@ -86,7 +86,7 @@ pub fn router(bank: Arc<Bank>, port: u16) -> Router {
         .layer(middleware::from_fn(deadline))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
-            Arc::new(Guard::loopback(port)),
+            Arc::new(Guard::localhost()),
             enforce,
         ))
         .layer(SetResponseHeaderLayer::if_not_present(

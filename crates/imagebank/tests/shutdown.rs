@@ -2,7 +2,8 @@
 
 use std::fs::File;
 use std::io::{Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,22 +12,16 @@ const EXIT_BOUND: Duration = Duration::from_secs(40);
 const READY_WAIT: Duration = Duration::from_secs(10);
 
 #[cfg(test)]
-fn free_address() -> SocketAddr {
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))).unwrap();
-    listener.local_addr().unwrap()
-}
-
-#[cfg(test)]
-fn wait_until_listening(address: SocketAddr) {
+fn wait_until_listening(socket: &Path) {
     let started = Instant::now();
-    while TcpStream::connect(address).is_err() {
+    while UnixStream::connect(socket).is_err() {
         assert!(started.elapsed() < READY_WAIT, "the server never listened");
         thread::sleep(Duration::from_millis(50));
     }
 }
 
 #[cfg(test)]
-fn upload_request(address: SocketAddr) -> Vec<u8> {
+fn upload_request() -> Vec<u8> {
     let boundary = "shutdown-boundary";
     let entry = r#"{"project":"enderbot","collection":"pets"}"#;
     let mut image = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
@@ -38,7 +33,7 @@ fn upload_request(address: SocketAddr) -> Vec<u8> {
     body.extend_from_slice(&image);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let head = format!(
-        "POST /v1/entries HTTP/1.1\r\nHost: {address}\r\nX-Imagebank-Client: test\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nX-Imagebank-Client: test\r\nContent-Type: multipart/form-data; boundary={boundary}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let mut request = head.into_bytes();
@@ -68,19 +63,21 @@ fn sigterm_stops_the_server_while_an_upload_waits_behind_a_collection() {
     let collection_lock = File::options().write(true).open(data.join("gc.lock")).unwrap();
     collection_lock.lock().unwrap();
 
-    let address = free_address();
+    let socket: PathBuf = data.join("imagebank.sock");
     let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))
         .arg("--data")
         .arg(&data)
-        .args(["serve", "--listen", &address.to_string()])
+        .arg("serve")
+        .arg("--socket")
+        .arg(&socket)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    wait_until_listening(address);
+    wait_until_listening(&socket);
 
-    let mut client = TcpStream::connect(address).unwrap();
-    client.write_all(&upload_request(address)).unwrap();
+    let mut client = UnixStream::connect(&socket).unwrap();
+    client.write_all(&upload_request()).unwrap();
     thread::sleep(Duration::from_millis(300));
 
     Command::new("kill")

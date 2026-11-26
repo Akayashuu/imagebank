@@ -555,6 +555,7 @@ dependencies = [
  "futures-util",
  "hyper-util",
  "imagebank-core",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

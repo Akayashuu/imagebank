@@ -208,6 +208,30 @@ pub enum InvalidInput {
         /// The target as given.
         path: PathBuf,
     },
+    /// A change that adds and removes more tags than one call may move.
+    #[error("a change moves at most {max} tags, not {count}")]
+    TooManyTags {
+        /// The tags the change adds and removes together.
+        count: usize,
+        /// The most one change may move.
+        max: usize,
+    },
+    /// A change that would leave an entry with more tags than one entry may hold.
+    #[error("an entry holds at most {max} tags, not {count}")]
+    TooManyTagsOnEntry {
+        /// The tags the entry would hold.
+        count: usize,
+        /// The most tags an entry may hold.
+        max: usize,
+    },
+    /// A note longer than the bank stores.
+    #[error("a note holds at most {max} bytes, not {bytes}")]
+    NoteTooLong {
+        /// The bytes the note holds.
+        bytes: usize,
+        /// The most a note may hold.
+        max: usize,
+    },
     /// A directory to import that holds no image.
     #[error("{} holds no image to import", path.display())]
     NothingToImport {

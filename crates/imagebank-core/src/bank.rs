@@ -121,6 +121,7 @@ impl Bank {
     pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
+        entry.annotation.check_limits()?;
         let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         self.blobs.put(&image, bytes)?;
         self.catalog.add_entry(entry, &image, actor)
@@ -183,7 +184,8 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::NotFound`] when no entry has that id.
+    /// Returns [`BankError::Input`] when the change moves more tags or a longer note than the bank
+    /// accepts, and [`BankError::NotFound`] when no entry has that id.
     pub fn annotate(
         &self,
         id: EntryId,

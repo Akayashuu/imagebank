@@ -3,20 +3,20 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Router;
+use axum::serve::Listener;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
-use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
-use tokio::time::sleep;
+
+use crate::socket::SocketListener;
 
 pub(crate) const MAX_CONNECTIONS: usize = 256;
 pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 
 pub(crate) async fn run(
-    listener: TcpListener,
+    mut listener: SocketListener,
     router: Router,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
@@ -37,14 +37,7 @@ pub(crate) async fn run(
             () = &mut shutdown => break,
             accepted = listener.accept() => accepted,
         };
-        let (stream, _address) = match accepted {
-            Ok(connection) => connection,
-            Err(error) => {
-                tracing::warn!(%error, "cannot accept a connection");
-                sleep(ACCEPT_RETRY).await;
-                continue;
-            }
-        };
+        let (stream, _address) = accepted;
         let connection = builder
             .clone()
             .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(router.clone()))

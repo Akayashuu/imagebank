@@ -1,23 +1,32 @@
 # HTTP API
 
-`imagebank serve` listens on `127.0.0.1:7420` by default (`--listen`). It
-binds loopback addresses only and has no authentication
-([ADR 0004](adr/0004-loopback-without-authentication.md)).
+`imagebank serve` listens on the Unix socket `imagebank.sock` in the bank
+directory (`--socket` names another path). The directory is made private to
+the account that runs the server, and the socket accepts that account only.
+When the bank directory is open to other accounts, `serve` sets it to mode 0700
+and logs one line on stderr saying so; it does not change it otherwise.
+There is no TCP port and no authentication
+([ADR 0008](adr/0008-owner-only-unix-socket.md)).
+
+```sh
+curl --unix-socket "$DATA/imagebank.sock" http://localhost/v1/health
+```
 
 Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 `{"error": {"code": "<code>", "message": "<text>"}}` with the status below.
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, or the request has more than one `Host` header |
-| 403 | `forbidden_origin` | an `Origin` header that is not a loopback address of this server |
+| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags, would leave the entry with more than 1024 tags, or sends a note over 64 KiB, or the request has more than one `Host` header |
+| 403 | `forbidden_origin` | an `Origin` header that is not `http://localhost` |
+| 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
 | 408 | (no JSON body) | a read took longer than 60 s, or an upload did not arrive within 60 s; nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, or the image has no width or no height |
-| 421 | `misdirected` | a `Host` header that is not a loopback name of this server, or an absolute-form request URI whose authority is not one |
+| 421 | `misdirected` | a `Host` header that is not `localhost`, or an absolute-form request URI whose authority is not `localhost` |
 | 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
 
@@ -44,17 +53,19 @@ makes a write wait is described in [storage](storage.md).
 Every request is checked before its route runs
 ([ADR 0007](adr/0007-host-origin-and-client-header-checks.md)):
 
-- `Host` must be `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`,
-  with the port the server listens on. Any other host answers 421
-  `misdirected` and reads nothing.
+- `Host` must be `localhost`. Any other host answers 421 `misdirected` and
+  reads nothing.
 - A request that carries more than one `Host` header answers 400 `invalid`,
   as RFC 9112 section 3.2 requires, and reads nothing.
 - A request whose URI is in absolute form, such as
-  `http://evil.example:7420/v1/entries`, names its own authority. That
-  authority must be one of the three names above with the port, else the
-  request answers 421 `misdirected` even when its `Host` header is allowed.
-- An `Origin` header, which browsers send, must be one of those names with
-  `http://` in front. Any other origin answers 403 `forbidden_origin`.
+  `http://evil.example/v1/entries`, names its own authority. That authority
+  must be `localhost`, else the request answers 421 `misdirected` even when
+  its `Host` header is allowed.
+- An `Origin` header, which browsers send, must be `http://localhost`. Any
+  other origin answers 403 `forbidden_origin`.
+- A `Sec-Fetch-Site` header of `cross-site` or `same-site` answers 403
+  `cross_site`, for reads and writes alike. `same-origin` and `none`, which
+  is what curl and the desktop client send, are served.
 - A write (any method but `GET` or `HEAD`) must carry a non-empty
   `X-Imagebank-Client` header naming the client, for example `herrscher`.
   Without it the answer is 403 `client_header_required`. A web page in

@@ -1,14 +1,14 @@
 //! The connection layer: a stalled header is closed, and connections are capped.
 
 use std::future::pending;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use imagebank_core::Bank;
-use imagebank_server::serve;
+use imagebank_server::{bind, make_private, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::UnixStream;
 use tokio::time::timeout;
 
 const CONNECTION_CAP: usize = 256;
@@ -16,24 +16,23 @@ const CLOSE_BOUND: Duration = Duration::from_secs(30);
 const PROBE_WAIT: Duration = Duration::from_secs(1);
 
 #[cfg(test)]
-async fn start() -> (TempDir, SocketAddr) {
+async fn start() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path()).unwrap();
-    let listener = TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
-        .await
-        .unwrap();
-    let address = listener.local_addr().unwrap();
+    make_private(directory.path()).unwrap();
+    let path = directory.path().join("imagebank.sock");
+    let listener = bind(&path).await.unwrap();
     tokio::spawn(serve(listener, bank, pending()));
-    (directory, address)
+    (directory, path)
 }
 
 #[cfg(test)]
-fn health_request(address: SocketAddr) -> Vec<u8> {
-    format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").into_bytes()
+fn health_request() -> Vec<u8> {
+    b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n".to_vec()
 }
 
 #[cfg(test)]
-async fn read_to_end(stream: &mut TcpStream) -> Vec<u8> {
+async fn read_to_end(stream: &mut UnixStream) -> Vec<u8> {
     let mut received = Vec::new();
     stream.read_to_end(&mut received).await.unwrap();
     received
@@ -41,10 +40,10 @@ async fn read_to_end(stream: &mut TcpStream) -> Vec<u8> {
 
 #[tokio::test]
 async fn a_stalled_header_is_closed_within_the_bound() {
-    let (_directory, address) = start().await;
-    let mut stream = TcpStream::connect(address).await.unwrap();
+    let (_directory, path) = start().await;
+    let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
-        .write_all(format!("GET /v1/health HTTP/1.1\r\nHost: {address}\r\nX-A:").as_bytes())
+        .write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nX-A:")
         .await
         .unwrap();
     let started = Instant::now();
@@ -57,15 +56,15 @@ async fn a_stalled_header_is_closed_within_the_bound() {
 
 #[tokio::test]
 async fn connections_past_the_cap_wait_until_one_closes() {
-    let (_directory, address) = start().await;
+    let (_directory, path) = start().await;
     let mut held = Vec::with_capacity(CONNECTION_CAP);
     for _ in 0..CONNECTION_CAP {
-        let mut stream = TcpStream::connect(address).await.unwrap();
+        let mut stream = UnixStream::connect(&path).await.unwrap();
         stream.write_all(b"GET /v1/health HTTP/1.1\r\n").await.unwrap();
         held.push(stream);
     }
-    let mut waiting = TcpStream::connect(address).await.unwrap();
-    waiting.write_all(&health_request(address)).await.unwrap();
+    let mut waiting = UnixStream::connect(&path).await.unwrap();
+    waiting.write_all(&health_request()).await.unwrap();
     let mut first = [0_u8; 1];
     assert!(
         timeout(PROBE_WAIT, waiting.read(&mut first)).await.is_err(),
