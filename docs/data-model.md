@@ -66,7 +66,7 @@ erDiagram
         int id PK
         int entry_id FK
         int at "unix ms"
-        text actor "owner, agent:claude, herrscher, …"
+        text actor "owner, agent:declared:name, herrscher, …"
         text field "added, status, rating, note, tag"
         text before
         text after
@@ -114,5 +114,7 @@ annotation stays as it was and no journal row is added.
 Every add and every annotation change writes one journal row per field that
 moved, with the actor and the value before and after
 ([ADR 0006](adr/0006-every-change-is-journaled.md)). The actor is a short
-free label: `owner` from the CLI by default, `agent:<client name>` from MCP,
-the `X-Imagebank-Actor` header over HTTP.
+free label: `owner` from the CLI by default, `agent:declared:<name>` from MCP
+(`<name>` is the client's self-declared name, a label and not a verified
+identity, `agent:unknown` when it has none usable), the `X-Imagebank-Actor`
+header over HTTP.
