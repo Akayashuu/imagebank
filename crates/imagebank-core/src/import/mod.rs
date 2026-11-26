@@ -188,10 +188,10 @@ impl Bank {
             manifest: manifest.as_ref(),
             base,
         };
-        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        let mut chunk = Chunk::default();
         for (path, named) in image_names(&batch.directory) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
-            if chunk_is_full(&chunk) {
+            if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
@@ -228,7 +228,7 @@ impl Bank {
         taken: &mut Names,
         path: PathBuf,
         named: ImageName,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let (relative_path, name) = match named {
@@ -319,11 +319,11 @@ impl Bank {
 
     fn flush_chunk(
         &self,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         actor: &Actor,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        let staged = mem::take(chunk);
+        let staged = chunk.take();
         if staged.is_empty() {
             return Ok(());
         }
@@ -353,9 +353,26 @@ impl Bank {
     }
 }
 
-fn chunk_is_full(chunk: &[StagedImage]) -> bool {
-    chunk.len() >= IMPORT_CHUNK
-        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
+#[derive(Default)]
+struct Chunk {
+    images: Vec<StagedImage>,
+    bytes: usize,
+}
+
+impl Chunk {
+    fn push(&mut self, staged: StagedImage) {
+        self.bytes = self.bytes.saturating_add(staged.bytes.len());
+        self.images.push(staged);
+    }
+
+    fn is_full(&self) -> bool {
+        self.images.len() >= IMPORT_CHUNK || self.bytes >= IMPORT_CHUNK_BYTES
+    }
+
+    fn take(&mut self) -> Vec<StagedImage> {
+        self.bytes = 0;
+        mem::take(&mut self.images)
+    }
 }
 
 fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
