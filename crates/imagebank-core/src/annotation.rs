@@ -52,9 +52,7 @@ impl FromStr for Status {
         Self::ALL
             .into_iter()
             .find(|status| status.as_str() == text)
-            .ok_or_else(|| InvalidInput::Status {
-                status: text.to_owned(),
-            })
+            .ok_or(InvalidInput::Status)
     }
 }
 
@@ -255,6 +253,14 @@ impl AnnotationChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_status_that_is_not_one_of_four_is_refused_without_echoing_it() {
+        let text = "k".repeat(10_240);
+        let message = text.parse::<Status>().unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+    }
 
     #[test]
     fn a_rating_that_is_not_a_number_is_refused_without_echoing_it() {

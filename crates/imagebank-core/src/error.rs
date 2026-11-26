@@ -228,11 +228,8 @@ pub enum InvalidInput {
     #[error("a rating is a whole number from 0 to 5")]
     RatingText,
     /// A status that is not one of the four.
-    #[error("`{status}` is not a status: unreviewed, keep, maybe or reject")]
-    Status {
-        /// The refused status.
-        status: String,
-    },
+    #[error("this is not a status: use unreviewed, keep, maybe or reject")]
+    Status,
     /// A page size outside 1 to the maximum.
     #[error("a page holds 1 to {max} entries, not {limit}")]
     Limit {
