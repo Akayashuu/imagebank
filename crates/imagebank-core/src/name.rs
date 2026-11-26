@@ -69,14 +69,12 @@ pub enum InvalidName {
         kind: NameKind,
     },
     /// The text holds a character the kind refuses.
-    #[error("{kind} cannot hold {character:?}, in `{text}`")]
+    #[error("{kind} cannot hold {character:?}")]
     Character {
         /// The kind of name that was expected.
         kind: NameKind,
         /// The first refused character.
         character: char,
-        /// The refused text.
-        text: String,
     },
 }
 
@@ -95,11 +93,7 @@ fn check(kind: NameKind, text: &str, allowed: impl Fn(usize, char) -> bool) -> R
         .enumerate()
         .find(|&(position, character)| !allowed(position, character))
     {
-        Some((_, character)) => Err(InvalidName::Character {
-            kind,
-            character,
-            text: text.to_owned(),
-        }),
+        Some((_, character)) => Err(InvalidName::Character { kind, character }),
         None => Ok(()),
     }
 }
@@ -279,7 +273,6 @@ impl FromStr for EntryName {
             return Err(InvalidName::Character {
                 kind: NameKind::EntryName,
                 character: ' ',
-                text: text.to_owned(),
             });
         }
         Ok(Self(text.to_owned()))
@@ -351,6 +344,14 @@ mod tests {
         let message = text.parse::<Slug>().unwrap_err().to_string();
         assert!(message.len() < 200, "{} bytes", message.len());
         assert!(!message.contains(&text));
+    }
+
+    #[test]
+    fn a_refused_character_is_named_without_echoing_the_text() {
+        let text = format!("{}E", "a".repeat(40));
+        let message = text.parse::<Slug>().unwrap_err().to_string();
+        assert!(!message.contains(&text), "{message}");
+        assert!(message.contains("'E'"), "{message}");
     }
 
     #[test]

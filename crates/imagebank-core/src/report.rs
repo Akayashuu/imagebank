@@ -12,7 +12,7 @@ use std::iter;
 ///
 /// let refused = "Ender Bot".parse::<Slug>();
 /// let report = refused.map_err(|error| Report(&error).to_string());
-/// assert_eq!(report, Err("a name cannot hold 'E', in `Ender Bot`".to_owned()));
+/// assert_eq!(report, Err("a name cannot hold 'E'".to_owned()));
 /// ```
 #[derive(Debug, Clone, Copy)]
 pub struct Report<'error>(pub &'error dyn Error);
