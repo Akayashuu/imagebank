@@ -292,6 +292,15 @@ Punctuation directly after a secret word counts as that separator too, so
 `the token.`, `token,` and `token-based` also lose the rest of their line. The
 cost is deliberate: a secret written with an unusual separator is redacted.
 
+Some ordinary lines lose a value too, because the value after a secret word
+and its separator is replaced whatever it looks like. These are accepted
+over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,
+`let token = get_token();` becomes `let token = [redacted]`, `pwd = /home/shan/dev`
+becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
+`Token: [redacted]`, and `name: pass-through mode` becomes `name: pass-[redacted]`.
+Narrowing them, for example by requiring a value that looks like a secret, is a
+product decision.
+
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
 credential keeps its other words and is counted in the `redacted` total of
