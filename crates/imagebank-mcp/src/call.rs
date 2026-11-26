@@ -22,8 +22,8 @@ pub(crate) enum ToolError {
     Arguments(#[source] serde_json::Error),
     #[error("`{key}` is not an argument of this tool")]
     Unexpected { key: String },
-    #[error("`{name}` is not a tool of this server")]
-    Unknown { name: String },
+    #[error("this server has no tool of that name")]
+    Unknown,
     #[error("this server reads local files only from its allowed folders")]
     Outside,
 }
@@ -190,9 +190,7 @@ fn call_json(
             let directory = roots.admit(&args.path)?;
             Ok(vec![text(&bank.import(&directory, &options, actor)?)])
         }
-        _unknown => Err(ToolError::Unknown {
-            name: name.to_owned(),
-        }),
+        _unknown => Err(ToolError::Unknown),
     }
 }
 

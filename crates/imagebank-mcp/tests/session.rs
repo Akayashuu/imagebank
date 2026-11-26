@@ -283,6 +283,16 @@ fn an_unknown_method_is_not_echoed() {
 }
 
 #[test]
+fn an_unknown_tool_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = "t".repeat(10_240);
+    let replies = session(&directory, &[call(1, &name, &json!({}))]);
+    let message = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&name));
+}
+
+#[test]
 fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("casino_a.png"), png(1)).unwrap();
