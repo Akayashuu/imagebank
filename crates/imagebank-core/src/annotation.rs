@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
@@ -106,6 +107,15 @@ impl fmt::Display for Rating {
     }
 }
 
+/// The most tags one change adds and removes together.
+pub const MAX_TAGS_PER_CHANGE: usize = 256;
+
+/// The most tags one entry holds.
+pub const MAX_TAGS_PER_ENTRY: usize = 1024;
+
+/// The most bytes a note holds.
+pub const MAX_NOTE_BYTES: usize = 64 * 1024;
+
 /// What people and agents think of an entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Annotation {
@@ -166,6 +176,16 @@ impl Annotation {
         }
     }
 
+    pub(crate) fn check_tag_total(&self) -> Result<(), InvalidInput> {
+        if self.tags.len() > MAX_TAGS_PER_ENTRY {
+            return Err(InvalidInput::TooManyTagsOnEntry {
+                count: self.tags.len(),
+                max: MAX_TAGS_PER_ENTRY,
+            });
+        }
+        Ok(())
+    }
+
     pub(crate) fn apply(&mut self, change: &AnnotationChange, at: Timestamp) -> Vec<FieldChange> {
         let mut moved = Vec::new();
         if let Some(status) = change.status.filter(|&status| status != self.status) {
@@ -180,9 +200,9 @@ impl Annotation {
             moved.push(FieldChange::moved(JournalField::Note, &self.note, &note));
             self.note.clone_from(note);
         }
+        let mut held: BTreeSet<Slug> = self.tags.iter().cloned().collect();
         for tag in &change.tags_remove {
-            if let Some(position) = self.tags.iter().position(|held| held == tag) {
-                self.tags.remove(position);
+            if held.remove(tag) {
                 moved.push(FieldChange {
                     field: JournalField::Tag,
                     before: Some(tag.to_string()),
@@ -191,8 +211,7 @@ impl Annotation {
             }
         }
         for tag in &change.tags_add {
-            if !self.tags.contains(tag) {
-                self.tags.push(tag.clone());
+            if held.insert(tag.clone()) {
                 moved.push(FieldChange {
                     field: JournalField::Tag,
                     before: None,
@@ -200,7 +219,7 @@ impl Annotation {
                 });
             }
         }
-        self.tags.sort();
+        self.tags = held.into_iter().collect();
         if !moved.is_empty() {
             self.updated_at = at;
         }
@@ -209,6 +228,23 @@ impl Annotation {
 }
 
 impl AnnotationChange {
+    pub(crate) fn check_limits(&self) -> Result<(), InvalidInput> {
+        let tags = self.tags_add.len().saturating_add(self.tags_remove.len());
+        if tags > MAX_TAGS_PER_CHANGE {
+            return Err(InvalidInput::TooManyTags {
+                count: tags,
+                max: MAX_TAGS_PER_CHANGE,
+            });
+        }
+        match &self.note {
+            Some(note) if note.len() > MAX_NOTE_BYTES => Err(InvalidInput::NoteTooLong {
+                bytes: note.len(),
+                max: MAX_NOTE_BYTES,
+            }),
+            _ => Ok(()),
+        }
+    }
+
     /// Whether the change moves nothing at all.
     pub fn is_empty(&self) -> bool {
         self.status.is_none()

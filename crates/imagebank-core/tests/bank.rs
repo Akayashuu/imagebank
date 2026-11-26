@@ -1,35 +1,23 @@
 //! The bank's use cases, end to end against a real directory.
 
+#[path = "support/entries.rs"]
+mod entries;
+#[path = "support/imports.rs"]
+mod imports;
+mod support;
+
 use std::fs;
 use std::path::Path;
 
 use walkdir::WalkDir;
 
 use imagebank_core::{
-    AnnotationChange, BankError, Generation, ImportOptions, JournalField, Missing, NewEntry, Origin, Rating,
-    SearchQuery, Status,
+    AnnotationChange, BankError, ImportOptions, JournalField, Missing, Rating, SearchQuery, Status,
 };
 
-mod support;
-
-use support::{bank, import_options, owner, png, slug, write_batch};
-
-#[cfg(test)]
-fn new_entry(name: &str) -> NewEntry {
-    NewEntry {
-        project: slug("enderbot"),
-        collection: slug("pets"),
-        name: name.parse().unwrap(),
-        origin: Origin::Uploaded,
-        source_path: None,
-        generation: Some(Generation {
-            prompt: Some(format!("a purple {name}")),
-            seed: Some(7),
-            ..Generation::by(slug("pixellab"))
-        }),
-        annotation: AnnotationChange::default(),
-    }
-}
+use entries::new_entry;
+use imports::{import_options, write_batch};
+use support::{bank, owner, png, slug};
 
 #[test]
 fn an_added_image_comes_back_with_its_bytes_and_story() {

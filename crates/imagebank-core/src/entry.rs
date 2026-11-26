@@ -175,7 +175,7 @@ impl NewEntry {
     /// Returns [`InvalidInput::NoName`] when the file has no stem that is a valid entry name.
     pub fn name_from_file(file_name: &str) -> Result<EntryName, InvalidInput> {
         let stem = file_name
-            .rsplit('/')
+            .rsplit(['/', '\\'])
             .next()
             .and_then(|base| base.rsplit_once('.').map_or(Some(base), |(stem, _)| Some(stem)))
             .unwrap_or_default();
@@ -198,6 +198,18 @@ mod tests {
         );
         assert_eq!(NewEntry::name_from_file("plain").unwrap().as_str(), "plain");
         NewEntry::name_from_file(".png").unwrap_err();
+    }
+
+    #[test]
+    fn a_windows_path_is_named_after_its_file_stem() {
+        assert_eq!(
+            NewEntry::name_from_file(r"..\..\evil.png").unwrap().as_str(),
+            "evil"
+        );
+        assert_eq!(
+            NewEntry::name_from_file(r"C:\out\casino_a.png").unwrap().as_str(),
+            "casino_a"
+        );
     }
 
     #[test]

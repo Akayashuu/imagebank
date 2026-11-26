@@ -5,9 +5,12 @@ use std::os::unix::fs::symlink;
 
 use imagebank_core::{ImportOptions, SearchQuery};
 
+#[path = "support/imports.rs"]
+mod imports;
 mod support;
 
-use support::{bank, import_options, owner, png, slug, write_batch};
+use imports::{import_options, write_batch};
+use support::{bank, owner, png, slug};
 
 #[test]
 fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
