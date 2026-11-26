@@ -336,3 +336,22 @@ fn a_long_entry_name_is_exported_under_file_names_that_fit() {
     assert_eq!(files.len(), 2);
     assert!(files.iter().all(|file| file.len() <= 255), "{files:?}");
 }
+
+#[test]
+fn a_text_search_folds_case_beyond_ascii() {
+    let (_directory, bank) = bank();
+    let mut entry = new_entry("octopus");
+    if let Some(generation) = entry.generation.as_mut() {
+        generation.prompt = Some("Un CAFÉ au lit".to_owned());
+    }
+    bank.add(png(32, 32, 1), &entry, &owner()).unwrap();
+    for needle in ["café", "CAFÉ", "Café"] {
+        let page = bank
+            .search(&SearchQuery {
+                text: Some(needle.to_owned()),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(page.total, 1, "search for {needle}");
+    }
+}

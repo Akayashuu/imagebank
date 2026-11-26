@@ -3,21 +3,24 @@ mod linker;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
+use std::mem;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use self::linker::Manifest;
+use self::linker::{IndexOverflow, Manifest};
 use crate::Report;
 use crate::annotation::AnnotationChange;
-use crate::bank::Bank;
+use crate::bank::{Bank, StagedImage};
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
-use crate::image::ImageFormat;
+use crate::image::{ImageFormat, ImageInfo};
 use crate::name::{Actor, EntryName, InvalidName, NameKind, Slug};
 
 const MANIFEST_FILE: &str = "manifest.json";
+const IMPORT_CHUNK: usize = 256;
+const IMPORT_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 const LINK_NOT_FOLLOWED: &str = "a link is not followed, replace it with the file or folder it points to";
 
 /// What an import does.
@@ -129,6 +132,12 @@ impl Bank {
         };
         let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
         if let Some(manifest) = &manifest {
+            report
+                .failures
+                .extend(manifest.unlinkable().into_iter().map(|reason| ImportFailure {
+                    path: manifest_path.clone(),
+                    reason,
+                }));
             let metadata = manifest.metadata(&mut report.dropped_secrets);
             if !options.dry_run {
                 self.catalog.describe_collection(
@@ -139,8 +148,9 @@ impl Bank {
                 )?;
             }
         }
-        for (path, image) in image_names(&batch.directory) {
-            let (relative_path, name) = match image {
+        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        for (path, named) in image_names(&batch.directory) {
+            let (relative_path, name) = match named {
                 ImageName::Named { relative, name } => (relative, name),
                 ImageName::Refused(reason) => {
                     report.failures.push(ImportFailure { path, reason });
@@ -151,10 +161,16 @@ impl Bank {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
-            let generation = manifest.as_ref().and_then(|manifest| {
+            let linked = manifest.as_ref().map_or(Ok(None), |manifest| {
                 manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
             });
-            let linked = generation.is_some();
+            let generation = match linked {
+                Ok(generation) => generation,
+                Err(error) => {
+                    report.failures.push(link_failure(path, &error));
+                    continue;
+                }
+            };
             let entry = NewEntry {
                 project: options.project.clone(),
                 collection: batch.collection.clone(),
@@ -164,27 +180,69 @@ impl Bank {
                 generation,
                 annotation: AnnotationChange::default(),
             };
-            let outcome = if options.dry_run {
-                Self::check_image_file(&path)
-            } else {
-                Self::read_image_file(&path)
-                    .and_then(|bytes| self.add(&bytes, &entry, actor))
-                    .map(drop)
-            };
-            match outcome {
-                Ok(()) => {
-                    report.added = report.added.saturating_add(1);
-                    report.linked = report.linked.saturating_add(u64::from(linked));
+            if options.dry_run {
+                match Self::check_image_file(&path) {
+                    Ok(()) => {
+                        report.added = report.added.saturating_add(1);
+                        report.linked = report
+                            .linked
+                            .saturating_add(u64::from(entry.generation.is_some()));
+                    }
+                    Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+                        path,
+                        reason: refused.to_string(),
+                    }),
+                    Err(error) => return Err(error),
                 }
+                continue;
+            }
+            let staged = Self::read_image_file(&path).and_then(|bytes| {
+                let image = ImageInfo::read(&bytes)?;
+                Ok((bytes, image))
+            });
+            match staged {
+                Ok((bytes, image)) => chunk.push(StagedImage { entry, image, bytes }),
                 Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
                     path,
                     reason: refused.to_string(),
                 }),
                 Err(error) => return Err(error),
             }
+            if chunk_is_full(&chunk) {
+                self.flush_chunk(&mut chunk, actor, report)?;
+            }
+        }
+        self.flush_chunk(&mut chunk, actor, report)
+    }
+
+    fn flush_chunk(
+        &self,
+        chunk: &mut Vec<StagedImage>,
+        actor: &Actor,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        let staged = mem::take(chunk);
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let outcomes = self.add_chunk(&staged, actor)?;
+        for (item, outcome) in staged.iter().zip(outcomes) {
+            if outcome.is_none() {
+                report.skipped = report.skipped.saturating_add(1);
+                continue;
+            }
+            report.added = report.added.saturating_add(1);
+            if item.entry.generation.is_some() {
+                report.linked = report.linked.saturating_add(1);
+            }
         }
         Ok(())
     }
+}
+
+fn chunk_is_full(chunk: &[StagedImage]) -> bool {
+    chunk.len() >= IMPORT_CHUNK
+        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
 }
 
 struct Discovery {
@@ -236,6 +294,13 @@ fn discover(root: &Path) -> Result<Discovery, BankError> {
         push_batch(&mut found, directory)?;
     }
     Ok(found)
+}
+
+fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
+    ImportFailure {
+        path,
+        reason: Report(error).to_string(),
+    }
 }
 
 fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
@@ -378,3 +443,6 @@ fn stem_of(path: &str) -> &str {
     let file_name = path.rsplit('/').next().unwrap_or(path);
     without_extension(file_name)
 }
+
+#[cfg(test)]
+mod tests;
