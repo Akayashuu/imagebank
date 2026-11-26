@@ -23,7 +23,9 @@ batch. The collection name is the folder name normalized to a slug.
 Symbolic links are never followed, anywhere in the tree. A symlinked batch
 folder, a symlinked image, a symlinked `manifest.json` and a symlink inside a
 batch are each listed in `failures` with their path relative to `<dir>` and
-the reason, and nothing behind them is read. The manifest is opened without
+the reason, and nothing behind them is read. A batch whose `manifest.json` is
+a link is skipped and not counted in `collections`, since nothing is imported
+from it. The manifest is opened without
 following a link, and only a regular file is read, so a named pipe or a
 device cannot block the import. The root folder itself is canonicalized
 because it is the path the operator typed; nothing inside it is resolved.

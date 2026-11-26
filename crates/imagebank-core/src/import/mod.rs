@@ -144,8 +144,11 @@ impl Bank {
             ..ImportReport::default()
         };
         for batch in discovery.batches {
+            let added_before = report.added;
             self.import_batch(&batch, options, actor, &base, &mut report)?;
-            report.collections = report.collections.saturating_add(1);
+            if report.added > added_before {
+                report.collections = report.collections.saturating_add(1);
+            }
         }
         for failure in &mut report.failures {
             failure.path = relative_to(&failure.path, &base);

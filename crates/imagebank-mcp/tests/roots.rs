@@ -212,3 +212,35 @@ fn a_linked_batch_folder_pointing_outside_is_not_imported_under_an_allowed_root(
     });
     assert!(listed, "the link should be listed as not followed: {report}");
 }
+
+#[test]
+fn a_linked_manifest_in_an_allowed_batch_is_one_failure_and_its_batch_is_not_counted() {
+    let (base, allowed, outside) = layout();
+    let batch = allowed.join("pets");
+    fs::create_dir(&batch).unwrap();
+    fs::write(batch.join("casino_a.png"), png(2)).unwrap();
+    let creds = outside.join("creds.json");
+    fs::write(&creds, r#"{"purpose":"pets"}"#).unwrap();
+    symlink(&creds, batch.join("manifest.json")).unwrap();
+    let result = tool_call(
+        base.path(),
+        roots_of(&allowed),
+        "bank_import",
+        &json!({"path": allowed, "project": "enderbot", "dry_run": true}),
+    );
+    assert_admitted(&result);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let report: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(report["added"], json!(0), "{report}");
+    assert_eq!(report["collections"], json!(0), "{report}");
+    let failures = report["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{report}");
+    assert_eq!(failures[0]["path"], json!("pets/manifest.json"), "{report}");
+    assert!(
+        failures[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("a link is not followed"),
+        "{report}"
+    );
+}
