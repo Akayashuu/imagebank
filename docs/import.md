@@ -70,6 +70,9 @@ Every insert refuses a name whose skeleton, as defined by UTS #39 and given by
 the `skeleton` function of `unicode-security`, equals the skeleton of a
 different name in the same collection. The skeleton maps look-alike characters
 to one form, so the Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`.
+The comparison ignores letter case too, so `Cop` beside `cop` is refused. The
+name is lowercased with the Unicode lowercase mapping before the skeleton is
+taken, which is not full case folding: `ß` and `ss` stay different names.
 The check runs inside the write transaction of the catalog, right after the
 exact-name check, so `add` (CLI, MCP `bank_add`, HTTP upload) and `import`
 refuse the same names, and two concurrent adds of confusable names store at

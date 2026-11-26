@@ -47,3 +47,14 @@ fn two_racing_confusable_adds_store_at_most_one() {
     assert_eq!(outcomes.iter().filter(|stored| **stored).count(), 1);
     assert_eq!(stored(&bank).unwrap(), 1);
 }
+
+#[test]
+fn a_case_variant_beside_an_existing_name_is_refused() {
+    let (_directory, bank) = bank();
+    bank.add(png(8, 8, 5), &new_entry("cop"), &owner()).unwrap();
+    assert!(matches!(
+        bank.add(png(8, 8, 6), &new_entry("Cop"), &owner()),
+        Err(BankError::Confusable { .. })
+    ));
+    assert_eq!(stored(&bank).unwrap(), 1);
+}

@@ -8,5 +8,5 @@ pub(crate) fn clash<'a>(existing: impl IntoIterator<Item = &'a str>, name: &str)
 }
 
 fn skeleton_of(name: &str) -> String {
-    skeleton(name).collect()
+    skeleton(&name.to_lowercase()).collect()
 }
