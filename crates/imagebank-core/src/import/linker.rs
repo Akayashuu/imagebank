@@ -5,6 +5,7 @@ use std::string::FromUtf8Error;
 
 mod index;
 mod locations;
+mod parse;
 
 pub(super) use self::index::IndexOverflow;
 use self::index::{Index, MAX_REFERENCE_SEPARATORS};
@@ -74,7 +75,7 @@ impl Manifest {
         if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
             return Err(ManifestError::TooLarge);
         }
-        let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
+        let document = parse::read(text)?;
         if !document.is_object() {
             return Err(ManifestError::NotAnObject);
         }
@@ -422,6 +423,16 @@ mod tests {
             started.elapsed()
         );
         assert_eq!(findings.dropped, 500);
+    }
+
+    #[test]
+    fn a_manifest_with_more_values_than_the_budget_is_refused_while_it_is_read() {
+        let values = vec!["0"; locations::MAX_MANIFEST_VALUES].join(",");
+        let text = format!("{{\"jobs\":[{values}]}}");
+        assert!(matches!(
+            Manifest::parse(&text),
+            Err(ManifestError::Budget(LocationBudget::Values))
+        ));
     }
 
     #[test]

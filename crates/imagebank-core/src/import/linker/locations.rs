@@ -6,6 +6,7 @@ use crate::import::secrets::is_allowed_key;
 
 pub(super) const MAX_JOB_DEPTH: usize = 16;
 pub(super) const MAX_LOCATION_NODES: usize = 1 << 20;
+pub(super) const MAX_MANIFEST_VALUES: usize = 1 << 22;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(in crate::import) enum LocationBudget {
@@ -13,6 +14,8 @@ pub(in crate::import) enum LocationBudget {
         "the manifest has more than {MAX_LOCATION_NODES} objects and arrays, the most the importer keeps locations for"
     )]
     Nodes,
+    #[error("the manifest has more than {MAX_MANIFEST_VALUES} values, the most the importer reads")]
+    Values,
 }
 
 #[derive(Debug)]
