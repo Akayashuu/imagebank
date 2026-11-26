@@ -40,7 +40,9 @@ images still share that name, which happens for `casino.png` and
 a counter (`casino:jpg:2`). Images are visited in sorted path order, so the
 names are the same on every run. An image is left out for its name only when
 that name cannot be used, as described below. The entry's `source_path` is the
-absolute path of the file it was read from.
+path of the file it was read from, relative to the imported folder (for example
+`2026-11-21-pets/sources/casino_a.png`), so no absolute path of the machine is
+stored.
 
 An image whose name would contain a Unicode format character (zero-width
 spaces, bidirectional marks and overrides, the invisible operators,
@@ -55,10 +57,14 @@ scripts, is refused, so `pay` + U+200D + `pal` cannot pass for `paypal`; at an
 edge of the name or next to a space, a control or any other format character,
 it is refused too.
 
-A name that mixes Latin letters with letters of another script is refused: a
-Cyrillic `а` in `pаypal` spells a Latin word with a lookalike letter. Names
-written in one non-Latin script, and names mixing a non-Latin script with digits,
-punctuation or emoji, are kept.
+A name must satisfy the Highly Restrictive level of Unicode Technical Standard
+#39 (restriction level detection, as implemented by the `unicode-security`
+crate). Only the letters of the name are counted: digits, punctuation, spaces,
+marks, joiners and emoji are ignored. The letters must be in one script, or be
+Latin with Han, Hiragana and Katakana, or Latin with Han and Bopomofo, or Latin
+with Han and Hangul, or Han with one of those scripts, so `héros 猫` is kept.
+A Cyrillic `а` in `pаypal` (Latin with Cyrillic) is refused, and so is any
+other mix the standard does not allow, such as Latin with Greek or Cyrillic.
 
 ## Linking an image to its job
 

@@ -10,7 +10,6 @@ fn a_name_mixing_latin_with_another_script_is_refused() {
         "a\u{200d}\u{0431}",
         "\u{03b1}pple-a",
         "x\u{0391}",
-        "h\u{00e9}ros \u{732b}",
     ] {
         let error = refused.parse::<EntryName>().unwrap_err();
         assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
@@ -25,6 +24,10 @@ fn a_name_in_one_script_or_with_common_characters_is_kept() {
         "casino 2 \u{1f600}",
         "h\u{00e9}ros-\u{00e9}t\u{00e9}",
         "paypal",
+        "h\u{00e9}ros \u{732b}",
+        "\u{732b}\u{306e}\u{76ee}",
+        "\u{30ab}\u{30bf}\u{30ab}\u{30ca} Kana",
+        "\u{d55c}\u{ae00} hangul",
     ] {
         kept.parse::<EntryName>().unwrap();
     }

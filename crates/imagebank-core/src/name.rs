@@ -6,6 +6,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use unicode_script::{Script, UnicodeScript};
+use unicode_security::{GeneralSecurityProfile, RestrictionLevel, RestrictionLevelDetection};
 
 const SLUG_MAX_CHARS: usize = 64;
 const ENTRY_NAME_MAX_CHARS: usize = 200;
@@ -231,15 +232,26 @@ fn same_script(first: char, second: char) -> bool {
     letter_script(first) == letter_script(second)
 }
 
-fn foreign_script_character(text: &str) -> Option<char> {
-    let has_latin = text
+fn restriction_violation(text: &str) -> Option<char> {
+    let letters: Vec<char> = text
         .chars()
-        .any(|character| letter_script(character) == Some(Script::Latin));
-    if !has_latin {
+        .filter(|&character| letter_script(character).is_some())
+        .collect();
+    let letter_text: String = letters.iter().collect();
+    if letter_text.as_str().detect_restriction_level() <= RestrictionLevel::HighlyRestrictive {
         return None;
     }
-    text.chars()
-        .find(|&character| letter_script(character).is_some_and(|script| script != Script::Latin))
+    let first_script = letters.first().copied().and_then(letter_script);
+    letters
+        .iter()
+        .copied()
+        .find(|&character| letter_script(character) != first_script)
+        .or_else(|| {
+            letters
+                .iter()
+                .copied()
+                .find(|character| !character.identifier_allowed())
+        })
 }
 
 static JOINABLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}\p{S}\p{Emoji}]$").ok());
@@ -257,11 +269,11 @@ impl FromStr for EntryName {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let characters: Vec<char> = text.chars().collect();
-        let foreign = foreign_script_character(text);
+        let refused = restriction_violation(text);
         check(NameKind::EntryName, text, |position, character| {
             character != '/'
                 && !character.is_control()
-                && Some(character) != foreign
+                && Some(character) != refused
                 && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
@@ -388,8 +400,7 @@ mod tests {
 
     #[test]
     fn entry_names_keep_ordinary_unicode_letters() {
-        "héros-été".parse::<EntryName>().unwrap();
-        "猫 2".parse::<EntryName>().unwrap();
+        "héros-été 猫".parse::<EntryName>().unwrap();
     }
 
     #[test]
