@@ -4,7 +4,7 @@ use std::future::pending;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use imagebank_core::Bank;
+use imagebank_core::{Actor, AnnotationChange, Bank, NewEntry, Origin};
 use imagebank_server::{bind, make_private, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -15,11 +15,19 @@ const CONNECTION_CAP: usize = 256;
 const CLOSE_BOUND: Duration = Duration::from_secs(30);
 const PROBE_WAIT: Duration = Duration::from_secs(1);
 const IDLE_BOUND: Duration = Duration::from_secs(15);
+const STALL_BOUND: Duration = Duration::from_secs(45);
+const IMAGE_STREAM_CAP: usize = 128;
+const LARGE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
 #[cfg(test)]
 async fn start() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path()).unwrap();
+    start_with(directory, bank).await
+}
+
+#[cfg(test)]
+async fn start_with(directory: TempDir, bank: Bank) -> (TempDir, PathBuf) {
     make_private(directory.path()).unwrap();
     let path = directory.path().join("imagebank.sock");
     let listener = bind(&path).await.unwrap();
@@ -100,4 +108,90 @@ async fn an_idle_keep_alive_connection_is_closed_within_the_bound() {
         .await
         .expect("the server must close an idle keep-alive connection");
     assert_eq!(rest, Vec::<u8>::new());
+}
+
+#[cfg(test)]
+fn large_png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(png_chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
+    bytes.extend(png_chunk(*b"IDAT", &vec![0; LARGE_IMAGE_BYTES]));
+    bytes.extend(png_chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn png_chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[cfg(test)]
+fn new_entry() -> NewEntry {
+    NewEntry {
+        project: "enderbot".parse().unwrap(),
+        collection: "pets".parse().unwrap(),
+        name: "big.png".parse().unwrap(),
+        origin: Origin::Uploaded,
+        source_path: None,
+        generation: None,
+        annotation: AnnotationChange::default(),
+    }
+}
+
+#[tokio::test]
+async fn an_upload_that_stops_sending_is_closed_before_the_request_timeout() {
+    let (_directory, path) = start().await;
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(
+            b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\n",
+        )
+        .await
+        .unwrap();
+    let started = Instant::now();
+    timeout(STALL_BOUND, read_to_end(&mut stream))
+        .await
+        .expect("the server must close an upload that stopped sending");
+    assert!(started.elapsed() < STALL_BOUND);
+}
+
+#[tokio::test]
+async fn image_streams_past_the_cap_answer_busy_while_health_is_served() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path()).unwrap();
+    let actor: Actor = "tester".parse().unwrap();
+    let added = bank.add(large_png(), &new_entry(), &actor).unwrap();
+    let hash = added.image.hash.to_string();
+    let (_directory, path) = start_with(directory, bank).await;
+    let request = format!("GET /v1/images/{hash} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    let mut held = Vec::with_capacity(IMAGE_STREAM_CAP);
+    for _ in 0..IMAGE_STREAM_CAP {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut status_line = [0_u8; 12];
+        timeout(CLOSE_BOUND, stream.read_exact(&mut status_line))
+            .await
+            .expect("an image within the cap is answered")
+            .unwrap();
+        assert_eq!(status_line, *b"HTTP/1.1 200");
+        held.push(stream);
+    }
+    let close_request =
+        format!("GET /v1/images/{hash} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    let mut refused = UnixStream::connect(&path).await.unwrap();
+    refused.write_all(close_request.as_bytes()).await.unwrap();
+    let refusal = timeout(CLOSE_BOUND, read_to_end(&mut refused))
+        .await
+        .expect("an image past the cap is refused at once");
+    assert!(refusal.starts_with(b"HTTP/1.1 503"));
+    let mut health = UnixStream::connect(&path).await.unwrap();
+    health.write_all(&health_request()).await.unwrap();
+    let health_answer = timeout(CLOSE_BOUND, read_to_end(&mut health))
+        .await
+        .expect("health is served while the image streams hold the cap");
+    assert!(health_answer.starts_with(b"HTTP/1.1 200"));
+    drop(held);
 }

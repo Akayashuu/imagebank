@@ -47,6 +47,8 @@ const ENTRIES_PATH: &str = "/v1/entries";
 const MAX_WRITES: usize = 4;
 /// How long a write waits for one of the `MAX_WRITES` slots before it answers 503 busy.
 const WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
+/// Images streamed at once; the rest answer busy, which leaves connection slots for other requests.
+const MAX_IMAGE_STREAMS: usize = 128;
 const STREAM_CHUNK: usize = 64 * 1024;
 const ACTOR_HEADER: &str = "x-imagebank-actor";
 const DEFAULT_ACTOR: &str = "api";
@@ -59,6 +61,7 @@ type Shared = State<Arc<Bank>>;
 struct AppState {
     bank: Arc<Bank>,
     writes: Arc<Semaphore>,
+    streams: Arc<Semaphore>,
     timeout: Duration,
 }
 
@@ -78,6 +81,7 @@ pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
+        streams: Arc::new(Semaphore::new(MAX_IMAGE_STREAMS)),
         timeout,
     };
     Router::new()
@@ -282,18 +286,27 @@ fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
         .any(|candidate| candidate == etag || candidate == "*")
 }
 
-fn file_chunks<R: AsyncRead + Unpin>(reader: R) -> impl Stream<Item = io::Result<Bytes>> {
-    stream::unfold(reader, |mut reader| async move {
+fn file_chunks<R: AsyncRead + Unpin>(
+    reader: R,
+    permit: OwnedSemaphorePermit,
+) -> impl Stream<Item = io::Result<Bytes>> {
+    stream::unfold((reader, permit), |(mut reader, permit)| async move {
         let mut chunk = vec![0; STREAM_CHUNK];
         match reader.read(&mut chunk).await {
             Ok(0) => None,
             Ok(read) => {
                 chunk.truncate(read);
-                Some((Ok(Bytes::from(chunk)), reader))
+                Some((Ok(Bytes::from(chunk)), (reader, permit)))
             }
-            Err(error) => Some((Err(error), reader)),
+            Err(error) => Some((Err(error), (reader, permit))),
         }
     })
+}
+
+fn stream_slot(streams: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
+    Arc::clone(streams)
+        .try_acquire_owned()
+        .map_err(|_no_slot_left| ApiError::Saturated)
 }
 
 fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
@@ -308,13 +321,13 @@ fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
 }
 
 async fn image(
-    State(bank): Shared,
+    State(state): State<AppState>,
     headers: HeaderMap,
     hash: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let hash: ImageHash = parsed_path(&hash?.0)?;
     let etag = etag_of(&hash);
-    let (format, path) = blocking(bank, move |bank| bank.image_file(&hash)).await?;
+    let (format, path) = blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&hash)).await?;
     if not_modified(&headers, &etag) {
         return Ok((
             StatusCode::NOT_MODIFIED,
@@ -325,21 +338,25 @@ async fn image(
     let mut file = File::open(&path).await.map_err(unreadable(&path))?;
     let length = file.metadata().await.map_err(unreadable(&path))?.len();
     match delivery(&headers, length) {
-        Delivery::Whole => Ok(image_response(
-            format,
-            etag,
-            ImageBody {
-                status: StatusCode::OK,
-                length,
-                content_range: None,
-            },
-            file_chunks(file),
-        )),
+        Delivery::Whole => {
+            let permit = stream_slot(&state.streams)?;
+            Ok(image_response(
+                format,
+                etag,
+                ImageBody {
+                    status: StatusCode::OK,
+                    length,
+                    content_range: None,
+                },
+                file_chunks(file, permit),
+            ))
+        }
         Delivery::Part { start, end } => {
             file.seek(SeekFrom::Start(start))
                 .await
                 .map_err(unreadable(&path))?;
             let part_length = end.saturating_sub(start).saturating_add(1);
+            let permit = stream_slot(&state.streams)?;
             Ok(image_response(
                 format,
                 etag,
@@ -348,7 +365,7 @@ async fn image(
                     length: part_length,
                     content_range: Some(format!("bytes {start}-{end}/{length}")),
                 },
-                file_chunks(file.take(part_length)),
+                file_chunks(file.take(part_length), permit),
             ))
         }
         Delivery::Unsatisfiable => Ok((

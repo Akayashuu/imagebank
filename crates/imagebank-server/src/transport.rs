@@ -10,6 +10,7 @@ use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
 use tokio::sync::Semaphore;
 
+use crate::progress::{Activity, Watched, stalled};
 use crate::socket::SocketListener;
 
 pub(crate) const MAX_CONNECTIONS: usize = 256;
@@ -38,15 +39,24 @@ pub(crate) async fn run(
             accepted = listener.accept() => accepted,
         };
         let (stream, _address) = accepted;
+        let activity = Activity::new();
         let connection = builder
             .clone()
-            .serve_connection_with_upgrades(TokioIo::new(stream), TowerToHyperService::new(router.clone()))
+            .serve_connection_with_upgrades(
+                TokioIo::new(Watched::new(stream, activity.clone())),
+                TowerToHyperService::new(router.clone()),
+            )
             .into_owned();
         let watcher = graceful.watcher();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(error) = watcher.watch(connection).await {
-                tracing::debug!(%error, "connection closed with an error");
+            tokio::select! {
+                result = watcher.watch(connection) => {
+                    if let Err(error) = result {
+                        tracing::debug!(%error, "connection closed with an error");
+                    }
+                }
+                () = stalled(activity) => tracing::debug!("connection moved no bytes, closed"),
             }
         });
     }
