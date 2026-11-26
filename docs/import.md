@@ -66,17 +66,21 @@ with Han and Hangul, or Han with one of those scripts, so `héros 猫` is kept.
 A Cyrillic `а` in `pаypal` (Latin with Cyrillic) is refused, and so is any
 other mix the standard does not allow, such as Latin with Greek or Cyrillic.
 
-An import also refuses a name whose skeleton, as defined by UTS #39 and given by
+Every insert refuses a name whose skeleton, as defined by UTS #39 and given by
 the `skeleton` function of `unicode-security`, equals the skeleton of a
-different name. The skeleton maps look-alike characters to one form, so the
-Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`. The clash is checked
-against the names already in the collection and against the images of the same
-import added before it, in any batch order within that collection. A `сор`
-image beside `cop` is listed in `failures` as `"сор" is confusable with "cop"
-in this collection`, and the image is left out. An exact repeat of an existing
+different name in the same collection. The skeleton maps look-alike characters
+to one form, so the Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`.
+The check runs inside the write transaction of the catalog, right after the
+exact-name check, so `add` (CLI, MCP `bank_add`, HTTP upload) and `import`
+refuse the same names, and two concurrent adds of confusable names store at
+most one of them. An HTTP upload answers `409 conflict`, like an exact
+duplicate.
+
+An import lists a refused `сор` image beside `cop` in `failures`, with a reason
+that names both names, and leaves the image out. An exact repeat of an existing
 name is still skipped, not refused, and a refused image does not block the
-names after it. A dry run reports the same refusals. This rule applies to
-imports; `add` checks only the mixed-script rule above.
+names after it. A dry run checks the same names against the collection and the
+images it would have added, in batch order.
 
 ## Linking an image to its job
 

@@ -30,10 +30,7 @@ fn a_name_confusable_with_an_existing_one_is_refused_and_named() {
     let report = bank.import(&incoming, &options(false), &owner()).unwrap();
     assert_eq!((report.added, report.failures.len()), (0, 1));
     let reason = &report.failures[0].reason;
-    assert!(
-        reason.contains("\"сор\"") && reason.contains("\"cop\""),
-        "{reason}"
-    );
+    assert!(reason.contains("`сор`") && reason.contains("`cop`"), "{reason}");
 }
 
 #[test]
@@ -59,10 +56,7 @@ fn within_one_batch_the_second_confusable_name_is_refused_and_named() {
     let report = bank.import(&incoming, &options(false), &owner()).unwrap();
     assert_eq!((report.added, report.failures.len()), (1, 1));
     let reason = &report.failures[0].reason;
-    assert!(
-        reason.contains("\"сор\"") && reason.contains("\"cop\""),
-        "{reason}"
-    );
+    assert!(reason.contains("`сор`") && reason.contains("`cop`"), "{reason}");
 }
 
 #[test]

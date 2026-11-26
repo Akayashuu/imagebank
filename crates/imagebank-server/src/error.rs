@@ -68,7 +68,7 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
             | UnsupportedImage::Structure { .. },
         ) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
         BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
-        BankError::Conflict { .. } => (StatusCode::CONFLICT, "conflict"),
+        BankError::Conflict { .. } | BankError::Confusable { .. } => (StatusCode::CONFLICT, "conflict"),
         BankError::Busy(_) | BankError::Held { .. } => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
         BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => {
             (StatusCode::INTERNAL_SERVER_ERROR, "internal")

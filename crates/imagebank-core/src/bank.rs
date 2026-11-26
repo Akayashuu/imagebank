@@ -113,7 +113,8 @@ impl Bank {
     ///
     /// Returns [`BankError::Image`] when the bytes are not a stored format,
     /// [`BankError::Held`] when a collection holds the bank past the wait,
-    /// [`BankError::Conflict`] when the name is taken in that collection, and
+    /// [`BankError::Conflict`] when the name is taken in that collection,
+    /// [`BankError::Confusable`] when another name there reads the same, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
     pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
         let bytes = bytes.as_ref();

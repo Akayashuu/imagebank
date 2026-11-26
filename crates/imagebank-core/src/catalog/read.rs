@@ -193,17 +193,23 @@ impl Catalog {
         project: &Slug,
         collection: &Slug,
     ) -> Result<HashSet<String>, BankError> {
-        self.read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT e.name FROM entry e JOIN collection c ON c.id = e.collection_id \
-                 JOIN project p ON p.id = c.project_id WHERE p.name = ? AND c.name = ?",
-            )?;
-            let names = statement
-                .query_map(params![project.as_str(), collection.as_str()], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            Ok(names)
-        })
+        self.read(|connection| collection_names(connection, project, collection))
     }
+}
+
+pub(super) fn collection_names(
+    connection: &Connection,
+    project: &Slug,
+    collection: &Slug,
+) -> Result<HashSet<String>, BankError> {
+    let mut statement = connection.prepare(
+        "SELECT e.name FROM entry e JOIN collection c ON c.id = e.collection_id \
+         JOIN project p ON p.id = c.project_id WHERE p.name = ? AND c.name = ?",
+    )?;
+    let names = statement
+        .query_map(params![project.as_str(), collection.as_str()], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    Ok(names)
 }
 
 pub(super) fn entry_in(connection: &Connection, id: EntryId) -> Result<Entry, BankError> {

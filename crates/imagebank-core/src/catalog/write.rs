@@ -2,9 +2,10 @@ use jiff::Timestamp;
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Map, Value};
 
-use super::read::{entry_in, project_id};
+use super::read::{collection_names, entry_in, project_id};
 use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
+use crate::confusables::clash;
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
 use crate::image::ImageInfo;
@@ -38,6 +39,15 @@ impl Catalog {
                     project: entry.project.clone(),
                     collection: entry.collection.clone(),
                     name: entry.name.clone(),
+                });
+            }
+            let existing = collection_names(transaction, &entry.project, &entry.collection)?;
+            if let Some(other) = clash(existing.iter().map(String::as_str), entry.name.as_str()) {
+                return Err(BankError::Confusable {
+                    project: entry.project.clone(),
+                    collection: entry.collection.clone(),
+                    name: entry.name.clone(),
+                    other: other.to_owned(),
                 });
             }
             insert_image(transaction, image, at)?;

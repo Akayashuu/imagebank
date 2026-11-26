@@ -21,6 +21,7 @@ mod annotation;
 mod bank;
 mod blob;
 mod catalog;
+mod confusables;
 mod entry;
 mod error;
 mod export;

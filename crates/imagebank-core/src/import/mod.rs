@@ -1,4 +1,3 @@
-mod confusables;
 mod linker;
 mod secrets;
 
@@ -10,12 +9,12 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use self::confusables::Skeletons;
 use self::linker::Manifest;
 use self::secrets::Findings;
 use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::Bank;
+use crate::confusables::clash;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageFormat;
@@ -150,8 +149,7 @@ impl Bank {
                 return Ok(());
             }
         };
-        let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
-        let mut skeletons = Skeletons::of(existing.iter().map(String::as_str));
+        let mut existing = self.catalog.entry_names(&options.project, &batch.collection)?;
         if let Some(manifest) = &manifest {
             let mut findings = Findings::default();
             let metadata = manifest.metadata(&mut findings);
@@ -174,13 +172,18 @@ impl Bank {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
-            if let Some(other) = skeletons.clash(name.as_str()) {
+            if options.dry_run
+                && let Some(other) = clash(existing.iter().map(String::as_str), name.as_str())
+            {
+                let refusal = BankError::Confusable {
+                    project: options.project.clone(),
+                    collection: batch.collection.clone(),
+                    name,
+                    other: other.to_owned(),
+                };
                 report.failures.push(ImportFailure {
                     path,
-                    reason: format!(
-                        "{:?} is confusable with {other:?} in this collection",
-                        name.as_str()
-                    ),
+                    reason: refusal.to_string(),
                 });
                 continue;
             }
@@ -208,14 +211,16 @@ impl Bank {
             };
             match outcome {
                 Ok(()) => {
-                    skeletons.insert(entry.name.as_str());
+                    existing.insert(entry.name.as_str().to_owned());
                     report.added = report.added.saturating_add(1);
                     report.linked = report.linked.saturating_add(u64::from(linked));
                 }
-                Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
-                    path,
-                    reason: refused.to_string(),
-                }),
+                Err(error @ (BankError::Image(_) | BankError::Confusable { .. })) => {
+                    report.failures.push(ImportFailure {
+                        path,
+                        reason: error.to_string(),
+                    });
+                }
                 Err(error) => return Err(error),
             }
         }
