@@ -31,6 +31,8 @@ pub(crate) enum ApiError {
     Worker(#[from] JoinError),
     #[error("too many writes are waiting, try again")]
     Saturated,
+    #[error("the upload stopped arriving, send it again")]
+    Stalled,
 }
 
 impl ApiError {
@@ -51,6 +53,7 @@ impl ApiError {
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
             Self::Saturated => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+            Self::Stalled => (StatusCode::REQUEST_TIMEOUT, "stalled"),
         }
     }
 }
