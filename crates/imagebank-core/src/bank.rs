@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsString;
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -75,6 +76,15 @@ pub(crate) struct StagedImage {
     pub(crate) bytes: Vec<u8>,
 }
 
+fn data_base(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let absolute = |path: PathBuf| path.is_absolute().then_some(path);
+    xdg.map(PathBuf::from).and_then(absolute).or_else(|| {
+        home.map(PathBuf::from)
+            .and_then(absolute)
+            .map(|home| home.join(".local").join("share"))
+    })
+}
+
 fn image_limit() -> u64 {
     u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX)
 }
@@ -102,11 +112,7 @@ impl Bank {
 
     /// The data directory used when none is given: `$XDG_DATA_HOME/imagebank`, else `~/.local/share/imagebank`.
     pub fn default_root() -> Option<PathBuf> {
-        let from_xdg = env::var_os("XDG_DATA_HOME")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute());
-        let from_home = || env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("share"));
-        from_xdg.or_else(from_home).map(|base| base.join("imagebank"))
+        data_base(env::var_os("XDG_DATA_HOME"), env::var_os("HOME")).map(|base| base.join("imagebank"))
     }
 
     /// The data directory of this bank.
@@ -384,5 +390,46 @@ impl Bank {
         let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    use super::data_base;
+
+    fn os(text: &str) -> OsString {
+        OsString::from(text)
+    }
+
+    #[test]
+    fn an_absolute_home_gives_the_local_share_folder() {
+        assert_eq!(
+            data_base(None, Some(os("/home/someone"))),
+            Some(PathBuf::from("/home/someone/.local/share"))
+        );
+    }
+
+    #[test]
+    fn a_relative_home_gives_no_data_folder() {
+        assert_eq!(data_base(None, Some(os("relative/home"))), None);
+    }
+
+    #[test]
+    fn an_absolute_xdg_data_home_wins_over_home() {
+        assert_eq!(
+            data_base(Some(os("/srv/data")), Some(os("/home/someone"))),
+            Some(PathBuf::from("/srv/data"))
+        );
+    }
+
+    #[test]
+    fn a_relative_xdg_data_home_falls_back_to_an_absolute_home() {
+        assert_eq!(
+            data_base(Some(os("relative/data")), Some(os("/home/someone"))),
+            Some(PathBuf::from("/home/someone/.local/share"))
+        );
     }
 }
