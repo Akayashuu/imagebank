@@ -1,10 +1,30 @@
 use super::*;
 
+fn steps_run(current: i64) -> Vec<&'static Step> {
+    pending(current)
+        .filter(|(_, step)| step.runs_on(current))
+        .map(|(_, step)| step)
+        .collect()
+}
+
 fn schema() -> Connection {
     let connection = Connection::open_in_memory().unwrap();
     connection.pragma_update(None, "foreign_keys", false).unwrap();
     connection.execute_batch(INIT).unwrap();
     connection
+}
+
+#[test]
+fn a_bank_at_version_one_rebuilds_the_entry_table_once() {
+    assert!(matches!(
+        steps_run(1).as_slice(),
+        [Step::Sql(_), Step::NameSkeletons]
+    ));
+}
+
+#[test]
+fn a_bank_keyed_by_the_previous_rule_only_rekeys() {
+    assert!(matches!(steps_run(3).as_slice(), [Step::RekeyNameSkeletons]));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
@@ -8,6 +8,8 @@ use crate::error::BankError;
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 const LISTING_INDEXES: &str = include_str!("../../migrations/0002_listing_indexes.sql");
 const LEGACY_KEY_SEPARATOR: char = '\u{0}';
+const TEMPORARY_KEY_PREFIX: char = '\u{1}';
+const KEYED_BEFORE_THE_FINAL_RULE: i64 = 3;
 
 const ENTRY_REBUILT: &str = "CREATE TABLE entry_rebuilt (
     id INTEGER PRIMARY KEY,
@@ -31,13 +33,14 @@ const ENTRY_SWAP: &str = "DROP TABLE entry;
 enum Step {
     Sql(&'static str),
     NameSkeletons,
+    RekeyNameSkeletons,
 }
 
-const STEPS: [Step; 4] = [
+static STEPS: [Step; 4] = [
     Step::Sql(INIT),
     Step::Sql(LISTING_INDEXES),
     Step::NameSkeletons,
-    Step::NameSkeletons,
+    Step::RekeyNameSkeletons,
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
@@ -48,24 +51,38 @@ pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
     outcome.and(restored.map_err(BankError::from))
 }
 
+fn pending(current: i64) -> impl Iterator<Item = (i64, &'static Step)> {
+    (1_i64..)
+        .zip(STEPS.iter())
+        .filter(move |(version, _)| *version > current)
+}
+
 fn migrate_steps(connection: &mut Connection) -> Result<(), BankError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    for (version, step) in (1_i64..).zip(STEPS) {
-        if version > current {
+    for (version, step) in pending(current) {
+        if step.runs_on(current) {
             step.apply(&transaction)?;
-            transaction.pragma_update(None, "user_version", version)?;
         }
+        transaction.pragma_update(None, "user_version", version)?;
     }
     transaction.commit()?;
     Ok(())
 }
 
 impl Step {
+    fn runs_on(&self, current: i64) -> bool {
+        match self {
+            Self::RekeyNameSkeletons => current >= KEYED_BEFORE_THE_FINAL_RULE,
+            Self::Sql(_) | Self::NameSkeletons => true,
+        }
+    }
+
     fn apply(&self, transaction: &Transaction<'_>) -> Result<(), BankError> {
         match self {
             Self::Sql(script) => transaction.execute_batch(script).map_err(BankError::from),
             Self::NameSkeletons => rebuild_entries_with_name_skeletons(transaction),
+            Self::RekeyNameSkeletons => rekey_name_skeletons(transaction),
         }
     }
 }
@@ -82,6 +99,27 @@ fn rebuild_entries_with_name_skeletons(transaction: &Transaction<'_>) -> Result<
     }
     transaction.execute_batch(ENTRY_SWAP)?;
     ensure_foreign_keys_hold(transaction)
+}
+
+fn rekey_name_skeletons(transaction: &Transaction<'_>) -> Result<(), BankError> {
+    let stored = stored_name_skeletons(transaction)?;
+    let changed: Vec<(i64, String)> = name_skeleton_keys(&entries_by_id(transaction)?)
+        .into_iter()
+        .filter(|(id, key)| stored.get(id) != Some(key))
+        .collect();
+    for (id, _) in &changed {
+        transaction.execute(
+            "UPDATE entry SET name_skeleton = ? WHERE id = ?",
+            params![format!("{TEMPORARY_KEY_PREFIX}{id}"), id],
+        )?;
+    }
+    for (id, key) in &changed {
+        transaction.execute(
+            "UPDATE entry SET name_skeleton = ? WHERE id = ?",
+            params![key, id],
+        )?;
+    }
+    Ok(())
 }
 
 fn name_skeleton_keys(rows: &[(i64, i64, String)]) -> Vec<(i64, String)> {
@@ -131,6 +169,12 @@ fn entries_by_id(transaction: &Transaction<'_>) -> Result<Vec<(i64, i64, String)
             row.get::<_, String>(2)?,
         ))
     })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+fn stored_name_skeletons(transaction: &Transaction<'_>) -> Result<HashMap<i64, String>, BankError> {
+    let mut statement = transaction.prepare("SELECT id, name_skeleton FROM entry")?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
