@@ -9,13 +9,13 @@ use crate::confusables::skeleton_of;
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
 use crate::image::{ImageHash, ImageInfo};
+use crate::listing::JournalField;
+use crate::name::{Actor, Slug};
+use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
 pub(super) const TAKEN_NAME: &str = "SELECT id FROM entry WHERE collection_id = ? AND name = ?";
 pub(super) const CLASHING_SKELETON: &str =
     "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?";
-use crate::listing::JournalField;
-use crate::name::{Actor, Slug};
-use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
 /// Where a collection sits, once project and collection exist.
 #[derive(Debug, Clone, Copy)]
