@@ -122,7 +122,7 @@ impl Staging {
             target_name,
             RenameFlags::NOREPLACE,
         )
-        .map_err(|errno| write_error(target, errno))?;
+        .map_err(|errno| publish_error(target, errno))?;
         self.published = true;
         Ok(())
     }
@@ -170,6 +170,13 @@ fn open_folder(parent: BorrowedFd<'_>, name: &str, path: &Path) -> Result<OwnedF
     let stat = fstat(folder.as_fd()).map_err(|errno| errno_error(path, errno))?;
     ensure_owned(path, stat.st_uid)?;
     Ok(folder)
+}
+
+fn publish_error(target: &Path, errno: Errno) -> BankError {
+    match errno {
+        Errno::INVAL => BankError::io(FileAction::Write, target)(io::Error::from(io::ErrorKind::Unsupported)),
+        other => write_error(target, other),
+    }
 }
 
 fn write_error(path: &Path, errno: Errno) -> BankError {

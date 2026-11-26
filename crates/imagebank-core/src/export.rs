@@ -135,6 +135,10 @@ impl Bank {
         staging.reserve(text.len())?;
         staging.write_new(MANIFEST_FILE, text.as_bytes())?;
         staging.clear_empty_target(target, target_name)?;
+        #[cfg(test)]
+        if let Some(hook) = self.before_publish {
+            hook(target);
+        }
         staging.publish(target, target_name)?;
         Ok(ExportReport {
             directory: target.to_owned(),

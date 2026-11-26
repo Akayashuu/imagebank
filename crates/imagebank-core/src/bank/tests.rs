@@ -345,3 +345,73 @@ fn measure_export_paging_with_a_writer() {
     )
     .unwrap();
 }
+
+fn plant_link_at_target(target: &Path) {
+    let outside = target.with_file_name("outside.txt");
+    fs::write(&outside, b"kept").unwrap();
+    symlink(&outside, target).unwrap();
+}
+
+#[test]
+fn a_link_planted_at_the_target_before_publish_is_left_alone() {
+    let directory = TempDir::new().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    bank.add(fixture::png(8, 8, 3), &entry_named("octopus"), &owner)
+        .unwrap();
+    bank.before_publish = Some(plant_link_at_target);
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    let target = directory.path().join("out");
+    let outcome = bank.export(&project, &collection, &target);
+    assert!(outcome.is_err(), "export reported {outcome:?}");
+    assert_eq!(
+        fs::read_link(&target).unwrap(),
+        directory.path().join("outside.txt")
+    );
+    assert_eq!(fs::read(directory.path().join("outside.txt")).unwrap(), b"kept");
+    let leftovers = fs::read_dir(directory.path())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".imagebank-export-")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
+
+fn plant_empty_directory_at_target(target: &Path) {
+    fs::create_dir(target).unwrap();
+}
+
+#[test]
+fn an_empty_directory_planted_at_the_target_before_publish_is_not_replaced() {
+    let directory = TempDir::new().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    bank.add(fixture::png(8, 8, 3), &entry_named("octopus"), &owner)
+        .unwrap();
+    bank.before_publish = Some(plant_empty_directory_at_target);
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    let target = directory.path().join("out");
+    let outcome = bank.export(&project, &collection, &target);
+    assert!(outcome.is_err(), "export reported {outcome:?}");
+    assert_eq!(fs::read_dir(&target).unwrap().count(), 0);
+    let leftovers = fs::read_dir(directory.path())
+        .unwrap()
+        .filter(|entry| {
+            entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".imagebank-export-")
+        })
+        .count();
+    assert_eq!(leftovers, 0);
+}
