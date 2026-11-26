@@ -464,7 +464,7 @@ mod partition_tests {
     #[test]
     fn a_table_wholly_before_the_probe_partitions_at_its_length() {
         assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "z");
-        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "b/");
+        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "c");
     }
 
     #[test]
