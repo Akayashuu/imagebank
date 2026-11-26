@@ -13,7 +13,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 403 | `forbidden_origin` | an `Origin` header that is not a loopback address of this server |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
-| 408 | (no JSON body) | the request took longer than 60 s, usually a write waiting behind `imagebank gc`; the write may still commit, see below |
+| 408 | (no JSON body) | a read took longer than 60 s, or an upload did not arrive within 60 s; nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, or the image has no width or no height |
@@ -32,12 +32,12 @@ are served at once; the next one waits until a slot frees up. Writes pass an
 admission gate of 4 concurrent uploads, each waiting at most 10 seconds for a
 slot before the 503 `busy` answer.
 
-A request that takes longer than 60 seconds answers 408 without a JSON body.
-The timeout covers every request. The server does not cancel a write: it may
-still commit. A client that retries the same upload must expect 409
-`conflict` for the same name, and should treat that 409 as success after it
-checks that the entry exists in the collection. The lock that makes a write
-wait is described in [storage](storage.md).
+A read that takes longer than 60 seconds answers 408 without a JSON body. An
+upload that does not arrive within 60 seconds answers 408 the same way, before
+its write starts, so nothing is stored. An upload that reaches the bank is
+always answered with its real outcome: a write that waits behind `imagebank gc`
+answers 503 `busy` after 10 seconds, and nothing is written. The lock that
+makes a write wait is described in [storage](storage.md).
 
 ## Who may call
 

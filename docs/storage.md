@@ -49,10 +49,9 @@ The directory is created with mode `0700` on first use.
   `busy` and the CLI exits unavailable, and nothing is written. `gc` itself
   still blocks on its exclusive lock for its whole sweep, and no server route
   runs `gc`, so only the CLI waits there. Run `imagebank gc` when no import or
-  agent session is writing. The 10-second bound keeps an add under the HTTP
-  request timeout (60 s), which applies to every request. A client that retries after a 408 gets 409 `conflict` for the same
-  name, and must check the collection: when the entry is there, the add
-  succeeded.
+  agent session is writing. An add that is still waiting after 10 seconds
+  answers 503 `busy` and stores nothing, so an add never commits after its
+  answer.
 
 ## Export
 

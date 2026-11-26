@@ -8,13 +8,13 @@ use std::time::Duration;
 use axum::body::{Body, Bytes};
 use axum::extract::multipart::MultipartRejection;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, Request, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
     X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
-use axum::middleware;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
@@ -30,7 +30,6 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task;
 use tokio::time::timeout;
 use tower_http::set_header::SetResponseHeaderLayer;
-use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
@@ -43,6 +42,7 @@ use crate::upload::read_upload;
 pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+const ENTRIES_PATH: &str = "/v1/entries";
 /// Writes that may hold a body at once; the rest wait without reading their body.
 const MAX_WRITES: usize = 4;
 /// How long a write waits for one of the `MAX_WRITES` slots before it answers 503 busy.
@@ -77,16 +77,13 @@ pub fn router(bank: Arc<Bank>, port: u16) -> Router {
         .route("/v1/health", get(health))
         .route("/v1/projects", get(list_projects).post(create_project))
         .route("/v1/projects/{project}/collections", get(list_collections))
-        .route("/v1/entries", get(search).post(add))
+        .route(ENTRIES_PATH, get(search).post(add))
         .route("/v1/entries/{id}", get(entry))
         .route("/v1/entries/{id}/annotation", patch(annotate))
         .route("/v1/entries/{id}/history", get(history))
         .route("/v1/images/{hash}", get(image))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(TimeoutLayer::with_status_code(
-            StatusCode::REQUEST_TIMEOUT,
-            REQUEST_TIMEOUT,
-        ))
+        .layer(middleware::from_fn(deadline))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             Arc::new(Guard::loopback(port)),
@@ -191,6 +188,20 @@ async fn search(
     Ok(Json(blocking(bank, move |bank| bank.search(&query)).await?))
 }
 
+async fn deadline(request: Request, next: Next) -> Response {
+    if is_add(&request) {
+        return next.run(request).await;
+    }
+    match timeout(REQUEST_TIMEOUT, next.run(request)).await {
+        Ok(response) => response,
+        Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
+    }
+}
+
+fn is_add(request: &Request) -> bool {
+    request.method() == Method::POST && request.uri().path() == ENTRIES_PATH
+}
+
 async fn admit(writes: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
     match timeout(WRITE_ADMISSION_WAIT, Arc::clone(writes).acquire_owned()).await {
         Ok(Ok(permit)) => Ok(permit),
@@ -202,18 +213,21 @@ async fn add(
     State(state): State<AppState>,
     headers: HeaderMap,
     multipart: Result<Multipart, MultipartRejection>,
-) -> Result<(StatusCode, Json<Entry>), ApiError> {
+) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
     let permit = admit(&state.writes).await?;
-    let upload = read_upload(multipart).await?;
+    let Ok(upload) = timeout(REQUEST_TIMEOUT, read_upload(multipart)).await else {
+        return Ok(StatusCode::REQUEST_TIMEOUT.into_response());
+    };
+    let upload = upload?;
     let bank = state.bank;
     let entry = task::spawn_blocking(move || {
         let _permit = permit;
         bank.add(upload.bytes, &upload.entry, &actor)
     })
     .await??;
-    Ok((StatusCode::CREATED, Json(entry)))
+    Ok((StatusCode::CREATED, Json(entry)).into_response())
 }
 
 async fn entry(
