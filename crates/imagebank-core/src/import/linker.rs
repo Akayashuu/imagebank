@@ -19,27 +19,20 @@ use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
-/// Why a manifest could not be read as a JSON object.
 #[derive(Debug, Error)]
 pub(super) enum ManifestError {
-    /// The file exists but cannot be read as a bounded regular file.
     #[error(transparent)]
     File(#[from] BankError),
-    /// The bytes are not UTF-8 text.
     #[error("the manifest is not UTF-8 text")]
     Encoding(#[source] FromUtf8Error),
-    /// The text is not JSON.
     #[error("the manifest is not valid JSON")]
     Json(#[source] serde_json::Error),
-    /// The JSON is not an object.
     #[error("the manifest is not a JSON object")]
     NotAnObject,
-    /// The jobs cannot be indexed within the index's address width.
     #[error(transparent)]
     Index(#[from] IndexOverflow),
 }
 
-/// A batch manifest, read once, then asked for the job behind each image.
 #[derive(Debug)]
 pub(super) struct Manifest {
     document: Value,
@@ -75,11 +68,6 @@ impl Manifest {
             locations,
             index,
         })
-    }
-
-    #[cfg(test)]
-    pub(super) fn location_bytes(&self) -> usize {
-        self.locations.key_bytes()
     }
 
     fn root(&self) -> Option<&Map<String, Value>> {

@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, CollectionSummary, EntryId, EntryName, Generation,
-    ImportOptions, MAX_PAGE, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
+    Actor, AnnotationChange, Bank, BankError, CollectionSummary, DEFAULT_PAGE, EntryId, EntryName,
+    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -12,10 +12,8 @@ use thiserror::Error;
 use crate::roots::AllowedRoots;
 use crate::rpc::{Answer, ImageReply};
 
-const DEFAULT_PAGE: u32 = 100;
 const DEFAULT_GENERATOR: &str = "pixellab";
 
-/// Why a tool call failed; the agent reads it as the tool's answer.
 #[derive(Debug, Error)]
 pub(crate) enum ToolError {
     #[error(transparent)]
@@ -103,7 +101,6 @@ struct ProjectView {
     collections: Vec<CollectionSummary>,
 }
 
-/// Runs one tool and returns its answer: JSON content, or content with a viewed image.
 pub(crate) fn call(
     bank: &Bank,
     roots: &AllowedRoots,
@@ -197,7 +194,6 @@ fn call_json(
     }
 }
 
-/// The content of a failed call, flagged so the agent sees it failed.
 pub(crate) fn failure(error: &ToolError) -> Value {
     json!({
         "content": [{"type": "text", "text": Report(error).to_string()}],
@@ -226,7 +222,7 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         generator: args.generator,
         seed: args.seed,
         text: args.text,
-        limit: args.limit.unwrap_or(DEFAULT_PAGE).min(MAX_PAGE),
+        limit: args.limit.unwrap_or(DEFAULT_PAGE),
         offset: args.offset.unwrap_or_default(),
     }
 }

@@ -13,7 +13,6 @@ use crate::failure::Failure;
 use crate::output::Output;
 use crate::serve::{self, SOCKET_FILE};
 
-/// One command run against an open bank.
 pub(crate) struct Session<Sink> {
     bank: Bank,
     actor: Actor,

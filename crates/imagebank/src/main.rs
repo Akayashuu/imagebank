@@ -15,7 +15,7 @@
 //! | 69 | the index stayed locked by another writer |
 //! | 73 | the name is already taken |
 //! | 74 | reading or writing a file failed |
-//! | 78 | the data directory or the listen address is unusable |
+//! | 78 | the data directory cannot be found or opened, the socket path cannot be used, or an `--allow-root` is not a usable folder |
 
 mod cli;
 mod exit;

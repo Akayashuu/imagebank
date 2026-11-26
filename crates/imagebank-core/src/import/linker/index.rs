@@ -131,11 +131,6 @@ impl Index {
     pub(super) fn too_deep(&self) -> &[TooDeep] {
         &self.too_deep
     }
-
-    #[cfg(test)]
-    pub(super) fn owned_text_bytes(&self) -> usize {
-        self.references.iter().map(|text| text.len()).sum()
-    }
 }
 
 impl Table {
@@ -342,12 +337,18 @@ fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
 mod size_tests {
     use std::cmp::Reverse;
 
+    use super::super::locations::Node;
     use super::{Best, Entry, IndexOverflow, Table, narrow, slot_count};
 
     #[test]
     fn an_index_entry_is_twelve_bytes() {
         assert_eq!(size_of::<Entry>(), 12);
         assert_eq!(size_of::<Best>(), 8);
+    }
+
+    #[test]
+    fn a_location_node_is_forty_bytes() {
+        assert_eq!(size_of::<Node>(), 40);
     }
 
     #[test]

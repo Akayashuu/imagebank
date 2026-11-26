@@ -111,7 +111,6 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
         .collect()
 });
 
-/// How many keys a manifest lost and how many of its values were redacted, never their names.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Findings {
     pub(super) dropped: u64,
@@ -167,7 +166,6 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
     }
 }
 
-/// Redacts the credential shapes in a text field such as a prompt, counting each redaction.
 pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
     match redact(text) {
         Some(clean) => {
