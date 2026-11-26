@@ -95,6 +95,9 @@ fn is_key_character(character: char) -> bool {
 }
 
 fn is_ignorable(character: char) -> bool {
+    if character.is_ascii() {
+        return false;
+    }
     CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
         || CodePointSetData::new::<VariationSelector>().contains(character)
         || matches!(
