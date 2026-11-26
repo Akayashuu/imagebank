@@ -77,17 +77,11 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
         .collect()
 });
 
-/// What a manifest lost: the keys dropped with their values, and the keys whose text was redacted.
+/// How many keys a manifest lost and how many of its values were redacted, never their names.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Findings {
-    pub(super) dropped: Vec<String>,
-    pub(super) redacted: Vec<String>,
-}
-
-impl Findings {
-    pub(super) fn names(&self) -> Vec<String> {
-        self.dropped.iter().chain(&self.redacted).cloned().collect()
-    }
+    pub(super) dropped: u64,
+    pub(super) redacted: u64,
 }
 
 pub(super) fn is_allowed_key(key: &str) -> bool {
@@ -111,35 +105,35 @@ pub(super) fn strip_object(object: &mut Map<String, Value>, findings: &mut Findi
         .collect();
     for key in unknown {
         object.remove(&key);
-        findings.dropped.push(key);
+        findings.dropped = findings.dropped.saturating_add(1);
     }
-    for (key, value) in object.iter_mut() {
-        strip_value(value, key, findings);
+    for value in object.values_mut() {
+        strip_value(value, findings);
     }
 }
 
-/// Redacts the credential shapes in a text field such as a prompt, recording its key when it changes.
-pub(super) fn scrub_text(text: &str, key: &str, findings: &mut Findings) -> String {
+/// Redacts the credential shapes in a text field such as a prompt, counting each redaction.
+pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
     match redact(text) {
         Some(clean) => {
-            findings.redacted.push(key.to_owned());
+            findings.redacted = findings.redacted.saturating_add(1);
             clean
         }
         None => text.to_owned(),
     }
 }
 
-fn strip_value(value: &mut Value, key: &str, findings: &mut Findings) {
+fn strip_value(value: &mut Value, findings: &mut Findings) {
     match value {
         Value::String(text) => {
             if let Some(clean) = redact(text) {
                 *text = clean;
-                findings.redacted.push(key.to_owned());
+                findings.redacted = findings.redacted.saturating_add(1);
             }
         }
         Value::Array(items) => {
             for item in items {
-                strip_value(item, key, findings);
+                strip_value(item, findings);
             }
         }
         Value::Object(object) => strip_object(object, findings),

@@ -48,9 +48,7 @@ pub struct ImportReport {
     pub skipped: u64,
     /// Files that look like images but are not.
     pub failures: Vec<ImportFailure>,
-    /// Keys dropped or redacted as secrets, each listed once.
-    pub dropped_secrets: Vec<String>,
-    /// Keys dropped outside the allowlist, counted for each manifest and image (not a failure).
+    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure).
     pub dropped_keys: Vec<DroppedKeys>,
 }
 
@@ -63,13 +61,15 @@ pub struct ImportFailure {
     pub reason: String,
 }
 
-/// How many manifest keys were dropped for one file.
+/// How many keys were dropped and how many values redacted for one file, never their names.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DroppedKeys {
     /// The manifest or image the keys were dropped for.
     pub path: PathBuf,
     /// Keys dropped outside the allowlist, with their values.
-    pub count: u64,
+    pub dropped: u64,
+    /// Values redacted as credentials, the keys kept.
+    pub redacted: u64,
 }
 
 struct Batch {
@@ -123,8 +123,6 @@ impl Bank {
         for dropped in &mut report.dropped_keys {
             dropped.path = relative_to(&dropped.path, &base);
         }
-        let mut listed = HashSet::new();
-        report.dropped_secrets.retain(|key| listed.insert(key.clone()));
         Ok(report)
     }
 
@@ -406,13 +404,13 @@ fn relative_to(path: &Path, base: &Path) -> PathBuf {
 }
 
 fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Findings) {
-    if !findings.dropped.is_empty() {
+    if findings.dropped > 0 || findings.redacted > 0 {
         report.dropped_keys.push(DroppedKeys {
             path,
-            count: u64::try_from(findings.dropped.len()).unwrap_or(u64::MAX),
+            dropped: findings.dropped,
+            redacted: findings.redacted,
         });
     }
-    report.dropped_secrets.extend(findings.names());
 }
 
 fn stem_of(path: &str) -> &str {

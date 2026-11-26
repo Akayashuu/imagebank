@@ -75,7 +75,7 @@ impl Manifest {
 
     pub(super) fn purpose(&self, findings: &mut Findings) -> String {
         let purpose = first_text(&self.root, &["purpose", "subject"]).unwrap_or_default();
-        secrets::scrub_text(&purpose, "purpose", findings)
+        secrets::scrub_text(&purpose, findings)
     }
 
     pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
@@ -104,19 +104,16 @@ impl Manifest {
             .and_then(Value::as_object)
             .and_then(|api| first_text(api, &["model_name", "model"]))
             .or_else(|| first_text(&self.root, &["model"]))
-            .map(|model| secrets::scrub_text(&model, "model", findings));
+            .map(|model| secrets::scrub_text(&model, findings));
         Some(Generation {
             generator: generator.clone(),
-            model: scrubbed(first_text(&options, &["model", "model_name"]), "model", findings)
-                .or(batch_model),
+            model: scrubbed(first_text(&options, &["model", "model_name"]), findings).or(batch_model),
             prompt: scrubbed(
                 first_text(&options, &["description", "prompt", "action"]),
-                "prompt",
                 findings,
             ),
             negative: scrubbed(
                 first_text(&options, &["negative", "negative_description"]),
-                "negative",
                 findings,
             ),
             seed: options.get("seed").and_then(Value::as_i64),
@@ -142,8 +139,8 @@ impl Manifest {
     }
 }
 
-fn scrubbed(text: Option<String>, key: &str, findings: &mut Findings) -> Option<String> {
-    text.map(|text| secrets::scrub_text(&text, key, findings))
+fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
+    text.map(|text| secrets::scrub_text(&text, findings))
 }
 
 fn collect_objects(value: &Value, into: &mut Vec<Map<String, Value>>) {
@@ -335,7 +332,7 @@ mod tests {
         assert!(!metadata.contains_key("jobs"));
         assert!(!metadata.contains_key("api"));
         assert_eq!(batch.purpose(&mut findings), "pets");
-        assert_eq!(findings.names(), ["auth", "api", "api_key"]);
+        assert_eq!(findings.dropped + findings.redacted, 3);
     }
 
     #[test]
@@ -348,7 +345,7 @@ mod tests {
                 .to_string()
                 .contains("job-camel")
         );
-        assert_eq!(findings.names(), ["clientSecret"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 
     #[test]
@@ -359,7 +356,7 @@ mod tests {
         let mut findings = Findings::default();
         let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
         assert!(!generation.prompt.unwrap_or_default().contains("LEAK1234"));
-        assert_eq!(findings.names(), ["description"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 
     #[test]
@@ -369,6 +366,6 @@ mod tests {
         let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a red fox"));
         assert_eq!(generation.seed, Some(7));
-        assert_eq!(findings.names(), Vec::<String>::new());
+        assert_eq!(findings.dropped + findings.redacted, 0);
     }
 }

@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use imagebank_core::{ImportOptions, SearchQuery};
+use imagebank_core::{ImportOptions, ImportReport, SearchQuery};
 
 #[path = "support/imports.rs"]
 mod imports;
@@ -26,7 +26,7 @@ fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
     let report = bank.import(&incoming, &options, &owner()).unwrap();
     assert_eq!((report.collections, report.added, report.linked), (1, 3, 2));
     assert_eq!(report.failures.len(), 1);
-    assert_eq!(report.dropped_secrets, ["api_key", "output"]);
+    assert_eq!(dropped_total(&report), 3);
     let collection = slug("2026-11-21-octopus-pet");
     let summary = bank.collections(&slug("enderbot")).unwrap();
     assert_eq!(summary.first().unwrap().purpose, "octopus pet");
@@ -136,7 +136,7 @@ fn each_dropped_secret_is_listed_once() {
     .unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!(report.added, 2);
-    assert_eq!(report.dropped_secrets, ["api_key", "token"]);
+    assert_eq!(dropped_total(&report), 3);
 }
 
 #[test]
@@ -337,4 +337,8 @@ fn a_batch_folder_that_links_outside_the_root_is_not_imported() {
         assert_eq!(report.added, 0, "dry_run={dry_run}");
         assert_eq!(report.collections, 0, "dry_run={dry_run}");
     }
+}
+
+fn dropped_total(report: &ImportReport) -> u64 {
+    report.dropped_keys.iter().map(|counted| counted.dropped).sum()
 }

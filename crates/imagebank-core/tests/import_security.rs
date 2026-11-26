@@ -208,19 +208,11 @@ fn camel_case_and_value_secrets_are_dropped_or_redacted_everywhere() {
         assert!(!options_text.contains(leak), "{leak} in options");
     }
     assert!(metadata.contains("https://example.com/x"));
-    for key in [
-        "clientSecret",
-        "accessToken",
-        "secretKey",
-        "githubToken",
-        "nested",
-        "notes",
-        "env",
-    ] {
-        assert!(
-            report.dropped_secrets.iter().any(|dropped| dropped == key),
-            "{key} not reported"
-        );
+    let dropped: u64 = report.dropped_keys.iter().map(|counted| counted.dropped).sum();
+    assert!(dropped >= 7, "only {dropped} keys counted");
+    let json = serde_json::to_string(&report).unwrap();
+    for key in ["clientSecret", "accessToken", "secretKey", "githubToken"] {
+        assert!(!json.contains(key), "{key} echoed in the report");
     }
 }
 

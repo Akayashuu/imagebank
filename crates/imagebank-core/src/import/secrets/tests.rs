@@ -108,7 +108,7 @@ fn every_key_outside_the_allowlist_is_dropped_whatever_its_value() {
         for value in [json!("x"), json!(null), json!(5), json!(["a"])] {
             let (clean, findings) = stripped(&json!({ *key: value }));
             assert!(clean.get(*key).is_none(), "{key} was kept");
-            assert_eq!(findings.dropped, [*key]);
+            assert_eq!(findings.dropped, 1);
         }
     }
 }
@@ -117,28 +117,28 @@ fn every_key_outside_the_allowlist_is_dropped_whatever_its_value() {
 fn unknown_keys_are_dropped_at_any_depth_and_in_arrays() {
     let (clean, findings) = stripped(&json!({"prompt": "pets", "steps": [{"password": "x", "seed": 3}]}));
     assert_eq!(clean, json!({"prompt": "pets", "steps": [{"seed": 3}]}));
-    assert_eq!(findings.dropped, ["password"]);
+    assert_eq!(findings.dropped, 1);
 }
 
 #[test]
 fn a_nested_object_under_an_unknown_key_goes_with_it() {
     let (clean, findings) = stripped(&json!({"options": {"seed": 3}}));
     assert_eq!(clean, json!({}));
-    assert_eq!(findings.dropped, ["options"]);
+    assert_eq!(findings.dropped, 1);
 }
 
 #[test]
 fn a_digit_only_seed_is_kept_whatever_its_length() {
     let (clean, findings) = stripped(&json!({ "seed": "1".repeat(34), "steps": "2".repeat(40) }));
     assert_eq!(clean, json!({ "seed": "1".repeat(34), "steps": "2".repeat(40) }));
-    assert_eq!(findings.names(), Vec::<String>::new());
+    assert_eq!(findings.dropped + findings.redacted, 0);
 }
 
 #[test]
 fn bearer_tokens_are_redacted_in_values() {
     let (clean, findings) = scrubbed("run with Authorization: Bearer ghp_VALUELEAK");
     assert!(!clean.contains("VALUELEAK"));
-    assert_eq!(findings.names(), ["description"]);
+    assert_eq!(findings.dropped + findings.redacted, 1);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn well_known_token_prefixes_are_redacted_in_values() {
     ] {
         let (clean, findings) = scrubbed(&format!("use {token} now"));
         assert!(!clean.contains(token), "{token} should be redacted");
-        assert_eq!(findings.names(), ["description"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 }
 
@@ -177,16 +177,16 @@ fn well_known_token_prefixes_are_redacted_in_values() {
 fn plain_prose_and_counts_are_not_redacted() {
     let (clean, findings) = scrubbed("a task-manager with max_tokens=256 and desk lamps");
     assert_eq!(clean, "a task-manager with max_tokens=256 and desk lamps");
-    assert_eq!(findings.names(), Vec::<String>::new());
+    assert_eq!(findings.dropped + findings.redacted, 0);
 }
 
 #[test]
 fn scrub_text_redacts_a_prompt_and_records_its_key() {
     let mut findings = Findings::default();
-    let clean = scrub_text("Authorization: Bearer ghp_VALUELEAK", "prompt", &mut findings);
+    let clean = scrub_text("Authorization: Bearer ghp_VALUELEAK", &mut findings);
     assert!(!clean.contains("VALUELEAK"));
-    assert_eq!(findings.names(), ["prompt"]);
-    assert_eq!(scrub_text("purple dice", "prompt", &mut findings), "purple dice");
+    assert_eq!(findings.dropped + findings.redacted, 1);
+    assert_eq!(scrub_text("purple dice", &mut findings), "purple dice");
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn jwts_provider_keys_and_cookie_headers_are_redacted_in_values() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert!(!clean.contains(leaked), "{text} should be redacted");
-        assert_eq!(findings.names(), ["description"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 }
 
@@ -218,7 +218,11 @@ fn english_prose_with_secret_words_is_left_intact() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert_eq!(clean, text);
-        assert!(findings.names().is_empty(), "{text} should not be recorded");
+        assert_eq!(
+            findings.dropped + findings.redacted,
+            0,
+            "{text} should not be recorded"
+        );
     }
 }
 
@@ -226,7 +230,7 @@ fn english_prose_with_secret_words_is_left_intact() {
 fn a_bearer_header_with_a_token_shaped_value_is_still_redacted() {
     let (clean, findings) = scrubbed("Authorization: Bearer abc123def456ghi789");
     assert!(!clean.contains("abc123def456"));
-    assert_eq!(findings.names(), ["description"]);
+    assert_eq!(findings.dropped + findings.redacted, 1);
 }
 
 #[test]
@@ -240,7 +244,7 @@ fn a_secret_word_before_a_single_token_redacts_it_whatever_its_length() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert!(!clean.contains(leaked), "{text} leaked {leaked}");
-        assert_eq!(findings.names(), ["description"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 }
 
@@ -252,7 +256,7 @@ fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert_eq!(clean, text);
-        assert_eq!(findings.names(), Vec::<String>::new());
+        assert_eq!(findings.dropped + findings.redacted, 0);
     }
 }
 
@@ -276,7 +280,7 @@ fn authorization_headers_with_any_scheme_are_redacted() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert!(!clean.contains(leaked), "{text} leaked {leaked}");
-        assert_eq!(findings.names(), ["description"]);
+        assert_eq!(findings.dropped + findings.redacted, 1);
     }
 }
 
@@ -284,7 +288,7 @@ fn authorization_headers_with_any_scheme_are_redacted() {
 fn an_opaque_hex_digest_is_redacted_under_an_allowed_key() {
     let (clean, findings) = scrubbed(SHA256_HEX);
     assert_eq!(clean, "[redacted]");
-    assert_eq!(findings.names(), ["description"]);
+    assert_eq!(findings.dropped + findings.redacted, 1);
 }
 
 #[test]
@@ -297,7 +301,7 @@ fn an_opaque_base64_value_is_redacted_under_an_allowed_key() {
 fn a_bearer_value_without_any_digit_is_redacted_whole() {
     let (clean, findings) = scrubbed("Bearer LEAK-NODIGITabcdefghijk");
     assert!(!clean.contains("NODIGIT"), "{clean}");
-    assert_eq!(findings.names(), ["description"]);
+    assert_eq!(findings.dropped + findings.redacted, 1);
 }
 
 #[test]
@@ -311,6 +315,6 @@ fn words_and_short_identifiers_are_not_opaque_tokens() {
     ] {
         let (clean, findings) = scrubbed(text);
         assert_eq!(clean, text, "{text} was changed");
-        assert!(findings.names().is_empty(), "{text} was recorded");
+        assert_eq!(findings.dropped + findings.redacted, 0, "{text} was recorded");
     }
 }

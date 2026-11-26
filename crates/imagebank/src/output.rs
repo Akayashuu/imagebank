@@ -177,19 +177,13 @@ impl Printable for ImportReport {
                 Visible(&failure.reason)
             )?;
         }
-        if !self.dropped_secrets.is_empty() {
-            writeln!(
-                sink,
-                "dropped secret keys\t{}",
-                Visible(&self.dropped_secrets.join(" "))
-            )?;
-        }
         for dropped in &self.dropped_keys {
             writeln!(
                 sink,
-                "dropped keys\t{}\t{}",
-                dropped.path.display(),
-                dropped.count
+                "dropped keys\t{}\t{}\tredacted values\t{}",
+                Visible(&dropped.path.display().to_string()),
+                dropped.dropped,
+                dropped.redacted
             )?;
         }
         Ok(())
@@ -219,6 +213,10 @@ impl Printable for GcReport {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use imagebank_core::DroppedKeys;
+
     use super::*;
 
     #[test]
@@ -235,19 +233,23 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_escape_in_a_printed_key_is_written_visibly() {
+    fn a_terminal_escape_in_a_printed_path_is_written_visibly() {
         let mut output = Output {
             sink: Vec::new(),
             json: false,
         };
         let report = ImportReport {
-            dropped_secrets: vec!["token\u{1b}[2J".to_owned()],
+            dropped_keys: vec![DroppedKeys {
+                path: PathBuf::from("pets\u{1b}[2J/manifest.json"),
+                dropped: 1,
+                redacted: 0,
+            }],
             ..ImportReport::default()
         };
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
-            "0 collections, added 0 images (0 linked to their job), skipped 0\ndropped secret keys\ttoken\\u{1b}[2J\n"
+            "0 collections, added 0 images (0 linked to their job), skipped 0\ndropped keys\tpets\\u{1b}[2J/manifest.json\t1\tredacted values\t0\n"
         );
     }
 
