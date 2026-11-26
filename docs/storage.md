@@ -113,14 +113,21 @@ or a mount placed below `blobs/` is not checked one by one.
   cannot split the lock. Every process that opens the same data directory takes
   the same lock. If the data directory path later names another folder, each add
   and `gc` refuses with a `Replaced` refusal, because the bank holds the old one.
-  A `gc.lock` file left by an older version is never opened. Each add, and each chunk of an import, holds a shared lock from the blob write until its
-  catalog rows are committed. `gc` waits up to 10 seconds for the exclusive lock before each batch and fails with a held error if it
-  does not get it. It walks the folders without the lock. It then removes the
-  candidates in batches of 256 files, taking the exclusive lock for each batch
-  and releasing it before the next. Each candidate is checked against the index
+  A `gc.lock` file left by an older version is never opened. Each add, and each
+  chunk of an import, holds a shared lock from the blob write until its catalog
+  rows are committed. `gc` waits up to 10 seconds for the exclusive lock before
+  each batch and fails with a held error if it does not get it. It walks the
+  folders without the lock, one shard at a time. It then removes the candidates
+  in batches of 256 files, taking the exclusive lock for each batch and
+  releasing it before the next. Each candidate is checked against the index
   again under the lock, so a blob written by an add is never removed before its
   row exists, and an add in flight is never swept. The lock is released when the
   process ends.
+- The exact guarantee: a sweep and a write serialise through that one lock, so
+  a batch and an add never run at the same time. Order is not guaranteed by the
+  lock. Fairness comes from the two markers described below, which make a
+  waiting write and a waiting sweep yield to each other. The sweep does not
+  split or bypass the lock; it only releases it between batches.
 - The handover between batches is what lets a waiting add in. `flock` gives no
   queue, so without it a sweep that takes the lock again straight after each
   batch starves the adds. A write that waits for the lock announces itself with
@@ -134,6 +141,19 @@ or a mount placed below `blobs/` is not checked one by one.
   sweep took 13.1 seconds before the handover, with writes waiting up to 7.5
   seconds. With the handover it took 22.7 seconds, and all 789 writes finished,
   p50 5.9 milliseconds, p95 15.9 milliseconds, the slowest 52.9 milliseconds.
+- A sweep that is about to wait for the exclusive lock announces itself with an
+  exclusive lock on `gc.sweep`. A write that finds `gc.sweep` held yields for
+  1 millisecond and polls again, instead of queueing on the main lock behind a
+  sweep that is already waiting. Measured with saturating writers on 200,000
+  orphans: with 3 writers and with 5 writers, no write failed, and the slowest
+  write waited 7.4 milliseconds and 18.7 milliseconds. On the previous code
+  (2d057d3) the same saturating five-writer test fails with `Held` after 10
+  seconds.
+- The sweep holds one batch in memory at a time. It walks the shards lazily and
+  stops at 256 candidates, so the memory of a sweep is bounded by the batch and
+  not by the number of orphans. Measured on 200,000 orphans with the sweep alone
+  in release: peak resident memory 27.7 MB, against 51.3 MB for the previous
+  code, which collected every candidate before the first removal.
 - An add waits at most `SHARED_LOCK_WAIT` (10 seconds) for a running `gc`,
   then fails with a `Held` error: the server answers 503 `busy` and the CLI
   exits unavailable, and nothing is written. `gc` itself still blocks on its
