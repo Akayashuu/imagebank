@@ -11,6 +11,7 @@ use crate::error::BankError;
 use crate::image::{ImageHash, ImageInfo};
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
+use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
 /// Where a collection sits, once project and collection exist.
 #[derive(Debug, Clone, Copy)]
@@ -87,6 +88,7 @@ impl Catalog {
     }
 
     pub(crate) fn create_project(&self, project: &Slug, description: &str) -> Result<bool, BankError> {
+        check_text("project description", description, MAX_DESCRIPTION_BYTES)?;
         self.write(|transaction| {
             let inserted = transaction.execute(
                 "INSERT INTO project (name, description, created_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
@@ -103,6 +105,7 @@ impl Catalog {
         purpose: &str,
         metadata: &Map<String, Value>,
     ) -> Result<(), BankError> {
+        check_text("collection purpose", purpose, MAX_DESCRIPTION_BYTES)?;
         let metadata = Value::Object(metadata.clone()).to_string();
         self.write(|transaction| {
             let placement = ensure_collection(transaction, project, collection, now())?;

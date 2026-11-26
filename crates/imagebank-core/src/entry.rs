@@ -10,6 +10,7 @@ use crate::error::InvalidInput;
 use crate::image::ImageInfo;
 use crate::name::{EntryName, InvalidName, Slug};
 use crate::secrets::{self, Redaction};
+use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_text};
 
 /// The number that identifies an entry in the bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -208,6 +209,23 @@ impl NewEntry {
             .map_err(|_invalid: InvalidName| InvalidInput::NoName {
                 file: file_name.to_owned(),
             })
+    }
+}
+
+impl NewEntry {
+    pub(crate) fn check_text_limits(&self) -> Result<(), InvalidInput> {
+        if let Some(path) = &self.source_path {
+            check_text("source path", path, MAX_SOURCE_PATH_BYTES)?;
+        }
+        if let Some(generation) = &self.generation {
+            if let Some(prompt) = &generation.prompt {
+                check_text("prompt", prompt, MAX_PROMPT_BYTES)?;
+            }
+            if let Some(negative) = &generation.negative {
+                check_text("negative prompt", negative, MAX_PROMPT_BYTES)?;
+            }
+        }
+        Ok(())
     }
 }
 

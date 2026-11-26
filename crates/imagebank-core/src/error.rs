@@ -246,6 +246,16 @@ pub enum InvalidInput {
         /// The most tags an entry may hold.
         max: usize,
     },
+    /// A text field longer than the bank stores.
+    #[error("{field} holds at most {max} bytes, not {bytes}")]
+    TextTooLong {
+        /// Which field is too long.
+        field: &'static str,
+        /// The bytes the field holds.
+        bytes: usize,
+        /// The most the field may hold.
+        max: usize,
+    },
     /// A note longer than the bank stores.
     #[error("a note holds at most {max} bytes, not {bytes}")]
     NoteTooLong {

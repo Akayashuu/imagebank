@@ -21,6 +21,7 @@ use crate::listing::{
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
 use crate::secrets::Redaction;
+use crate::text::{MAX_SEARCH_TEXT_BYTES, check_text};
 
 /// An entry as stored, with the secrets its generation lost on the way in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -168,6 +169,7 @@ impl Bank {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
         let (entry, redaction) = entry.scrubbed();
+        entry.check_text_limits()?;
         entry.annotation.check_limits()?;
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         self.catalog.check_name_free(&entry)?;
@@ -287,6 +289,9 @@ impl Bank {
             .into());
         }
         check_filter_counts(query)?;
+        if let Some(text) = &query.text {
+            check_text("search text", text, MAX_SEARCH_TEXT_BYTES)?;
+        }
         if query.collection.is_some() && query.project.is_none() {
             return Err(InvalidInput::CollectionWithoutProject.into());
         }

@@ -4,6 +4,7 @@ mod deadline;
 mod images;
 mod search_limits;
 mod support;
+mod text_limits;
 
 use support::*;
 

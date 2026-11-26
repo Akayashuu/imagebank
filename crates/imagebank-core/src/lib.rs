@@ -33,6 +33,7 @@ mod name;
 mod private_file;
 mod report;
 mod secrets;
+mod text;
 
 pub use annotation::{
     Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Rating, Status,
@@ -54,3 +55,4 @@ pub use listing::{
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;
 pub use secrets::Redaction;
+pub use text::{MAX_DESCRIPTION_BYTES, MAX_PROMPT_BYTES, MAX_SEARCH_TEXT_BYTES, MAX_SOURCE_PATH_BYTES};
