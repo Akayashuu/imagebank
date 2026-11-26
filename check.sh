@@ -25,7 +25,11 @@ if grep -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
     echo "lints are fixed, never silenced" >&2
     status=1
 fi
-if grep -rnP '[\x{2013}\x{2014}]' --include='*.rs' --include='*.md' --include='*.toml' --exclude-dir=.git .; then
+if grep -rnP '[\x{2013}\x{2014}]' --include='*.rs' --include='*.md' --include='*.toml' --include='*.sh' --include='*.pl' --exclude-dir=.git .; then
+    echo "no en or em dash as punctuation" >&2
+    status=1
+fi
+if grep -rnP '[\x{2013}\x{2014}]' .githooks; then
     echo "no en or em dash as punctuation" >&2
     status=1
 fi
