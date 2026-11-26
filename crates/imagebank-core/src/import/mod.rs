@@ -1,3 +1,4 @@
+mod confusables;
 mod linker;
 mod secrets;
 
@@ -9,6 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 use walkdir::WalkDir;
 
+use self::confusables::Skeletons;
 use self::linker::Manifest;
 use self::secrets::Findings;
 use crate::Report;
@@ -149,6 +151,7 @@ impl Bank {
             }
         };
         let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
+        let mut skeletons = Skeletons::of(existing.iter().map(String::as_str));
         if let Some(manifest) = &manifest {
             let mut findings = Findings::default();
             let metadata = manifest.metadata(&mut findings);
@@ -169,6 +172,16 @@ impl Bank {
             };
             if existing.contains(name.as_str()) {
                 report.skipped = report.skipped.saturating_add(1);
+                continue;
+            }
+            if let Some(other) = skeletons.clash(name.as_str()) {
+                report.failures.push(ImportFailure {
+                    path,
+                    reason: format!(
+                        "{:?} is confusable with {other:?} in this collection",
+                        name.as_str()
+                    ),
+                });
                 continue;
             }
             let mut findings = Findings::default();
@@ -195,6 +208,7 @@ impl Bank {
             };
             match outcome {
                 Ok(()) => {
+                    skeletons.insert(entry.name.as_str());
                     report.added = report.added.saturating_add(1);
                     report.linked = report.linked.saturating_add(u64::from(linked));
                 }

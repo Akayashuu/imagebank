@@ -66,6 +66,18 @@ with Han and Hangul, or Han with one of those scripts, so `héros 猫` is kept.
 A Cyrillic `а` in `pаypal` (Latin with Cyrillic) is refused, and so is any
 other mix the standard does not allow, such as Latin with Greek or Cyrillic.
 
+An import also refuses a name whose skeleton, as defined by UTS #39 and given by
+the `skeleton` function of `unicode-security`, equals the skeleton of a
+different name. The skeleton maps look-alike characters to one form, so the
+Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`. The clash is checked
+against the names already in the collection and against the images of the same
+import added before it, in any batch order within that collection. A `сор`
+image beside `cop` is listed in `failures` as `"сор" is confusable with "cop"
+in this collection`, and the image is left out. An exact repeat of an existing
+name is still skipped, not refused, and a refused image does not block the
+names after it. A dry run reports the same refusals. This rule applies to
+imports; `add` checks only the mixed-script rule above.
+
 ## Linking an image to its job
 
 A manifest is free-form JSON: the importer does not require a schema. For
