@@ -110,7 +110,7 @@ fn a_pixellab_manifest_keeps_its_structured_fields_and_no_secret() {
 
     let collection = bank.collections(&slug("enderbot")).unwrap();
     let metadata = collection.first().unwrap().metadata.clone();
-    for key in ["date", "tool", "batch", "tier", "client", "client_version"] {
+    for key in ["date", "batch", "tier", "client", "client_version"] {
         assert!(metadata.contains_key(key), "{key} dropped");
     }
 
@@ -118,6 +118,7 @@ fn a_pixellab_manifest_keeps_its_structured_fields_and_no_secret() {
         assert!(!generation.options.contains_key(key), "{key} kept");
     }
     assert!(!metadata.contains_key("api"), "api kept");
+    assert!(!metadata.contains_key("tool"), "an emptied tool was stored");
     let everything = format!(
         "{}{}",
         serde_json::Value::Object(generation.options),

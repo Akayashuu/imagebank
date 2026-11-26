@@ -148,7 +148,9 @@ the per-image `output`, `source`, `grid`, `kept`, `style_image`, `first_frame`,
 `color_palette` inside `style`. The infrastructure and free-form keys of those
 manifests stay out: `endpoint`, `api`, `run`, `enhance_prompt`, `shipped_to`,
 `note` and `notes`. A key inside an allowed object is judged by the same list,
-so `tool.script` is dropped while `tool` is kept. The keys `x` and `y` are kept
+so `tool.script` is dropped. An object left empty by that filter is
+dropped too, so a `tool` holding only dropped keys is not stored as `{}`, and
+it counts as one dropped key. The keys `x` and `y` are kept
 only inside `window` and `mask`, so `window.x` and `mask.y` are kept while a
 top-level `x` or `style.x` is dropped. A
 key is folded before it is compared: only ASCII letters and digits are kept,

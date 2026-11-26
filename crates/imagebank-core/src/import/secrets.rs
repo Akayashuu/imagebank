@@ -157,8 +157,13 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
         object.remove(&key);
         findings.dropped = findings.dropped.saturating_add(1);
     }
-    for (key, value) in object.iter_mut() {
-        strip_value(value, Some(key.as_str()), findings);
+    let emptied: Vec<String> = object
+        .iter_mut()
+        .filter_map(|(key, value)| strip_value(value, Some(key.as_str()), findings).then(|| key.clone()))
+        .collect();
+    for key in emptied {
+        object.remove(&key);
+        findings.dropped = findings.dropped.saturating_add(1);
     }
 }
 
@@ -173,21 +178,30 @@ pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
     }
 }
 
-fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Findings) {
+fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Findings) -> bool {
     match value {
         Value::String(text) => {
             if let Some(clean) = redact(text) {
                 *text = clean;
                 findings.redacted = findings.redacted.saturating_add(1);
             }
+            false
         }
         Value::Array(items) => {
-            for item in items {
-                strip_value(item, key, findings);
-            }
+            items.retain_mut(|item| {
+                let emptied = strip_value(item, key, findings);
+                if emptied {
+                    findings.dropped = findings.dropped.saturating_add(1);
+                }
+                !emptied
+            });
+            false
         }
-        Value::Object(object) => strip_fields(object, key, findings),
-        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+        Value::Object(object) => {
+            strip_fields(object, key, findings);
+            object.is_empty()
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => false,
     }
 }
 

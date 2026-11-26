@@ -333,3 +333,18 @@ fn point_coordinates_are_kept_only_under_window_or_mask() {
     assert!(clean.get("x").is_none());
     assert_eq!(findings.dropped, 3);
 }
+
+#[test]
+fn an_object_emptied_by_filtering_is_dropped_not_stored() {
+    let (clean, findings) = stripped(&json!({
+        "tool": {"script": "batch.mjs"},
+        "style": {"palette": true, "subject": {"script": "x"}},
+        "candidates": [{"script": "y"}, "a.png"],
+        "kind": {},
+    }));
+    assert_eq!(
+        clean,
+        json!({"style": {"palette": true}, "candidates": ["a.png"]})
+    );
+    assert_eq!(findings.dropped, 7);
+}
