@@ -43,10 +43,10 @@ fn import_options() -> ImportOptions {
 }
 
 #[cfg(test)]
-fn write_frames(incoming: &Path) {
+fn write_frames(incoming: &Path, count: u32) {
     let batch = incoming.join("many-frames");
     fs::create_dir_all(&batch).unwrap();
-    for index in 0..FILES_SPANNING_TWO_IMPORT_CHUNKS {
+    for index in 0..count {
         let width = u8::try_from(index.rem_euclid(16).saturating_add(1)).unwrap();
         let height = u8::try_from(index.div_euclid(16).saturating_add(1)).unwrap();
         fs::write(batch.join(format!("frame_{index:03}.png")), png(width, height, 0)).unwrap();
@@ -57,7 +57,7 @@ fn write_frames(incoming: &Path) {
 fn an_import_spanning_several_chunks_stores_each_image_with_its_bytes() {
     let (directory, bank) = bank();
     let incoming = directory.path().join("incoming");
-    write_frames(&incoming);
+    write_frames(&incoming, FILES_SPANNING_TWO_IMPORT_CHUNKS);
     let report = bank.import(&incoming, &import_options(), &owner()).unwrap();
     assert_eq!(report.added, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
     let page = bank
@@ -78,16 +78,17 @@ fn an_import_spanning_several_chunks_stores_each_image_with_its_bytes() {
 fn an_export_of_more_entries_than_one_page_writes_every_entry() {
     let (directory, bank) = bank();
     let incoming = directory.path().join("incoming");
-    write_frames(&incoming);
+    let count = MAX_PAGE + 1;
+    write_frames(&incoming, count);
     bank.import(&incoming, &import_options(), &owner()).unwrap();
     let target = directory.path().join("out");
     let report = bank
         .export(&slug("enderbot"), &slug("many-frames"), &target)
         .unwrap();
-    assert_eq!(report.images, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
+    assert_eq!(report.images, u64::from(count));
     let manifest = fs::read_to_string(target.join("manifest.json")).unwrap();
     assert_eq!(
         manifest.matches("\"name\"").count(),
-        usize::try_from(FILES_SPANNING_TWO_IMPORT_CHUNKS).unwrap()
+        usize::try_from(count).unwrap()
     );
 }
