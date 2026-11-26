@@ -431,45 +431,4 @@ fn stem_of(path: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::image::fixture::png;
-
-    fn staged(bytes: usize) -> StagedImage {
-        StagedImage {
-            entry: NewEntry {
-                project: "pets".parse().unwrap(),
-                collection: "batch".parse().unwrap(),
-                name: "frame".parse().unwrap(),
-                origin: Origin::Imported,
-                source_path: None,
-                generation: None,
-                annotation: AnnotationChange::default(),
-            },
-            image: ImageInfo::read(&png(1, 1, 0)).unwrap(),
-            bytes: vec![0; bytes],
-        }
-    }
-
-    #[test]
-    fn a_chunk_closes_once_it_reaches_the_byte_cap() {
-        let mut chunk = vec![staged(IMPORT_CHUNK_BYTES - 1)];
-        assert!(!chunk_is_full(&chunk));
-        chunk.push(staged(1));
-        assert!(chunk_is_full(&chunk));
-    }
-
-    #[test]
-    fn a_chunk_closes_after_the_file_that_crosses_the_byte_cap() {
-        let chunk = vec![staged(IMPORT_CHUNK_BYTES - 1), staged(1024)];
-        assert!(chunk_is_full(&chunk));
-    }
-
-    #[test]
-    fn a_chunk_closes_once_it_reaches_the_image_cap() {
-        let mut chunk: Vec<StagedImage> = (1..IMPORT_CHUNK).map(|_| staged(1)).collect();
-        assert!(!chunk_is_full(&chunk));
-        chunk.push(staged(1));
-        assert!(chunk_is_full(&chunk));
-    }
-}
+mod tests;

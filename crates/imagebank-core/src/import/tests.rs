@@ -1,0 +1,78 @@
+use super::*;
+use crate::SearchQuery;
+use crate::annotation::MAX_TAGS_PER_CHANGE;
+use crate::image::fixture::png;
+
+fn staged(bytes: usize) -> StagedImage {
+    StagedImage {
+        entry: NewEntry {
+            project: "pets".parse().unwrap(),
+            collection: "batch".parse().unwrap(),
+            name: "frame".parse().unwrap(),
+            origin: Origin::Imported,
+            source_path: None,
+            generation: None,
+            annotation: AnnotationChange::default(),
+        },
+        image: ImageInfo::read(&png(1, 1, 0)).unwrap(),
+        bytes: vec![0; bytes],
+    }
+}
+
+#[test]
+fn a_chunk_closes_once_it_reaches_the_byte_cap() {
+    let mut chunk = vec![staged(IMPORT_CHUNK_BYTES - 1)];
+    assert!(!chunk_is_full(&chunk));
+    chunk.push(staged(1));
+    assert!(chunk_is_full(&chunk));
+}
+
+#[test]
+fn a_chunk_closes_after_the_file_that_crosses_the_byte_cap() {
+    let chunk = vec![staged(IMPORT_CHUNK_BYTES - 1), staged(1024)];
+    assert!(chunk_is_full(&chunk));
+}
+
+#[test]
+fn a_chunk_closes_once_it_reaches_the_image_cap() {
+    let mut chunk: Vec<StagedImage> = (1..IMPORT_CHUNK).map(|_| staged(1)).collect();
+    assert!(!chunk_is_full(&chunk));
+    chunk.push(staged(1));
+    assert!(chunk_is_full(&chunk));
+}
+
+fn staged_image(name: &str, salt: u8) -> StagedImage {
+    let bytes = png(1, 1, salt);
+    StagedImage {
+        entry: NewEntry {
+            project: "pets".parse().unwrap(),
+            collection: "batch".parse().unwrap(),
+            name: name.parse().unwrap(),
+            origin: Origin::Imported,
+            source_path: None,
+            generation: None,
+            annotation: AnnotationChange::default(),
+        },
+        image: ImageInfo::read(&bytes).unwrap(),
+        bytes,
+    }
+}
+
+#[test]
+fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let mut over = staged_image("over", 2);
+    over.entry.annotation.tags_add = (0..=MAX_TAGS_PER_CHANGE)
+        .map(|index| format!("tag-{index}").parse().unwrap())
+        .collect();
+    let chunk = [staged_image("first", 1), over, staged_image("third", 3)];
+    let error = bank.add_chunk(&chunk, &actor).unwrap_err();
+    assert!(matches!(
+        error,
+        BankError::Input(InvalidInput::TooManyTags { .. })
+    ));
+    let page = bank.search(&SearchQuery::default()).unwrap();
+    assert_eq!(page.total, 0);
+}
