@@ -14,7 +14,8 @@ pub const MAX_PAGE: u32 = 500;
 /// The most statuses, and the most tags, one search takes.
 pub const MAX_FILTER_VALUES: usize = 64;
 
-const DEFAULT_PAGE: u32 = 100;
+/// The page a search returns when it gives no limit.
+pub const DEFAULT_PAGE: u32 = 100;
 
 /// Filters of a search; every filter given must hold.
 #[derive(Debug, Clone, PartialEq, Eq)]

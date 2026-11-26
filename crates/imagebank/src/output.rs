@@ -11,7 +11,6 @@ use crate::visible::Visible;
 
 const NONE: &str = "-";
 
-/// A result the command line prints as text, or as JSON with `--json`.
 pub(crate) trait Printable: Serialize {
     fn print(&self, sink: &mut dyn Write) -> io::Result<()>;
 }

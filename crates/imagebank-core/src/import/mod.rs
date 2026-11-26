@@ -1,5 +1,6 @@
 mod discover;
 mod linker;
+pub(crate) mod secrets;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -7,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Manifest};
+use self::secrets::Redaction;
 use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
@@ -15,7 +17,6 @@ use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageInfo;
 use crate::name::{Actor, Slug};
-use crate::secrets::Redaction;
 use serde::Serialize;
 
 pub(super) const MANIFEST_FILE: &str = "manifest.json";

@@ -8,8 +8,8 @@ use serde_json::{Map, Value};
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::error::InvalidInput;
 use crate::image::ImageInfo;
+use crate::import::secrets::{self, Redaction};
 use crate::name::{EntryName, InvalidName, Slug};
-use crate::secrets::{self, Redaction};
 use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_options, check_text};
 
 /// The number that identifies an entry in the bank.

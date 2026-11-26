@@ -32,7 +32,6 @@ mod listing;
 mod name;
 mod private_file;
 mod report;
-mod secrets;
 mod text;
 
 pub use annotation::{
@@ -47,14 +46,14 @@ pub use image::{
     ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     StructureFault, UnsupportedImage,
 };
+pub use import::secrets::Redaction;
 pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
-    CollectionSummary, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage,
-    SearchQuery,
+    CollectionSummary, DEFAULT_PAGE, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary,
+    SearchPage, SearchQuery,
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;
-pub use secrets::Redaction;
 pub use text::{
     MAX_DESCRIPTION_BYTES, MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH, MAX_PROMPT_BYTES, MAX_SEARCH_TEXT_BYTES,
     MAX_SOURCE_PATH_BYTES,

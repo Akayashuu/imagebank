@@ -121,7 +121,7 @@ pub struct Redaction {
     pub redacted: u64,
 }
 
-pub(crate) fn is_allowed_key(key: &str) -> bool {
+pub(super) fn is_allowed_key(key: &str) -> bool {
     folded_key(key).is_some_and(|folded| ALLOWED_KEYS.contains(&folded.as_str()))
 }
 
@@ -170,7 +170,6 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
     }
 }
 
-/// Redacts the credential shapes in a text field such as a prompt, counting each redaction.
 pub(crate) fn scrub_text(text: &str, findings: &mut Redaction) -> String {
     match redact(text) {
         Some(clean) => {

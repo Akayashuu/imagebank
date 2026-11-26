@@ -81,17 +81,6 @@ impl Locations {
         steps
     }
 
-    #[cfg(test)]
-    pub(super) fn key_bytes(&self) -> usize {
-        self.nodes
-            .iter()
-            .map(|node| match &node.step {
-                Step::Key(key) => key.len(),
-                Step::Position(_) => 0,
-            })
-            .sum()
-    }
-
     pub(super) fn pointer(&self, node: usize) -> String {
         self.chain(node)
             .into_iter()

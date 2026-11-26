@@ -1,7 +1,7 @@
 //! The served binary stops on SIGTERM while an upload waits behind a collection.
 
 use std::fs::File;
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -11,7 +11,6 @@ use std::time::{Duration, Instant};
 const EXIT_BOUND: Duration = Duration::from_secs(40);
 const READY_WAIT: Duration = Duration::from_secs(10);
 
-#[cfg(test)]
 fn wait_until_listening(socket: &Path) {
     let started = Instant::now();
     while UnixStream::connect(socket).is_err() {
@@ -20,7 +19,6 @@ fn wait_until_listening(socket: &Path) {
     }
 }
 
-#[cfg(test)]
 fn upload_request() -> Vec<u8> {
     let boundary = "shutdown-boundary";
     let entry = r#"{"project":"enderbot","collection":"pets"}"#;
@@ -47,15 +45,14 @@ fn upload_request() -> Vec<u8> {
     request
 }
 
-#[cfg(test)]
-fn wait_for_exit(child: &mut Child) -> Option<ExitStatus> {
+fn wait_for_exit(child: &mut Child) -> io::Result<Option<ExitStatus>> {
     let started = Instant::now();
     loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            return Some(status);
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some(status));
         }
         if started.elapsed() > EXIT_BOUND {
-            return None;
+            return Ok(None);
         }
         thread::sleep(Duration::from_millis(100));
     }
@@ -90,17 +87,14 @@ fn sigterm_stops_the_server_while_an_upload_waits_behind_a_collection() {
         .args(["-TERM", &child.id().to_string()])
         .status()
         .unwrap();
-    let status = wait_for_exit(&mut child);
+    let status = wait_for_exit(&mut child).unwrap();
     let mut answer = String::new();
-    client.read_to_string(&mut answer).unwrap_or_default();
+    client.read_to_string(&mut answer).unwrap();
     drop(collection_lock);
 
     assert!(
         status.is_some(),
         "the server did not exit within {EXIT_BOUND:?} of SIGTERM"
     );
-    assert!(
-        answer.contains("503") || answer.is_empty(),
-        "unexpected answer: {answer}"
-    );
+    assert!(answer.starts_with("HTTP/1.1 503"), "unexpected answer: {answer}");
 }

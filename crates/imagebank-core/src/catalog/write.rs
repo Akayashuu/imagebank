@@ -13,11 +13,6 @@ use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
-pub(super) const TAKEN_NAME: &str = "SELECT id FROM entry WHERE collection_id = ? AND name = ?";
-pub(super) const CLASHING_SKELETON: &str =
-    "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?";
-
-/// Where a collection sits, once project and collection exist.
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     collection_id: i64,
@@ -121,6 +116,10 @@ impl Catalog {
         })
     }
 }
+
+pub(super) const TAKEN_NAME: &str = "SELECT id FROM entry WHERE collection_id = ? AND name = ?";
+pub(super) const CLASHING_SKELETON: &str =
+    "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?";
 
 fn add_in(
     transaction: &Transaction<'_>,

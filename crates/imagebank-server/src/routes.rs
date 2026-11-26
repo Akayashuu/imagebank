@@ -44,9 +44,7 @@ pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ENTRIES_PATH: &str = "/v1/entries";
-/// Writes that may hold a body at once; the rest wait without reading their body.
 const MAX_WRITES: usize = 4;
-/// How long a write waits for one of the `MAX_WRITES` slots before it answers 503 busy.
 const WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
 /// Images streamed at once; the rest answer busy, which leaves connection slots for other requests.
 const MAX_IMAGE_STREAMS: usize = 128;
@@ -436,31 +434,4 @@ fn image_response(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
-    use axum::response::IntoResponse;
-    use tokio::sync::Semaphore;
-
-    use super::{MAX_WRITES, admit};
-
-    #[tokio::test]
-    async fn a_write_past_the_four_slots_is_refused_503_with_retry_after() {
-        let writes = Arc::new(Semaphore::new(MAX_WRITES));
-        let mut slow_writes = Vec::new();
-        for _ in 0..MAX_WRITES {
-            slow_writes.push(Arc::clone(&writes).acquire_owned().await.unwrap());
-        }
-        let Err(refused) = admit(&writes).await else {
-            panic!("a write past the four held slots must not be admitted");
-        };
-        let response = refused.into_response();
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(
-            response.headers().get(RETRY_AFTER),
-            Some(&HeaderValue::from_static("10"))
-        );
-        assert_eq!(slow_writes.len(), MAX_WRITES);
-    }
-}
+mod tests;

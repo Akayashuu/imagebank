@@ -12,7 +12,7 @@ erDiagram
 
     PROJECT {
         int id PK
-        text name UK "slug: lowercase letters, digits, - and _"
+        text name UK "slug: starts with a lowercase letter or digit, then lowercase letters, digits, -, _ or ."
         text description
         int created_at "unix ms"
     }

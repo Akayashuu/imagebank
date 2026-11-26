@@ -15,12 +15,12 @@ use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
+use crate::import::secrets::Redaction;
 use crate::listing::{
     CollectionSummary, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
 };
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
-use crate::secrets::Redaction;
 use crate::text::{MAX_SEARCH_TEXT_BYTES, check_text};
 
 /// An entry as stored, with the secrets its generation lost on the way in.

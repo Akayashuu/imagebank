@@ -258,8 +258,6 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
 fn both_uniqueness_lookups_are_index_searches() {
     let (_directory, catalog) = catalog();
     let connection = catalog.connect().unwrap();
-    assert!(plan_of(&connection, TAKEN_NAME).contains("SEARCH entry USING"));
-    assert!(plan_of(&connection, CLASHING_SKELETON).contains("SEARCH entry USING"));
     assert!(plan_of(&connection, TAKEN_NAME).contains("(collection_id=? AND name=?)"));
     assert!(plan_of(&connection, CLASHING_SKELETON).contains("(collection_id=? AND name_skeleton=?)"));
 }

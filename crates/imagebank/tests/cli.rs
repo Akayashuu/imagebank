@@ -306,3 +306,16 @@ fn options_nested_one_level_past_the_depth_cap_exit_65() {
         "{stderr}"
     );
 }
+
+#[test]
+fn a_search_page_over_the_maximum_exits_65() {
+    let data = TempDir::new().unwrap();
+    assert_eq!(
+        imagebank(&data, &["search", "--limit", "500"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        imagebank(&data, &["search", "--limit", "501"]).status.code(),
+        Some(65)
+    );
+}

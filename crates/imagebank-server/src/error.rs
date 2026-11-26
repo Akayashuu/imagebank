@@ -15,7 +15,6 @@ use tokio::task::JoinError;
 
 use crate::progress::BodyBudgetExceeded;
 
-/// Everything a route can answer instead of its result.
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
     #[error(transparent)]
