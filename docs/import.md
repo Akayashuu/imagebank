@@ -89,7 +89,9 @@ batch goes on.
 
 ## Chunks
 
-Images are written in chunks of up to 256 images or 64 MiB. A file that is not
+Images are written in chunks of up to 256 images or 64 MiB. The byte cap is
+checked after each file, so a chunk closes after the file that crosses 64 MiB
+and may hold up to one file more (at most 32 MiB). A file that is not
 a readable image is listed in `failures` and is in no chunk, so it never
 stops a chunk. A chunk that fails to commit stops the import with that error;
 the chunks before it stay, and importing again skips them.

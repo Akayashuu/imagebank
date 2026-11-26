@@ -27,7 +27,9 @@ The directory is created with mode `0700` on first use.
   header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
   is an image with a zero width or a zero height (415 `unsupported_image`).
 - An import writes its images in chunks of 256 images or 64 MiB, whichever is
-  reached first. For a chunk, every blob is written and synced, the shard
+  reached first. The cap is checked after each file, so a chunk closes after
+  the file that crosses 64 MiB and can hold up to one file more than the cap
+  (at most 32 MiB). For a chunk, every blob is written and synced, the shard
   directories that gained a file are synced, and only then is one transaction
   committed for the chunk's rows. A catalog row therefore never refers to a
   blob that is not yet on disk. A chunk that fails to commit stops the import:
@@ -35,8 +37,8 @@ The directory is created with mode `0700` on first use.
 - Measured on this machine (release build, one run per size for 10,000 images,
   three runs for 500): 10,000 images took 305 s before the chunked import and
   27 s after; 500 images took 6.8 to 13.8 s before and 3.4 to 3.6 s after.
-  Peak resident memory stayed at about 15 MB, because a chunk is written and
-  released before the next one is read.
+  Peak resident memory was 85 MB on the large files, because a chunk is written
+  and released before the next one is read.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
