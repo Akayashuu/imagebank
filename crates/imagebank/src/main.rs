@@ -3,7 +3,7 @@
 //! Every command opens the bank in `--data` (or `IMAGEBANK_DATA`, or the
 //! user data directory), does its work and prints the result: text by
 //! default, one JSON document with `--json`. Diagnostics go to stderr.
-//! `serve` runs the loopback HTTP API and `mcp` the MCP server on stdio.
+//! `serve` runs the HTTP API on a Unix socket and `mcp` the MCP server on stdio.
 //! A reader that closes stdout early, like `head`, ends the command quietly.
 //!
 //! | Exit code | Meaning |

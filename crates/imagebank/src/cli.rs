@@ -1,10 +1,7 @@
-use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
 use imagebank_core::{Actor, EntryId, EntryName, Rating, Slug, Status};
-
-const DEFAULT_PORT: u16 = 7420;
 
 /// Stores generated images with how they were made and what you think of them.
 #[derive(Debug, Parser)]
@@ -81,11 +78,11 @@ pub(crate) enum Command {
     },
     /// Removes unreferenced blobs and leftover temporary files.
     Gc,
-    /// Runs the HTTP API on a loopback address.
+    /// Runs the HTTP API on an owner-only Unix socket.
     Serve {
-        /// The address to listen on.
-        #[arg(long, default_value_t = SocketAddr::from((Ipv4Addr::LOCALHOST, DEFAULT_PORT)))]
-        listen: SocketAddr,
+        /// The socket to listen on, by default imagebank.sock in the bank directory.
+        #[arg(long)]
+        socket: Option<PathBuf>,
     },
     /// Runs the MCP server on stdin and stdout.
     Mcp {

@@ -9,7 +9,8 @@ projects and collections, so one bank serves every project.
 Three doors open on the same library:
 
 - a command line, with `--json` for scripts;
-- a loopback HTTP JSON API (`imagebank serve`) for desktop tools;
+- an HTTP JSON API on an owner-only Unix socket (`imagebank serve`) for
+  desktop tools;
 - an MCP server on stdio (`imagebank mcp`) so agents can search, look at,
   add and review images.
 

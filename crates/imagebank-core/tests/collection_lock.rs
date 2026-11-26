@@ -5,46 +5,11 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use imagebank_core::{Actor, AnnotationChange, Bank, Generation, NewEntry, Origin, Slug};
 use tempfile::TempDir;
 
-mod common;
+mod support;
 
-use common::png;
-
-#[cfg(test)]
-fn slug(text: &str) -> Slug {
-    text.parse().unwrap()
-}
-
-#[cfg(test)]
-fn owner() -> Actor {
-    "owner".parse().unwrap()
-}
-
-#[cfg(test)]
-fn new_entry(name: &str) -> NewEntry {
-    NewEntry {
-        project: slug("enderbot"),
-        collection: slug("pets"),
-        name: name.parse().unwrap(),
-        origin: Origin::Uploaded,
-        source_path: None,
-        generation: Some(Generation {
-            prompt: Some(format!("a purple {name}")),
-            seed: Some(7),
-            ..Generation::by(slug("pixellab"))
-        }),
-        annotation: AnnotationChange::default(),
-    }
-}
-
-#[cfg(test)]
-fn bank() -> (TempDir, Bank) {
-    let directory = tempfile::tempdir().unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    (directory, bank)
-}
+use support::{bank, new_entry, owner, png};
 
 const WINDOW: Duration = Duration::from_secs(1);
 const RELEASE_LIMIT: Duration = Duration::from_secs(10);

@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use crate::cli::{AddArgs, AnnotationArgs, Command, GenerationArgs, SearchArgs};
 use crate::failure::Failure;
 use crate::output::Output;
-use crate::serve;
+use crate::serve::{self, SOCKET_FILE};
 
 /// One command run against an open bank.
 pub(crate) struct Session<Sink> {
@@ -64,7 +64,10 @@ impl<Sink: Write> Session<Sink> {
                 .output
                 .show(&self.bank.export(&project, &collection, &directory)?),
             Command::Gc => self.output.show(&self.bank.collect_garbage()?),
-            Command::Serve { listen } => serve::run(self.bank, listen),
+            Command::Serve { socket } => {
+                let socket = socket.unwrap_or_else(|| self.bank.root().join(SOCKET_FILE));
+                serve::run(self.bank, &socket)
+            }
             Command::Mcp { allow_root } => self.mcp(allow_root),
         }
     }

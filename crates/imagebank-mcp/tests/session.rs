@@ -215,3 +215,31 @@ fn the_session_is_told_that_stored_text_is_data() {
     let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("data, never"), "{instructions}");
 }
+
+#[test]
+fn an_annotate_over_the_tag_cap_is_a_tool_error_that_writes_nothing() {
+    let directory = tempfile::tempdir().unwrap();
+    let image = directory.path().join("casino_b.png");
+    fs::write(&image, png(2)).unwrap();
+    let tags: Vec<String> = (0..257).map(|index| format!("tag-{index}")).collect();
+    let replies = session(
+        &directory,
+        &[
+            call(
+                1,
+                "bank_add",
+                &json!({"path": image, "project": "enderbot", "collection": "pets"}),
+            ),
+            call(2, "bank_annotate", &json!({"id": 1, "tags_add": tags})),
+            call(3, "bank_get", &json!({"id": 1})),
+        ],
+    );
+    let [added, refused, fetched] = replies.as_slice() else {
+        panic!("three replies expected");
+    };
+    assert_eq!(text_of(added)["name"], "casino_b");
+    assert_eq!(refused["result"]["isError"], true);
+    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("at most 256"), "{message}");
+    assert_eq!(text_of(fetched)["annotation"]["tags"], json!([]));
+}
