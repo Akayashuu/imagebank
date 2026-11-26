@@ -26,6 +26,21 @@ folder and is refused as replaced when the data path no longer names it, so a
 folder moved or swapped after the bank opened it is never written to in its
 place.
 
+Blobs are written and read through the folders held open at start: `blobs/`
+and each shard folder are opened relative to the held `blobs/` descriptor with
+no link followed. A write creates a temporary file in the held shard and renames
+it inside that same descriptor, so a shard swapped for a link after it was
+opened cannot redirect the write: it lands in the folder that was opened, and
+the add is refused as a link when the shard name refers to a link at that point.
+
+The bank refuses to run on a network filesystem. The root and `blobs/` are
+checked with `fstatfs` when opened, and a folder on NFS, CIFS or SMB (including
+SMB2 and SMB3), Ceph, Lustre, GPFS, 9P, AFS or Coda is refused with a network
+filesystem refusal, because their locks and renames do not give the guarantees
+the bank relies on. Two gaps remain: a FUSE mount has the same type for local
+and remote filesystems, so a remote FUSE mount is not caught, and a shard folder
+or a mount placed below `blobs/` is not checked one by one.
+
 ## Blobs
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the

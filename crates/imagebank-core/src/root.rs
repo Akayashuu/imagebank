@@ -4,7 +4,7 @@ use std::os::fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, fstat, mkdirat, open, openat, statat};
+use rustix::fs::{AtFlags, FileType, FsWord, Mode, OFlags, fstat, fstatfs, mkdirat, open, openat, statat};
 use rustix::io::Errno;
 
 use crate::bank::PRIVATE_DIR_MODE;
@@ -52,6 +52,10 @@ impl PinnedDir {
     fn from_descriptor(descriptor: OwnedFd, display: &Path) -> Result<Self, BankError> {
         let stat = fstat(&descriptor).map_err(|errno| errno_error(display, errno))?;
         ensure_owned(display, stat.st_uid)?;
+        let filesystem = fstatfs(&descriptor).map_err(|errno| errno_error(display, errno))?;
+        if is_network_filesystem(filesystem.f_type) {
+            return Err(refused(display, Refusal::NetworkFilesystem));
+        }
         let pinned = PathBuf::from(format!("/proc/self/fd/{}", descriptor.as_raw_fd()));
         Ok(Self {
             descriptor,
@@ -95,6 +99,61 @@ pub(crate) fn refuse_link_named(parent: &impl AsFd, name: &str, display: &Path) 
     }
 }
 
+const NETWORK_FILESYSTEMS: [u64; 10] = [
+    0x6969,
+    0xFF53_4D42,
+    0x517B,
+    0xFE53_4D42,
+    0x7375_7245,
+    0x5346_414F,
+    0x0102_1997,
+    0x00C3_6400,
+    0x0BD0_0BD0,
+    0x4750_4653,
+];
+
+fn is_network_filesystem(magic: FsWord) -> bool {
+    NETWORK_FILESYSTEMS
+        .iter()
+        .any(|&known| FsWord::try_from(known).is_ok_and(|known| known == magic))
+}
+
 fn directory_flags() -> OFlags {
     OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY
+}
+
+#[cfg(test)]
+mod tests {
+    use rustix::fs::FsWord;
+
+    use super::is_network_filesystem;
+
+    fn magic(value: u64) -> FsWord {
+        FsWord::try_from(value).unwrap()
+    }
+
+    #[test]
+    fn the_network_filesystems_are_classified_as_network() {
+        for value in [
+            0x6969,
+            0xFF53_4D42,
+            0x517B,
+            0xFE53_4D42,
+            0x7375_7245,
+            0x5346_414F,
+            0x0102_1997,
+            0x00C3_6400,
+            0x0BD0_0BD0,
+            0x4750_4653,
+        ] {
+            assert!(is_network_filesystem(magic(value)), "{value:#x}");
+        }
+    }
+
+    #[test]
+    fn the_local_filesystems_are_not_classified_as_network() {
+        for value in [0xEF53, 0x0102_1994, 0x9123_683E, 0x5846_5342, 0x2FC1_2FC1] {
+            assert!(!is_network_filesystem(magic(value)), "{value:#x}");
+        }
+    }
 }
