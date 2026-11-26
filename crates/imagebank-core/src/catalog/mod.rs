@@ -23,8 +23,6 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone)]
 pub(crate) struct Catalog {
     path: PathBuf,
-    #[cfg(test)]
-    after_check: Option<fn(&Path)>,
 }
 
 impl Catalog {
@@ -32,8 +30,6 @@ impl Catalog {
         open_private(path, FileAction::Write)?;
         let catalog = Self {
             path: path.to_owned(),
-            #[cfg(test)]
-            after_check: None,
         };
         let mut connection = catalog.connect()?;
         migrate(&mut connection)?;
@@ -45,12 +41,7 @@ impl Catalog {
         for sidecar in sidecars_of(&self.path) {
             refuse_link_if_present(&sidecar)?;
         }
-        #[cfg(test)]
-        if let Some(hook) = self.after_check {
-            hook(&self.path);
-        }
-        let connection =
-            Connection::open_with_flags(&self.path, OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        let connection = Connection::open_with_flags(&self.path, OpenFlags::default())?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
