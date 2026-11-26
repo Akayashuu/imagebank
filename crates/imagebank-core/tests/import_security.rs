@@ -465,7 +465,6 @@ fn secrets_under_digit_keys_and_authorization_headers_leave_no_trace() {
 }
 
 #[test]
-#[ignore = "reads from a device path: run with --ignored on a Linux host"]
 fn a_manifest_symlinked_to_dev_zero_is_refused() {
     let fixture = fixture();
     let batch = fixture.import.join("batch");
@@ -473,12 +472,17 @@ fn a_manifest_symlinked_to_dev_zero_is_refused() {
     fs::write(batch.join("photo.png"), png(4, 4, 13)).unwrap();
     symlink("/dev/zero", batch.join("manifest.json")).unwrap();
     let report = import(&fixture);
-    assert_eq!(report.failures.len(), 2);
+    assert_eq!(report.added, 0);
+    assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
+    assert!(
+        report.failures[0].reason.contains("symbolic link"),
+        "{:?}",
+        report.failures
+    );
 }
 
 #[test]
-#[ignore = "creates a FIFO with mkfifo: run with --ignored on a Linux host"]
-fn a_manifest_fifo_is_refused_and_the_image_still_imports() {
+fn a_manifest_fifo_is_refused_and_its_batch_is_skipped() {
     let fixture = fixture();
     let batch = fixture.import.join("batch");
     fs::create_dir_all(&batch).unwrap();
@@ -486,5 +490,11 @@ fn a_manifest_fifo_is_refused_and_the_image_still_imports() {
     let fifo = batch.join("manifest.json");
     assert!(Command::new("mkfifo").arg(&fifo).status().unwrap().success());
     let report = import(&fixture);
-    assert_eq!(report.added, 1);
+    assert_eq!(report.added, 0);
+    assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
+    assert!(
+        report.failures[0].reason.contains("not a regular file"),
+        "{:?}",
+        report.failures
+    );
 }

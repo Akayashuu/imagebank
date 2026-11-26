@@ -170,7 +170,10 @@ whether it was dropped or redacted.
 A `manifest.json` that cannot be read, is not valid JSON or is not a JSON
 object is listed in `failures` with its path and the reason. That batch is
 skipped whole: its images are not imported and its collection is not
-described. Fix the manifest and import again.
+described. Fix the manifest and import again. A manifest that is a symbolic
+link, a named pipe, a device or any other non-regular file counts as unreadable
+under the same rule: exactly one failure names the manifest, and nothing is
+added from that batch.
 
 An image whose name is longer than 200 characters, holds a character a
 name cannot hold, or holds a Unicode format character, is listed in
