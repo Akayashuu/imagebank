@@ -3,11 +3,18 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-if systemd-run --user --scope -q true >/dev/null 2>&1; then
-    memory_cap=(systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 -q)
+cap_limits=(-p MemoryMax=6G -p MemorySwapMax=0)
+memory_cap=()
+
+if [[ -n "${IMAGEBANK_UNCAPPED:-}" ]]; then
+    echo "check.sh: IMAGEBANK_UNCAPPED is set, the checks run without a memory cap" >&2
+elif probe_error=$(systemd-run --user --scope "${cap_limits[@]}" -q true 2>&1); then
+    memory_cap=(systemd-run --user --scope "${cap_limits[@]}" -q)
+elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+    echo "check.sh: systemd-run --user cannot cap memory on this runner, the checks run without a memory cap" >&2
 else
-    memory_cap=()
-    echo "check.sh: systemd-run --user is unavailable, the checks run without a memory cap" >&2
+    echo "check.sh: systemd-run --user cannot cap memory, refusing to run uncapped (set IMAGEBANK_UNCAPPED=1 to run without a cap): $probe_error" >&2
+    exit 1
 fi
 
 capped() {

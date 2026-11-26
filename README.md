@@ -68,9 +68,11 @@ spans; a multi-line string or block comment is not tracked. It also rejects
 `.md`, `.toml`, `.sh` and `.pl` files and in `.githooks`. Typed errors are held
 by review, not by a tool.
 
-The cargo checks run under `systemd-run --user` with a 6 GB memory cap when a
-user systemd session is available. Without one, they run uncapped and
-`check.sh` says so.
+The cargo checks run under `systemd-run --user` with a 6 GB memory cap. If the
+cap cannot be set up, `check.sh` exits with an error instead of running
+uncapped. On a GitHub runner (`GITHUB_ACTIONS=true`) the checks run uncapped
+with a warning. Setting `IMAGEBANK_UNCAPPED=1` runs them uncapped on any
+machine, also with a warning.
 
 ## CI
 
