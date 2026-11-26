@@ -142,3 +142,42 @@ async fn refusals_and_their_drains_stay_within_the_connection_cap() {
         "{open} refused connections stayed open at once, the drains must hold the connection cap"
     );
 }
+
+const SILENT_BEFORE_WRITING: Duration = Duration::from_millis(2500);
+const LATE_CHUNKS: usize = 20;
+const LATE_CHUNK_PAUSE: Duration = Duration::from_millis(100);
+
+#[tokio::test]
+async fn a_client_still_writing_after_a_stall_cut_reads_408() {
+    let (_directory, path) = start().await;
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(&image_upload(HELD_BODY_BYTES + 1024, 1024))
+        .await
+        .unwrap();
+    sleep(SILENT_BEFORE_WRITING).await;
+    let (mut reader, mut writer) = stream.into_split();
+    let answer = tokio::spawn(async move {
+        let mut received = Vec::new();
+        reader.read_to_end(&mut received).await.unwrap_or_default();
+        received
+    });
+    let chunk = vec![b'a'; REFUSED_CHUNK_BYTES];
+    for _ in 0..LATE_CHUNKS {
+        writer
+            .write_all(&chunk)
+            .await
+            .expect("a client still writing after the cut is not reset");
+        sleep(LATE_CHUNK_PAUSE).await;
+    }
+    drop(writer);
+    let answer = timeout(CLOSE_BOUND, answer)
+        .await
+        .expect("the cut connection closes")
+        .unwrap_or_default();
+    assert!(
+        answer.starts_with(b"HTTP/1.1 408"),
+        "got {:?}",
+        String::from_utf8_lossy(&answer)
+    );
+}

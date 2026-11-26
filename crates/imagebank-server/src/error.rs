@@ -116,7 +116,7 @@ impl IntoResponse for ApiError {
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from_static("10"));
         }
-        if matches!(self, Self::BodyBudget) {
+        if matches!(self, Self::BodyBudget | Self::Stalled) {
             response
                 .headers_mut()
                 .insert(CONNECTION, HeaderValue::from_static("close"));

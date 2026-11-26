@@ -282,6 +282,12 @@ where
 }
 
 impl<S> Pacing<S> {
+    fn leave_unread(&self) {
+        if let Some(activity) = &self.activity {
+            activity.leave_unread();
+        }
+    }
+
     fn second_of(&self, now: Instant) -> u64 {
         now.saturating_duration_since(self.started).as_secs()
     }
@@ -340,9 +346,7 @@ where
                         Some((Ok(chunk), pacing))
                     }
                     Err(exceeded) => {
-                        if let Some(activity) = &pacing.activity {
-                            activity.leave_unread();
-                        }
+                        pacing.leave_unread();
                         Some((Err(axum::Error::new(exceeded)), pacing))
                     }
                 };
@@ -352,6 +356,7 @@ where
             Err(_elapsed) => {
                 let is_window_check = check_due < stall_due && check_due < pacing.ends;
                 if !is_window_check || !pacing.window_holds(check) {
+                    pacing.leave_unread();
                     return Some((Err(too_slow()), pacing));
                 }
             }
