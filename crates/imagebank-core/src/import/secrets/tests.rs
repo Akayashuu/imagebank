@@ -313,6 +313,13 @@ fn colon_and_equals_look_alikes_separate_a_secret_key() {
 }
 
 #[test]
+fn tag_characters_inside_a_secret_key_are_ignored() {
+    assert_keyed_secret_redacted("api\u{e0001}key = LEAKG5A", "LEAKG5A");
+    assert_keyed_secret_redacted("\"api\u{e0020}key\"\t:'LEAKG5B'", "LEAKG5B");
+    assert_keyed_secret_redacted("api\u{fe0f}key=LEAKG5C", "LEAKG5C");
+}
+
+#[test]
 fn a_no_break_space_before_the_separator_is_ignored() {
     assert_keyed_secret_redacted("password\u{a0}=LEAKG2H", "LEAKG2H");
 }

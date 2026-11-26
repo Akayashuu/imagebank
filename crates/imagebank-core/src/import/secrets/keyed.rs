@@ -1,3 +1,5 @@
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, VariationSelector};
+use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
@@ -48,11 +50,11 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
 }
 
 fn is_separator(character: char) -> bool {
+    if character.is_ascii() {
+        return !character.is_alphanumeric() && !character.is_whitespace();
+    }
     if character.is_whitespace() || is_ignorable(character) {
         return false;
-    }
-    if character.is_ascii() {
-        return !character.is_alphanumeric();
     }
     !character.nfkd().any(char::is_alphanumeric) || is_colon_or_equals_look_alike(character)
 }
@@ -82,16 +84,18 @@ fn key_before(text: &str, separator: usize) -> &str {
 fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
-        || is_combining_mark(character)
         || character.is_whitespace()
         || matches!(character, '_' | '-' | '.' | '\\')
 }
 
 fn is_ignorable(character: char) -> bool {
-    matches!(
-        u32::from(character),
-        0x00AD | 0x180E | 0x200B..=0x200F | 0x202A..=0x202E | 0x2060..=0x206F | 0xFEFF
-    )
+    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+        || CodePointSetData::new::<VariationSelector>().contains(character)
+        || matches!(
+            CodePointMapData::<GeneralCategory>::new().get(character),
+            GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+        )
+        || is_combining_mark(character)
 }
 
 fn names_a_secret(key: &str) -> bool {
@@ -114,9 +118,7 @@ fn is_name_separator(character: char) -> bool {
 fn fold_name(name: &str) -> String {
     let stripped: String = decode_unicode_escapes(name)
         .nfkd()
-        .filter(|character| {
-            !is_combining_mark(*character) && !is_ignorable(*character) && !is_name_separator(*character)
-        })
+        .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
         .collect();
     skeleton_of(&stripped)
 }
