@@ -8,23 +8,32 @@ const REDACTED: &str = "[redacted]";
 const ALLOWED_KEYS: &[&str] = &[
     "action",
     "batch",
+    "candidategrid",
     "candidates",
     "client",
     "clientversion",
     "colorpalette",
     "date",
+    "delayms",
     "description",
     "detail",
     "direction",
+    "first",
     "firstframe",
     "frame",
     "framecount",
+    "frames",
+    "framesrendered",
     "grid",
     "guidance",
     "height",
     "imagesize",
     "kept",
+    "kind",
+    "last",
     "lastframe",
+    "mask",
+    "method",
     "model",
     "modelname",
     "name",
@@ -36,6 +45,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "outputsize",
     "palette",
     "postprocess",
+    "postprocessing",
     "prompt",
     "purpose",
     "seed",
@@ -53,6 +63,10 @@ const ALLOWED_KEYS: &[&str] = &[
     "width",
     "window",
 ];
+
+const POINT_PARENTS: &[&str] = &["mask", "window"];
+
+const POINT_KEYS: &[&str] = &["x", "y"];
 
 const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (
@@ -108,6 +122,18 @@ pub(super) fn is_allowed_key(key: &str) -> bool {
     folded_key(key).is_some_and(|folded| ALLOWED_KEYS.contains(&folded.as_str()))
 }
 
+fn is_allowed(parent: Option<&str>, key: &str) -> bool {
+    is_allowed_key(key) || (parent.is_some_and(is_point_parent) && is_point_key(key))
+}
+
+fn is_point_parent(parent: &str) -> bool {
+    folded_key(parent).is_some_and(|folded| POINT_PARENTS.contains(&folded.as_str()))
+}
+
+fn is_point_key(key: &str) -> bool {
+    folded_key(key).is_some_and(|folded| POINT_KEYS.contains(&folded.as_str()))
+}
+
 fn folded_key(key: &str) -> Option<String> {
     key.is_ascii().then(|| {
         key.chars()
@@ -118,17 +144,21 @@ fn folded_key(key: &str) -> Option<String> {
 }
 
 pub(super) fn strip_object(object: &mut Map<String, Value>, findings: &mut Findings) {
+    strip_fields(object, None, findings);
+}
+
+fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings: &mut Findings) {
     let unknown: Vec<String> = object
         .keys()
-        .filter(|key| !is_allowed_key(key))
+        .filter(|key| !is_allowed(parent, key))
         .cloned()
         .collect();
     for key in unknown {
         object.remove(&key);
         findings.dropped = findings.dropped.saturating_add(1);
     }
-    for value in object.values_mut() {
-        strip_value(value, findings);
+    for (key, value) in object.iter_mut() {
+        strip_value(value, Some(key.as_str()), findings);
     }
 }
 
@@ -143,7 +173,7 @@ pub(super) fn scrub_text(text: &str, findings: &mut Findings) -> String {
     }
 }
 
-fn strip_value(value: &mut Value, findings: &mut Findings) {
+fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Findings) {
     match value {
         Value::String(text) => {
             if let Some(clean) = redact(text) {
@@ -153,10 +183,10 @@ fn strip_value(value: &mut Value, findings: &mut Findings) {
         }
         Value::Array(items) => {
             for item in items {
-                strip_value(item, findings);
+                strip_value(item, key, findings);
             }
         }
-        Value::Object(object) => strip_object(object, findings),
+        Value::Object(object) => strip_fields(object, key, findings),
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }

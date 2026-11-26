@@ -39,7 +39,17 @@ const MANIFEST: &str = r#"{
     "postprocess": "ghp_POSTLEAK1234",
     "endpoint": "wss://api.example.invalid/job",
     "run": 3,
-    "mask": "mask.png",
+    "mask": {"x": 3, "y": 4},
+    "first": 0,
+    "last": 7,
+    "frames": 8,
+    "frames_rendered": 8,
+    "delay_ms": 120,
+    "kind": "idle",
+    "method": "pixellab",
+    "candidate_grid": [2, 2],
+    "post_processing": "outline",
+    "enhance_prompt": "a fox",
     "shipped_to": "assets/public/pets/arctic_fox",
     "notes": "Authorization: Bearer ghp_NOTELEAK1234"
   }]
@@ -77,8 +87,23 @@ fn a_pixellab_manifest_keeps_its_structured_fields_and_no_secret() {
         "candidates",
         "window",
         "postprocess",
+        "mask",
+        "first",
+        "last",
+        "frames",
+        "frames_rendered",
+        "delay_ms",
+        "kind",
+        "method",
+        "candidate_grid",
+        "post_processing",
     ] {
         assert!(generation.options.contains_key(key), "{key} dropped");
+    }
+    for point in ["window", "mask"] {
+        let object = generation.options.get(point).unwrap().to_string();
+        assert!(object.contains("\"x\""), "{point}.x dropped: {object}");
+        assert!(object.contains("\"y\""), "{point}.y dropped: {object}");
     }
     let style = generation.options.get("style").unwrap().to_string();
     assert!(style.contains("color_palette"), "{style}");
@@ -89,20 +114,16 @@ fn a_pixellab_manifest_keeps_its_structured_fields_and_no_secret() {
         assert!(metadata.contains_key(key), "{key} dropped");
     }
 
+    for key in ["endpoint", "run", "enhance_prompt", "shipped_to", "note", "notes"] {
+        assert!(!generation.options.contains_key(key), "{key} kept");
+    }
+    assert!(!metadata.contains_key("api"), "api kept");
     let everything = format!(
         "{}{}",
         serde_json::Value::Object(generation.options),
         serde_json::Value::Object(metadata)
     );
-    for dropped in [
-        "endpoint",
-        "shipped_to",
-        "notes",
-        "mask",
-        "wss://",
-        "hunter2",
-        "LEAK",
-    ] {
+    for dropped in ["wss://", "hunter2", "LEAK"] {
         assert!(!everything.contains(dropped), "{dropped} kept");
     }
 }

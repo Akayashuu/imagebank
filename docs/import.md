@@ -128,25 +128,29 @@ The manifest is an allowlist, not a denylist: only the keys below are kept.
 Every other key is dropped at any depth, together with its whole value, so a
 secret never has to be guessed by its name. The keys are:
 
-`action`, `batch`, `candidates`, `client`, `client_version`, `color_palette`,
-`date`, `description`, `detail`, `direction`, `first_frame`, `frame`,
-`frame_count`, `grid`, `guidance`, `height`, `imagesize`, `kept`, `last_frame`,
-`model`, `modelname`, `name`, `negative`, `negativedescription`, `no_background`,
-`outline`, `output`, `outputsize`, `palette`, `postprocess`, `prompt`,
-`purpose`, `seed`, `shading`, `size`, `source`, `steps`, `style`,
-`style_image`, `subject`, `text_guidance_scale`, `tier`, `tool`, `view`,
-`width`, `window`.
+`action`, `batch`, `candidate_grid`, `candidates`, `client`, `client_version`,
+`color_palette`, `date`, `delay_ms`, `description`, `detail`, `direction`,
+`first`, `first_frame`, `frame`, `frame_count`, `frames`, `frames_rendered`,
+`grid`, `guidance`, `height`, `imagesize`, `kept`, `kind`, `last`,
+`last_frame`, `mask`, `method`, `model`, `modelname`, `name`, `negative`,
+`negativedescription`, `no_background`, `outline`, `output`, `outputsize`,
+`palette`, `post_processing`, `postprocess`, `prompt`, `purpose`, `seed`,
+`shading`, `size`, `source`, `steps`, `style`, `style_image`, `subject`,
+`text_guidance_scale`, `tier`, `tool`, `view`, `width`, `window`.
 
 They are the fields the import reads, and the generator fields it stores. The
 pixellab manifests of the generator add the structured fields of that group:
 the root `batch`, `date`, `tool`, `tier`, `client` and `client_version`, and
 the per-image `output`, `source`, `grid`, `kept`, `style_image`, `first_frame`,
 `last_frame`, `frame_count`, `text_guidance_scale`, `candidates`, `window`,
-`postprocess`, `no_background`, and `color_palette` inside `style`. The
-infrastructure and free-form keys of those manifests stay out: `endpoint`,
-`api`, `run`, `mask`, `shipped_to` and `notes`. A key inside an allowed object
-is judged by the same list, so `window.x` or `tool.script` are dropped while
-`window` and `tool` are kept. A
+`postprocess`, `post_processing`, `no_background`, `candidate_grid`, `first`,
+`last`, `frames`, `frames_rendered`, `delay_ms`, `kind`, `method`, `mask`, and
+`color_palette` inside `style`. The infrastructure and free-form keys of those
+manifests stay out: `endpoint`, `api`, `run`, `enhance_prompt`, `shipped_to`,
+`note` and `notes`. A key inside an allowed object is judged by the same list,
+so `tool.script` is dropped while `tool` is kept. The keys `x` and `y` are kept
+only inside `window` and `mask`, so `window.x` and `mask.y` are kept while a
+top-level `x` or `style.x` is dropped. A
 key is folded before it is compared: only ASCII letters and digits are kept,
 lowercased, so `image_size`, `image-size`, `ImageSize` and `IMAGESIZE` are
 all `imagesize`, and `negative-description` is `negativedescription`. A key

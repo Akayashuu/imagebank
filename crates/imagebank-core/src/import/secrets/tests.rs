@@ -318,3 +318,18 @@ fn words_and_short_identifiers_are_not_opaque_tokens() {
         assert_eq!(findings.dropped + findings.redacted, 0, "{text} was recorded");
     }
 }
+
+#[test]
+fn point_coordinates_are_kept_only_under_window_or_mask() {
+    let (clean, findings) = stripped(&json!({
+        "x": 1,
+        "window": {"x": 2, "y": 3, "size": 4},
+        "mask": {"x": 5, "y": 6},
+        "style": {"x": 7, "y": 8, "size": 9},
+    }));
+    assert_eq!(clean["window"], json!({"x": 2, "y": 3, "size": 4}));
+    assert_eq!(clean["mask"], json!({"x": 5, "y": 6}));
+    assert_eq!(clean["style"], json!({"size": 9}));
+    assert!(clean.get("x").is_none());
+    assert_eq!(findings.dropped, 3);
+}
