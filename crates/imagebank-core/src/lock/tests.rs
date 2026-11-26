@@ -47,7 +47,12 @@ fn a_second_process_cannot_take_the_lock_after_a_name_swap() {
         .unwrap();
     drop(held);
     let report = String::from_utf8_lossy(&probe.stdout);
-    assert!(report.contains("PROBE held"), "child reported: {report}");
+    let stderr = String::from_utf8_lossy(&probe.stderr);
+    let status = probe.status;
+    assert!(
+        report.contains("PROBE held"),
+        "child status {status}, stdout: {report}, stderr: {stderr}"
+    );
 }
 
 #[test]
