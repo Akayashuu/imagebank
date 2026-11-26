@@ -1,5 +1,5 @@
 use jiff::Timestamp;
-use rusqlite::{Connection, Error, Transaction, ffi, params};
+use rusqlite::{Connection, Error, OptionalExtension, Transaction, ffi, params};
 use serde_json::{Map, Value};
 
 use super::read::{entry_in, project_id};
@@ -160,6 +160,10 @@ fn insert_entry(
     placement: Placement,
     at: Timestamp,
 ) -> Result<EntryId, BankError> {
+    let key = skeleton_of(entry.name.as_str());
+    if let Some(other) = clashing_name(transaction, placement, &key)? {
+        return Err(confusable(entry, other));
+    }
     let inserted = transaction.execute(
         "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
          VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -170,41 +174,47 @@ fn insert_entry(
             entry.origin.as_str(),
             entry.source_path,
             to_millis(at),
-            skeleton_of(entry.name.as_str())
+            key.as_str()
         ],
     );
     match inserted {
         Ok(_) => Ok(EntryId::from_row(transaction.last_insert_rowid())),
-        Err(error) if is_skeleton_clash(&error) => Err(confusable(transaction, entry, placement)?),
+        Err(error) if is_unique_violation(&error) => match clashing_name(transaction, placement, &key)? {
+            Some(other) => Err(confusable(entry, other)),
+            None => Err(error.into()),
+        },
         Err(error) => Err(error.into()),
     }
 }
 
-fn is_skeleton_clash(error: &Error) -> bool {
+fn is_unique_violation(error: &Error) -> bool {
     matches!(
         error,
-        Error::SqliteFailure(failure, Some(message))
-            if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE
-                && message.ends_with("entry.name_skeleton")
+        Error::SqliteFailure(failure, _) if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE
     )
 }
 
-fn confusable(
+fn clashing_name(
     transaction: &Transaction<'_>,
-    entry: &NewEntry,
     placement: Placement,
-) -> Result<BankError, BankError> {
-    let other: String = transaction.query_row(
-        "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
-        params![placement.collection_id, skeleton_of(entry.name.as_str())],
-        |row| row.get(0),
-    )?;
-    Ok(BankError::Confusable {
+    key: &str,
+) -> Result<Option<String>, BankError> {
+    Ok(transaction
+        .query_row(
+            "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
+            params![placement.collection_id, key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn confusable(entry: &NewEntry, other: String) -> BankError {
+    BankError::Confusable {
         project: entry.project.clone(),
         collection: entry.collection.clone(),
         name: entry.name.clone(),
         other,
-    })
+    }
 }
 
 fn insert_generation(
