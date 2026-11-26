@@ -55,7 +55,7 @@ budget too, and a write whose body no longer fits answers the same 503.
 
 The budget bounds the bytes charged, not the memory the process holds. Measured
 on a release build on Linux (glibc), 256 connections each sending a 0.8 MiB image
-at once (204.8 MiB sent) peaked at 190 to 255 MiB resident (VmHWM), against 325
+at once (204.8 MiB sent) peaked at 240 to 254 MiB resident (VmHWM), against 324
 to 331 MiB before the body was copied once into an exact-size buffer. Repeated
 bursts on the default allocator did not return memory: after four bursts the
 server reached 603 MiB peak and 491 MiB resident. With `MALLOC_ARENA_MAX=1` the
