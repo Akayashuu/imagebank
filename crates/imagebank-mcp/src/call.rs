@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, CollectionSummary, Cursor, DEFAULT_PAGE, EntryId, EntryName,
-    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
+    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, SearchQuery, Slug, Status,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,7 @@ pub(crate) enum ToolError {
     #[error(transparent)]
     Bank(#[from] BankError),
     #[error("the arguments do not fit the tool")]
-    Arguments(#[source] serde_json::Error),
+    Arguments,
     #[error("this tool has no argument of that name")]
     Unexpected,
     #[error("this server has no tool of that name")]
@@ -196,14 +196,14 @@ fn call_json(
 
 pub(crate) fn failure(error: &ToolError) -> Value {
     json!({
-        "content": [{"type": "text", "text": Report(error).to_string()}],
+        "content": [{"type": "text", "text": error.to_string()}],
         "isError": true
     })
 }
 
 fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
     let arguments = if arguments.is_null() { json!({}) } else { arguments };
-    serde_json::from_value(arguments).map_err(ToolError::Arguments)
+    serde_json::from_value(arguments).map_err(|_malformed| ToolError::Arguments)
 }
 
 fn text(value: &impl Serialize) -> Value {

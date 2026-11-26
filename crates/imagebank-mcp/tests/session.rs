@@ -347,3 +347,24 @@ fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
     assert!(message.contains("not a search cursor"), "{message}");
     assert_ne!(forged["result"]["isError"], true);
 }
+
+#[test]
+fn serde_text_never_reaches_the_client() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = "markervalue";
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_search", &json!({marker: 1})),
+            call(2, "bank_search", &json!({"limit": marker})),
+            json!(marker),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": marker}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": 5}}),
+        ],
+    );
+    for reply in &replies {
+        let text = reply.to_string();
+        assert!(!text.contains(marker), "{text}");
+        assert!(text.len() < 200, "{} bytes: {text}", text.len());
+    }
+}
