@@ -1,6 +1,7 @@
 //! Importing generation batches end to end against a real directory.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 
 use imagebank_core::{ImportOptions, SearchQuery};
 
@@ -280,4 +281,56 @@ fn an_image_at_the_root_next_to_batch_folders_is_a_failure_not_silently_skipped(
         "{:?}",
         report.failures
     );
+}
+
+#[test]
+fn a_link_in_the_import_is_listed_as_a_failure_and_never_followed() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    let outside = directory.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("secret.png"), png(8, 8, 21)).unwrap();
+    let sources = incoming.join("2026-11-21-octopus-pet/sources");
+    let linked_file = sources.join("linked.png");
+    let linked_folder = sources.join("linked_folder");
+    symlink(outside.join("secret.png"), &linked_file).unwrap();
+    symlink(&outside, &linked_folder).unwrap();
+    for dry_run in [true, false] {
+        let report = bank
+            .import(&incoming, &import_options(dry_run), &owner())
+            .unwrap();
+        for link in [&linked_file, &linked_folder] {
+            assert!(
+                report.failures.iter().any(|failure| &failure.path == link),
+                "dry_run={dry_run}: {:?}",
+                report.failures
+            );
+        }
+        assert_eq!(report.added, 3, "dry_run={dry_run}");
+    }
+}
+
+#[test]
+fn a_batch_folder_that_links_outside_the_root_is_not_imported() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    fs::create_dir_all(&incoming).unwrap();
+    let outside = directory.path().join("outside/batch-x");
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("owned.png"), png(8, 8, 31)).unwrap();
+    let linked = incoming.join("linkdir");
+    symlink(&outside, &linked).unwrap();
+    for dry_run in [true, false] {
+        let report = bank
+            .import(&incoming, &import_options(dry_run), &owner())
+            .unwrap();
+        assert!(
+            report.failures.iter().any(|failure| failure.path == linked),
+            "dry_run={dry_run}: {:?}",
+            report.failures
+        );
+        assert_eq!(report.added, 0, "dry_run={dry_run}");
+        assert_eq!(report.collections, 0, "dry_run={dry_run}");
+    }
 }

@@ -101,6 +101,13 @@ name cannot hold, or is not valid UTF-8 is listed in `failures` and left
 out; the rest of its batch goes on. A batch folder whose name is not valid
 UTF-8 is listed in `failures` the same way.
 
+A symbolic link anywhere under the import root, to a file or to a folder, is
+never followed. Each one is listed in `failures` with the reason "a link is
+not followed", and the rest of the import goes on. A batch folder that is a
+link is listed and not imported, even when it points inside the root or
+outside it. A batch whose `manifest.json` is a link is left out, and the link
+is listed. Dry run lists them too.
+
 ## Report
 
 The import answers with the number of collections seen, images added,

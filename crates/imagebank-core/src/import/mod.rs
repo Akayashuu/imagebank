@@ -18,6 +18,7 @@ use crate::image::ImageFormat;
 use crate::name::{Actor, EntryName, InvalidName, NameKind, Slug};
 
 const MANIFEST_FILE: &str = "manifest.json";
+const LINK_NOT_FOLLOWED: &str = "a link is not followed, replace it with the file or folder it points to";
 
 /// What an import does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -113,6 +114,9 @@ impl Bank {
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let manifest_path = batch.directory.join(MANIFEST_FILE);
+        if manifest_path.is_symlink() {
+            return Ok(());
+        }
         let manifest = match Manifest::load(&manifest_path) {
             Ok(manifest) => manifest,
             Err(error) => {
@@ -193,15 +197,26 @@ fn discover(root: &Path) -> Result<Discovery, BankError> {
         batches: Vec::new(),
         failures: Vec::new(),
     };
-    if root.join(MANIFEST_FILE).is_file() {
-        push_batch(&mut found, root)?;
+    for path in linked_entries(root) {
+        found.failures.push(ImportFailure {
+            path,
+            reason: LINK_NOT_FOLLOWED.to_owned(),
+        });
+    }
+    let canonical = root
+        .canonicalize()
+        .map_err(BankError::io(FileAction::List, root))?;
+    if canonical.join(MANIFEST_FILE).is_file() {
+        push_batch(&mut found, &canonical)?;
         return Ok(found);
     }
     let listing = fs::read_dir(root).map_err(BankError::io(FileAction::List, root))?;
     let mut directories = Vec::new();
     for entry in listing {
-        let path = entry.map_err(BankError::io(FileAction::List, root))?.path();
-        if path.is_dir() && holds_images(&path) {
+        let entry = entry.map_err(BankError::io(FileAction::List, root))?;
+        let kind = entry.file_type().map_err(BankError::io(FileAction::List, root))?;
+        let path = entry.path();
+        if kind.is_dir() && holds_images(&path) {
             directories.push(path);
         }
     }
@@ -215,7 +230,7 @@ fn discover(root: &Path) -> Result<Discovery, BankError> {
         }
     }
     if directories.is_empty() && holds_images(root) {
-        directories.push(root.to_owned());
+        directories.push(canonical);
     }
     for directory in &directories {
         push_batch(&mut found, directory)?;
@@ -236,16 +251,13 @@ fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> 
 }
 
 fn batch_of(directory: &Path) -> Result<Batch, BankError> {
-    let canonical = directory
-        .canonicalize()
-        .map_err(BankError::io(FileAction::Read, directory))?;
-    let folder_name = canonical
+    let folder_name = directory
         .file_name()
         .and_then(OsStr::to_str)
         .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
     Ok(Batch {
         collection: Slug::normalize(folder_name)?,
-        directory: canonical,
+        directory: directory.to_owned(),
     })
 }
 
@@ -256,6 +268,16 @@ fn image_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_file())
         .filter(|entry| ImageFormat::has_image_extension(&entry.file_name().to_string_lossy()))
+        .map(walkdir::DirEntry::into_path)
+}
+
+fn linked_entries(root: &Path) -> impl Iterator<Item = PathBuf> {
+    WalkDir::new(root)
+        .min_depth(1)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(walkdir::DirEntry::path_is_symlink)
         .map(walkdir::DirEntry::into_path)
 }
 
