@@ -168,3 +168,33 @@ fn an_options_file_that_is_missing_exits_74() {
     let added = add_with(&data, &image, &["--options-file", missing.to_str().unwrap()], b"");
     assert_eq!(added.status.code(), Some(74));
 }
+
+fn search_with_tags(data: &TempDir, count: usize) -> Output {
+    let tags: Vec<String> = (0..count).map(|index| format!("tag-{index}")).collect();
+    let mut arguments = vec!["search", "--limit", "1"];
+    for tag in &tags {
+        arguments.push("--tag");
+        arguments.push(tag);
+    }
+    imagebank(data, &arguments)
+}
+
+#[test]
+fn a_search_with_tags_at_the_cap_runs() {
+    let data = tempfile::tempdir().unwrap();
+    let output = search_with_tags(&data, 64);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
+    let data = tempfile::tempdir().unwrap();
+    let output = search_with_tags(&data, 65);
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("at most 64 tags"), "{stderr}");
+}

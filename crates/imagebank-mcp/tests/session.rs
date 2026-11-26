@@ -280,3 +280,36 @@ fn an_agent_add_keeps_no_generation_secret_and_counts_what_it_dropped() {
     assert_eq!(added["redaction"]["dropped"], 1);
     assert_eq!(added["redaction"]["redacted"], 1);
 }
+
+fn search_tags(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("tag-{index}")).collect()
+}
+
+#[test]
+fn a_search_with_tags_at_the_cap_is_answered() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"tags": search_tags(64)}))],
+    );
+    let [searched] = replies.as_slice() else {
+        panic!("one reply expected");
+    };
+    assert_ne!(searched["result"]["isError"], true);
+    assert_eq!(text_of(searched)["total"], 0);
+}
+
+#[test]
+fn a_search_with_one_tag_over_the_cap_is_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"tags": search_tags(65)}))],
+    );
+    let [refused] = replies.as_slice() else {
+        panic!("one reply expected");
+    };
+    assert_eq!(refused["result"]["isError"], true);
+    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("at most 64 tags"), "{message}");
+}

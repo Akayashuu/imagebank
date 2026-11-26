@@ -2,6 +2,7 @@
 
 mod deadline;
 mod images;
+mod search_limits;
 mod support;
 
 use support::*;

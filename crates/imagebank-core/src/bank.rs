@@ -15,7 +15,9 @@ use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
-use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
+use crate::listing::{
+    CollectionSummary, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
+};
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
 use crate::secrets::Redaction;
@@ -272,7 +274,8 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::Input`] when the page size is out of range or a
+    /// Returns [`BankError::Input`] when the page size is out of range, when
+    /// more than [`MAX_FILTER_VALUES`] statuses or tags are given, or when a
     /// collection is given without its project, and [`BankError::NotFound`]
     /// when the project, or the collection in it, does not exist.
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
@@ -283,6 +286,7 @@ impl Bank {
             }
             .into());
         }
+        check_filter_counts(query)?;
         if query.collection.is_some() && query.project.is_none() {
             return Err(InvalidInput::CollectionWithoutProject.into());
         }
@@ -423,4 +427,17 @@ impl Bank {
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
     }
+}
+
+fn check_filter_counts(query: &SearchQuery) -> Result<(), InvalidInput> {
+    for (what, count) in [("statuses", query.statuses.len()), ("tags", query.tags.len())] {
+        if count > MAX_FILTER_VALUES {
+            return Err(InvalidInput::TooManyFilters {
+                what,
+                count,
+                max: MAX_FILTER_VALUES,
+            });
+        }
+    }
+    Ok(())
 }

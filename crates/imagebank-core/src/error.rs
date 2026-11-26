@@ -193,6 +193,16 @@ pub enum InvalidInput {
         /// The largest page.
         max: u32,
     },
+    /// More statuses or tags in one search than the bank takes.
+    #[error("a search takes at most {max} {what}, not {count}")]
+    TooManyFilters {
+        /// Which filter, `statuses` or `tags`.
+        what: &'static str,
+        /// How many were given.
+        count: usize,
+        /// The most that are taken.
+        max: usize,
+    },
     /// A collection filter without its project.
     #[error("filtering on a collection needs its project too")]
     CollectionWithoutProject,

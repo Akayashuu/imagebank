@@ -48,7 +48,8 @@ pub use image::{
 };
 pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
-    CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
+    CollectionSummary, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage,
+    SearchQuery,
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;
