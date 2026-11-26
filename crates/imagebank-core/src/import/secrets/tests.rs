@@ -320,6 +320,13 @@ fn tag_characters_inside_a_secret_key_are_ignored() {
 }
 
 #[test]
+fn a_spacing_mark_after_a_secret_key_is_a_separator() {
+    assert_keyed_secret_redacted("apikey\u{1d280}LEAKG5D", "LEAKG5D");
+    assert_keyed_secret_redacted("password\u{1ce1}LEAKG5E", "LEAKG5E");
+    assert_keyed_secret_redacted("apikey\u{11838}LEAKG5F", "LEAKG5F");
+}
+
+#[test]
 fn a_no_break_space_before_the_separator_is_ignored() {
     assert_keyed_secret_redacted("password\u{a0}=LEAKG2H", "LEAKG2H");
 }

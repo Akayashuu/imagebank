@@ -1,7 +1,6 @@
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, VariationSelector};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
-use unicode_normalization::char::is_combining_mark;
 
 use crate::confusables::skeleton_of;
 
@@ -95,7 +94,6 @@ fn is_ignorable(character: char) -> bool {
             CodePointMapData::<GeneralCategory>::new().get(character),
             GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
         )
-        || is_combining_mark(character)
 }
 
 fn names_a_secret(key: &str) -> bool {
