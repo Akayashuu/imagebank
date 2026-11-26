@@ -17,18 +17,21 @@ directly.
 
 ## Quality chain
 
-`./check.sh` runs what the pre-push hook runs (`.githooks/pre-push`, enabled
-with `git config core.hooksPath .githooks`). There is no hosted CI: the hook
-is the only gate, by decision. The hook also runs `cargo deny --locked check`
-and `cargo machete` after `./check.sh`:
+`./check.sh all` runs the quality chain below, and each step is also a named
+subcommand (`fmt`, `clippy`, `test`, `doc`, `rules`, `deny`, `machete`).
+`.github/workflows/ci.yml` runs one job per subcommand on every pull request
+and on every push to `main`. The pre-push hook (`.githooks/pre-push`, enabled
+with `git config core.hooksPath .githooks`) runs `./check.sh all` locally.
 
 1. `cargo fmt --all --check`
 2. `cargo clippy --locked --workspace --all-targets -- -D warnings`
 3. `cargo test --locked --workspace`
 4. `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`
 5. no file over 500 lines, no plain `//` comment (`scripts/plain-comments.pl`, which does not track multi-line strings or block comments), no `#[allow]`, no en or em dash
+6. `cargo deny --locked check`
+7. `cargo machete`
 
 The hook runs on every push, branch deletions included, and is per clone.
-`git push --no-verify` skips it. `check.sh` runs its build and tests under
-`systemd-run --user` (the memory cap), so a host without a user systemd session
-refuses the push.
+`git push --no-verify` skips it. The cargo checks run under `systemd-run --user`
+with a 6 GB memory cap. If the cap cannot be set up, `check.sh` exits instead of
+running uncapped; the README names the two opt-outs.
