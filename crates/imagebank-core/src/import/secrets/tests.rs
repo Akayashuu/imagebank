@@ -359,3 +359,51 @@ fn authorization_headers_with_any_scheme_are_redacted() {
         assert_eq!(dropped, ["note"]);
     }
 }
+
+const SHA256_HEX: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const AWS_STYLE_BASE64: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+
+#[test]
+fn an_opaque_hex_digest_is_redacted_under_an_innocent_key() {
+    let (clean, dropped) = stripped(&json!({ "config": SHA256_HEX }));
+    assert_eq!(clean, json!({ "config": "[redacted]" }));
+    assert_eq!(dropped, ["config"]);
+}
+
+#[test]
+fn an_opaque_base64_value_is_redacted_under_an_innocent_key() {
+    let (clean, dropped) = stripped(&json!({ "config": AWS_STYLE_BASE64 }));
+    assert_eq!(clean, json!({ "config": "[redacted]" }));
+    assert_eq!(dropped, ["config"]);
+}
+
+#[test]
+fn a_bearer_value_without_any_digit_is_redacted_whole() {
+    let (clean, dropped) = stripped(&json!({ "bearerx": "Bearer LEAK-NODIGITabcdefghijk" }));
+    assert!(!clean.to_string().contains("NODIGIT"), "{clean}");
+    assert_eq!(dropped, ["bearerx"]);
+}
+
+#[test]
+fn an_opaque_value_under_a_counter_key_keeps_its_numeric_string() {
+    let digits = "1".repeat(40);
+    let (clean, dropped) = stripped(&json!({ "maxtokens": digits }));
+    assert_eq!(clean, json!({ "maxtokens": "1".repeat(40) }));
+    assert_eq!(dropped, Vec::<String>::new());
+}
+
+#[test]
+fn words_and_short_identifiers_are_not_opaque_tokens() {
+    let untouched = [
+        "internationalization",
+        "Zq8LmPw7RtYv9BnKx3Hd",
+        "a bearer carrying a sword across the hall",
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "abcdefabcdefabcdefabcdefabcdefab-x",
+    ];
+    for text in untouched {
+        let (clean, dropped) = stripped(&json!({ "name": text }));
+        assert_eq!(clean, json!({ "name": text }), "{text} was changed");
+        assert!(dropped.is_empty(), "{text} was dropped");
+    }
+}

@@ -58,6 +58,7 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         r"(?i)(authorization\s*:\s*bearer)\s+[A-Za-z0-9._~+/=-]{6,}",
         "$1 [redacted]",
     ),
+    (r"(?i)^(bearer[ \t]+)[A-Za-z0-9._~+/=-]{16,}$", "$1[redacted]"),
     (
         r"(?i)(\bbearer)\s+[A-Za-z0-9._~+/=-]{4,}[0-9][A-Za-z0-9._~+/=-]{4,}",
         "$1 [redacted]",
@@ -163,7 +164,7 @@ pub(super) fn strip_object(object: &mut Map<String, Value>, dropped: &mut Vec<St
 
 /// Redacts the credential shapes in a text field such as a prompt, recording its key when it changes.
 pub(super) fn scrub_text(text: &str, key: &str, dropped: &mut Vec<String>) -> String {
-    match redact(text) {
+    match redact(text, key) {
         Some(clean) => {
             dropped.push(key.to_owned());
             clean
@@ -205,7 +206,7 @@ fn holds_text(value: &Value) -> bool {
 fn strip_value(value: &mut Value, key: &str, dropped: &mut Vec<String>) {
     match value {
         Value::String(text) => {
-            if let Some(clean) = redact(text) {
+            if let Some(clean) = redact(text, key) {
                 *text = clean;
                 dropped.push(key.to_owned());
             }
@@ -220,12 +221,38 @@ fn strip_value(value: &mut Value, key: &str, dropped: &mut Vec<String>) {
     }
 }
 
-fn redact(text: &str) -> Option<String> {
-    let mut clean = text.to_owned();
+fn redact(text: &str, key: &str) -> Option<String> {
+    let mut clean = if is_opaque_value(text) && !is_counter_key(key) {
+        REDACTED.to_owned()
+    } else {
+        text.to_owned()
+    };
     for (pattern, replacement) in CREDENTIAL_PATTERNS.iter() {
         clean = pattern.replace_all(&clean, *replacement).into_owned();
     }
     (clean != text).then_some(clean)
+}
+
+fn is_counter_key(key: &str) -> bool {
+    HARMLESS_KEYS.contains(&fold(key).as_str())
+}
+
+fn is_opaque_value(text: &str) -> bool {
+    is_hex_digest(text) || is_base64_blob(text)
+}
+
+fn is_hex_digest(text: &str) -> bool {
+    text.len() >= 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn is_base64_blob(text: &str) -> bool {
+    text.len() >= 24
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'=' | b'-' | b'_'))
+        && text.bytes().any(|byte| byte.is_ascii_lowercase())
+        && text.bytes().any(|byte| byte.is_ascii_uppercase())
+        && text.bytes().any(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]

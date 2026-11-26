@@ -121,9 +121,19 @@ A match is redacted and the key is recorded as holding a credential:
   and loses the rest of its value, when the first token after the scheme has
   at least 8 characters;
 - a bearer token keeps its word and loses its value: an `Authorization:
-  Bearer` header always, and a bare `Bearer` only when the value is at least
-  nine characters long and holds a digit, so prose such as "a bearer carrying
-  a sword" is left alone;
+  Bearer` header always; a bare `Bearer` followed by one space-free value of
+  at least 16 characters is redacted whole, even without a digit
+  (`Bearer LEAK-NODIGITabcdefghijk`); a bare `Bearer` followed by a value of at
+  least nine characters that holds a digit is redacted too. Prose such as
+  "a bearer carrying a sword" is left alone;
+- a whole string value that is an opaque token is replaced, whatever its key:
+  a hex digest of 32 or more characters, or a base64 or base64url blob of 24 or
+  more characters with no space, a lowercase letter, an uppercase letter and a
+  digit (`9f86d081...`, `wJalrXUtnFEMI/K7MDENG/...`). The counter keys listed
+  above are exempt, so their numeric strings are kept. Accepted consequence: a
+  manifest field holding a sha256 hex digest, or an all-digit identifier of 32
+  characters or more, is redacted under any other key, and an opaque value of
+  fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word and
