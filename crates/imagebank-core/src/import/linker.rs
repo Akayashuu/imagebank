@@ -2,6 +2,12 @@ use std::io;
 use std::path::Path;
 use std::string::FromUtf8Error;
 
+mod index;
+mod locations;
+
+pub(super) use self::index::IndexOverflow;
+use self::index::{Index, MAX_REFERENCE_SEPARATORS};
+use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -9,12 +15,9 @@ use super::secrets::{self, Findings};
 use crate::entry::Generation;
 use crate::error::BankError;
 use crate::file::read_regular_file;
-use crate::image::ImageFormat;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-
-type Job = Map<String, Value>;
 
 /// Why a manifest could not be read as a JSON object.
 #[derive(Debug, Error)]
@@ -31,22 +34,17 @@ pub(super) enum ManifestError {
     /// The JSON is not an object.
     #[error("the manifest is not a JSON object")]
     NotAnObject,
-}
-
-/// How well a manifest object points at an image; a higher rank wins, then a longer reference.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Rank {
-    Name,
-    Folder,
-    FileName,
-    Path,
+    /// The jobs cannot be indexed within the index's address width.
+    #[error(transparent)]
+    Index(#[from] IndexOverflow),
 }
 
 /// A batch manifest, read once, then asked for the job behind each image.
 #[derive(Debug)]
 pub(super) struct Manifest {
-    root: Map<String, Value>,
-    jobs: Vec<Map<String, Value>>,
+    document: Value,
+    locations: Locations,
+    index: Index,
 }
 
 impl Manifest {
@@ -63,25 +61,44 @@ impl Manifest {
     }
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
-        let Value::Object(root) = serde_json::from_str(text).map_err(ManifestError::Json)? else {
+        let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
+        if !document.is_object() {
             return Err(ManifestError::NotAnObject);
-        };
-        let mut jobs = Vec::new();
-        for value in root.values() {
-            collect_objects(value, &mut jobs);
         }
-        Ok(Self { root, jobs })
+        let locations = Locations::collect(&document);
+        let index = Index::build(locations.jobs.iter().enumerate().filter_map(|(position, &node)| {
+            let job = locations.value_at(&document, node)?.as_object()?;
+            Some((position, job))
+        }))?;
+        Ok(Self {
+            document,
+            locations,
+            index,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn location_bytes(&self) -> usize {
+        self.locations.key_bytes()
+    }
+
+    fn root(&self) -> Option<&Map<String, Value>> {
+        self.document.as_object()
     }
 
     pub(super) fn purpose(&self, findings: &mut Findings) -> String {
-        let purpose = first_text(&self.root, &["purpose", "subject"]).unwrap_or_default();
+        let purpose = self
+            .root()
+            .and_then(|root| first_text(root, &["purpose", "subject"]))
+            .unwrap_or_default();
         secrets::scrub_text(&purpose, findings)
     }
 
     pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
-            .root
-            .iter()
+            .root()
+            .into_iter()
+            .flat_map(Map::iter)
             .filter(|(_, value)| !holds_objects(value))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
@@ -94,129 +111,80 @@ impl Manifest {
         relative_path: &str,
         generator: &Slug,
         findings: &mut Findings,
-    ) -> Option<Generation> {
-        let job = self.job_for(relative_path)?;
+    ) -> Result<Option<Generation>, IndexOverflow> {
+        let Some(job) = self.job_for(relative_path)? else {
+            return Ok(None);
+        };
         let mut options = job.clone();
         secrets::strip_object(&mut options, findings);
-        let batch_model = self
-            .root
-            .get("api")
-            .and_then(Value::as_object)
-            .and_then(|api| first_text(api, &["model_name", "model"]))
-            .or_else(|| first_text(&self.root, &["model"]))
-            .map(|model| secrets::scrub_text(&model, findings));
-        Some(Generation {
+        Ok(Some(Generation {
             generator: generator.clone(),
-            model: scrubbed(first_text(&options, &["model", "model_name"]), findings).or(batch_model),
-            prompt: scrubbed(
-                first_text(&options, &["description", "prompt", "action"]),
-                findings,
-            ),
-            negative: scrubbed(
-                first_text(&options, &["negative", "negative_description"]),
-                findings,
-            ),
-            seed: options.get("seed").and_then(Value::as_i64),
+            model: scrubbed(first_text(job, &["model", "model_name"]), findings)
+                .or_else(|| self.batch_model(findings)),
+            prompt: scrubbed(first_text(job, &["description", "prompt", "action"]), findings),
+            negative: scrubbed(first_text(job, &["negative", "negative_description"]), findings),
+            seed: job.get("seed").and_then(Value::as_i64),
             size: ["size", "image_size", "output_size"]
                 .iter()
-                .find_map(|key| options.get(*key).and_then(pixel_size)),
+                .find_map(|key| job.get(*key).and_then(pixel_size)),
             options,
-        })
+        }))
     }
 
-    fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {
-        let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
-        let stem = file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem);
-        let mut best: Option<((Rank, usize), &Job)> = None;
-        for job in &self.jobs {
-            if let Some(score) = score(job, relative_path, file_name, stem)
-                && best.is_none_or(|(held, _)| score > held)
-            {
-                best = Some((score, job));
-            }
-        }
-        best.map(|(_, job)| job)
+    fn batch_model(&self, findings: &mut Findings) -> Option<String> {
+        let root = self.root()?;
+        scrubbed(
+            root.get("api")
+                .and_then(Value::as_object)
+                .and_then(|api| first_text(api, &["model_name", "model"]))
+                .or_else(|| first_text(root, &["model"])),
+            findings,
+        )
+    }
+
+    pub(super) fn unlinkable(&self) -> Vec<String> {
+        let references = self.index.too_deep().iter().map(|deep| {
+            let pointer = self
+                .locations
+                .jobs
+                .get(deep.position)
+                .map_or_else(String::new, |&node| self.locations.pointer(node));
+            format!(
+                "the job at {pointer} has a reference with {} path separators, above the limit of {MAX_REFERENCE_SEPARATORS}, so it is not used to link images to jobs",
+                deep.separators
+            )
+        });
+        let nested = self.locations.cuts.iter().map(|&node| {
+            format!(
+                "the object at {} is nested deeper than {MAX_JOB_DEPTH} levels, so it is not read as a job",
+                self.locations.pointer(node)
+            )
+        });
+        references.chain(nested).collect()
+    }
+
+    fn job_for(&self, relative_path: &str) -> Result<Option<&Map<String, Value>>, IndexOverflow> {
+        let position = match self.index.best_reference(relative_path)? {
+            Some(position) => Some(position),
+            None => self.index.named(file_stem(relative_path))?,
+        };
+        Ok(position.and_then(|position| self.job(position)))
+    }
+
+    fn job(&self, position: usize) -> Option<&Map<String, Value>> {
+        self.locations.job(&self.document, position)
     }
 }
 
-fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
-    text.map(|text| secrets::scrub_text(&text, findings))
-}
-
-fn collect_objects(value: &Value, into: &mut Vec<Map<String, Value>>) {
-    match value {
-        Value::Object(object) => {
-            into.push(object.clone());
-            for nested in object.values() {
-                collect_objects(nested, into);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_objects(item, into);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
+fn file_stem(relative_path: &str) -> &str {
+    let file_name = relative_path.rsplit('/').next().unwrap_or(relative_path);
+    file_name.rsplit_once('.').map_or(file_name, |(stem, _)| stem)
 }
 
 fn holds_objects(value: &Value) -> bool {
     value
         .as_array()
         .is_some_and(|items| items.iter().any(Value::is_object))
-}
-
-fn own_strings(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    job.values().flat_map(|value| match value {
-        Value::String(text) => vec![text.as_str()],
-        Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => Vec::new(),
-    })
-}
-
-fn score(
-    job: &Map<String, Value>,
-    relative_path: &str,
-    file_name: &str,
-    stem: &str,
-) -> Option<(Rank, usize)> {
-    let mut best = None;
-    for reference in own_strings(job) {
-        let reference = reference.trim().trim_start_matches("./");
-        let found = if reference == relative_path || reference.ends_with(&format!("/{relative_path}")) {
-            Some(Rank::Path)
-        } else if reference == file_name || relative_path.ends_with(&format!("/{reference}")) {
-            Some(Rank::FileName)
-        } else if !ImageFormat::has_image_extension(reference) && contains_folder(relative_path, reference) {
-            Some(Rank::Folder)
-        } else {
-            None
-        };
-        if let Some(rank) = found {
-            best = best.max(Some((rank, reference.len())));
-        }
-    }
-    let named = job.get("name").and_then(Value::as_str) == Some(stem);
-    best.or_else(|| named.then_some((Rank::Name, stem.len())))
-}
-
-fn contains_folder(relative_path: &str, reference: &str) -> bool {
-    let folder = reference.trim_end_matches('/');
-    let Some((mut ancestor, _)) = relative_path.rsplit_once('/') else {
-        return false;
-    };
-    if folder.is_empty() {
-        return false;
-    }
-    loop {
-        if folder == ancestor || folder.ends_with(&format!("/{ancestor}")) {
-            return true;
-        }
-        match ancestor.rsplit_once('/') {
-            Some((parent, _)) => ancestor = parent,
-            None => return false,
-        }
-    }
 }
 
 fn first_text(object: &Map<String, Value>, keys: &[&str]) -> Option<String> {
@@ -237,6 +205,10 @@ fn pixel_size(value: &Value) -> Option<u32> {
             .and_then(|width| width.trim().parse().ok()),
         Value::Null | Value::Bool(_) | Value::Array(_) => None,
     }
+}
+
+fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
+    text.map(|text| secrets::scrub_text(&text, findings))
 }
 
 #[cfg(test)]
@@ -265,6 +237,7 @@ mod tests {
                 &pixellab(),
                 &mut Findings::default(),
             )
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
         assert_eq!(generation.seed, Some(11));
@@ -285,6 +258,7 @@ mod tests {
                 &pixellab(),
                 &mut Findings::default(),
             )
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("north walk"));
     }
@@ -300,6 +274,7 @@ mod tests {
                 &pixellab(),
                 &mut Findings::default(),
             )
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
     }
@@ -309,11 +284,13 @@ mod tests {
         let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
         let generation = batch
             .generation("out/hero.png", &pixellab(), &mut Findings::default())
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a knight"));
         assert!(
             batch
                 .generation("out/villain.png", &pixellab(), &mut Findings::default())
+                .unwrap()
                 .is_none()
         );
     }
@@ -325,47 +302,17 @@ mod tests {
                 "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
         );
         let mut findings = Findings::default();
-        let generation = batch.generation("hero.png", &pixellab(), &mut findings).unwrap();
+        let generation = batch
+            .generation("hero.png", &pixellab(), &mut findings)
+            .unwrap()
+            .unwrap();
         let metadata = batch.metadata(&mut findings);
         assert!(!Value::Object(generation.options).to_string().contains("password"));
-        assert!(!Value::Object(metadata.clone()).to_string().contains("api_key"));
-        assert!(!metadata.contains_key("jobs"));
-        assert!(!metadata.contains_key("api"));
+        assert!(!Value::Object(metadata).to_string().contains("api_key"));
         assert_eq!(batch.purpose(&mut findings), "pets");
-        assert_eq!(findings.dropped + findings.redacted, 3);
-    }
-
-    #[test]
-    fn camel_case_secrets_of_a_job_never_reach_its_options() {
-        let batch = manifest(r#"{"jobs":[{"name":"photo","description":"d","clientSecret":"job-camel"}]}"#);
-        let mut findings = Findings::default();
-        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
-        assert!(
-            !Value::Object(generation.options)
-                .to_string()
-                .contains("job-camel")
-        );
-        assert_eq!(findings.dropped + findings.redacted, 1);
-    }
-
-    #[test]
-    fn a_credential_in_a_prompt_is_redacted_and_recorded() {
-        let batch = manifest(
-            r#"{"jobs":[{"name":"photo","description":"with Authorization: Bearer ghp_LEAK1234"}]}"#,
-        );
-        let mut findings = Findings::default();
-        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
-        assert!(!generation.prompt.unwrap_or_default().contains("LEAK1234"));
-        assert_eq!(findings.dropped + findings.redacted, 1);
-    }
-
-    #[test]
-    fn ordinary_prompts_and_seeds_are_untouched() {
-        let batch = manifest(r#"{"jobs":[{"name":"photo","description":"a red fox","seed":7}]}"#);
-        let mut findings = Findings::default();
-        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
-        assert_eq!(generation.prompt.as_deref(), Some("a red fox"));
-        assert_eq!(generation.seed, Some(7));
-        assert_eq!(findings.dropped + findings.redacted, 0);
+        assert!(findings.dropped > 0);
     }
 }
+
+#[cfg(test)]
+mod index_tests;

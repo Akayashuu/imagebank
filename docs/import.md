@@ -112,6 +112,18 @@ inside the manifest and keeps the best match, the highest rank first:
 
 Between two objects of the same rank, the longer matching string wins.
 
+A string with more than 32 `/` separators is not used by steps 1 and 2: the
+importer would otherwise index every one of its suffixes. Such a string is
+listed in `failures` with the job it belongs to, and the images it would have
+matched fall back to step 3.
+
+Jobs are read at most 16 levels deep, counting objects and arrays from the
+top of the manifest. An object nested deeper is not a job and is never matched;
+it is listed in `failures` with its JSON pointer, and the images it would have
+matched fall back to the other objects. Each job keeps only its own key or
+position and a link to its parent, so the memory held for the jobs grows with
+the manifest, not with its depth times its key lengths.
+
 From the matched job it fills the generation columns with the first field
 present among:
 
@@ -260,6 +272,15 @@ with the reason "a link is not followed", and the rest of the import goes on. A 
 link is listed and not imported, even when it points inside the root or
 outside it. A batch whose `manifest.json` is a link is left out, and the link
 is listed. Dry run lists them too.
+
+## Chunks
+
+Images are written in chunks of up to 256 images or 64 MiB. The byte cap is
+checked after each file, so a chunk closes after the file that crosses 64 MiB
+and may hold up to one file more (at most 32 MiB). A file that is not
+a readable image is listed in `failures` and is in no chunk, so it never
+stops a chunk. A chunk that fails to commit stops the import with that error;
+the chunks before it stay, and importing again skips them.
 
 A manifest must be a regular file of at most 16 MiB (16777216 bytes) holding
 UTF-8 text. A pipe, a device or a larger file is refused with its path and the

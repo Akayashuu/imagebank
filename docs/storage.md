@@ -40,6 +40,20 @@ The directory is created with mode `0700` on first use.
   PNG chunk checksums are not verified.
   A file the bank reads must be a regular file: a device, a pipe or a folder
   is refused, and a file over the limit is refused without being read whole.
+- An import writes its images in chunks of 256 images or 64 MiB, whichever is
+  reached first. The cap is checked after each file, so a chunk closes after
+  the file that crosses 64 MiB and can hold up to one file more than the cap
+  (at most 32 MiB). For a chunk, every blob is written and synced, the shard
+  directories that gained a file are synced, the blob root is synced too
+  when the chunk created a shard directory, and only then is one transaction
+  committed for the chunk's rows. A catalog row therefore never refers to a
+  blob that is not yet on disk. A chunk that fails to commit stops the import:
+  the chunks before it stay committed, and importing again skips them.
+- Measured on this machine (release build, one run per size for 10,000 images,
+  three runs for 500): 10,000 images took 305 s before the chunked import and
+  27 s after; 500 images took 6.8 to 13.8 s before and 3.4 to 3.6 s after.
+  Peak resident memory was 85 MB on the large files, because a chunk is written
+  and released before the next one is read.
 - The index (`imagebank.db`, with its `-wal` and `-shm` files) and `gc.lock`
   are created mode 0600, and a wider file found on open is tightened to 0600.
   The data directory's own mode is left as it is.
@@ -48,8 +62,8 @@ The directory is created with mode `0700` on first use.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed.
 - A file `gc.lock` in the data directory, created when the bank opens,
-  serialises collection against writes. Each add holds a shared lock from
-  the blob write until its catalog row is committed. `gc` holds the exclusive
+  serialises collection against writes. Each add, and each chunk of an import,
+  holds a shared lock from the blob write until its catalog rows are committed. `gc` holds the exclusive
   lock for its whole run, including the read of the referenced hashes, so an
   add in flight is never swept and a blob written by an add is never removed
   before its row exists. The lock is an advisory `flock`, released when the
@@ -78,6 +92,11 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
+The entries are read in one ordered query, not page by page: the export keeps
+the newest-first order of the listing and needs no `OFFSET`, whose cost grew
+with each page. Measured on 100,000 entries (release build, three runs each): a
+full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
+
 ## SQLite
 
 - Bundled SQLite through `rusqlite`, so the binary needs no system library.
@@ -89,9 +108,22 @@ umask applies), not `0700`: only the exported folder is private.
   database stays consistent. A dropped row leaves its blob unreferenced, which
   `gc` removes after an hour.
 - Every write is one `BEGIN IMMEDIATE` transaction, so the write lock is
-  taken at the start and a transaction never fails halfway on a lock.
+  taken at the start and a transaction never fails halfway on a lock. An
+  import commits one transaction per chunk, not one per image.
 - The schema version is `PRAGMA user_version`. Migrations are SQL files
   embedded in the binary and applied in order at open, inside a transaction.
+- Migration 0002 adds `entry(collection_id, created_at, id)` and
+  `entry(created_at, id)`, which serve the newest-first order of the listing
+  without a temporary sort, and `generation(generator)` for the generator
+  filter.
+- The text search folds case with Unicode lowercasing: each connection
+  registers a `casefold` SQL function, so `CAFÉ` matches `café`. SQLite's
+  own `LIKE` folds ASCII only.
+- The text search is a `LIKE` scan over the names, prompts, negatives and notes,
+  not an index. On 100,000 entries a search that matches nothing takes about
+  0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
+  migration 0002 and 0.063 s after. If the bank grows well past that, the path
+  is an FTS5 table kept in step with those four columns; it is not built.
 
 ## Concurrency
 

@@ -6,6 +6,7 @@ use crate::confusables::skeleton_of;
 use crate::error::BankError;
 
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
+const LISTING_INDEXES: &str = include_str!("../../migrations/0002_listing_indexes.sql");
 const LEGACY_KEY_SEPARATOR: char = '\u{0}';
 
 const ENTRY_REBUILT: &str = "CREATE TABLE entry_rebuilt (
@@ -23,14 +24,16 @@ const ENTRY_REBUILT: &str = "CREATE TABLE entry_rebuilt (
 
 const ENTRY_SWAP: &str = "DROP TABLE entry;
     ALTER TABLE entry_rebuilt RENAME TO entry;
-    CREATE INDEX entry_image ON entry (image_hash);";
+    CREATE INDEX entry_image ON entry (image_hash);
+    CREATE INDEX entry_collection_created ON entry (collection_id, created_at, id);
+    CREATE INDEX entry_created ON entry (created_at, id);";
 
 enum Step {
     Sql(&'static str),
     NameSkeletons,
 }
 
-const STEPS: [Step; 2] = [Step::Sql(INIT), Step::NameSkeletons];
+const STEPS: [Step; 3] = [Step::Sql(INIT), Step::Sql(LISTING_INDEXES), Step::NameSkeletons];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
     let foreign_keys = connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))? == 1;

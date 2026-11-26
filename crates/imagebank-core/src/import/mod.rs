@@ -1,27 +1,29 @@
+mod discover;
 mod linker;
 mod secrets;
 
 use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
-use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::mem;
+use std::path::{Path, PathBuf};
 
-use serde::Serialize;
-use walkdir::WalkDir;
-
-use self::linker::Manifest;
+use self::discover::{Batch, ImageName, discover, image_names};
+use self::linker::{IndexOverflow, Manifest};
 use self::secrets::Findings;
 use crate::Report;
 use crate::annotation::AnnotationChange;
-use crate::bank::Bank;
+use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
-use crate::image::ImageFormat;
-use crate::name::{Actor, EntryName, InvalidName, NameKind, Slug};
+use crate::image::ImageInfo;
+use crate::name::{Actor, Slug};
+use serde::Serialize;
 
-const MANIFEST_FILE: &str = "manifest.json";
-const LINK_NOT_FOLLOWED: &str = "a link is not followed, replace it with the file or folder it points to";
+pub(super) const MANIFEST_FILE: &str = "manifest.json";
+pub(super) const LINK_NOT_FOLLOWED: &str =
+    "a link is not followed, replace it with the file or folder it points to";
+const IMPORT_CHUNK: usize = 256;
+const IMPORT_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 /// What an import does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,17 +75,42 @@ pub struct DroppedKeys {
     pub redacted: u64,
 }
 
-struct Batch {
-    directory: PathBuf,
-    collection: Slug,
+struct Intake<'a> {
+    options: &'a ImportOptions,
+    batch: &'a Batch,
+    manifest: Option<&'a Manifest>,
+    base: &'a Path,
 }
 
-enum ImageName {
-    Named { relative: String, name: EntryName },
-    Refused(String),
+struct Names {
+    taken: HashSet<String>,
+    skeletons: HashMap<String, String>,
 }
 
-const NOT_UTF8: &str = "the file name is not valid UTF-8";
+impl Names {
+    fn new(taken: HashSet<String>) -> Self {
+        let skeletons = taken
+            .iter()
+            .map(|name| (skeleton_of(name), name.clone()))
+            .collect();
+        Self { taken, skeletons }
+    }
+
+    fn is_taken(&self, name: &str) -> bool {
+        self.taken.contains(name)
+    }
+
+    fn confusable_with(&self, name: &str) -> Option<String> {
+        self.skeletons.get(&skeleton_of(name)).cloned()
+    }
+
+    fn reserve(&mut self, name: &str) {
+        self.taken.insert(name.to_owned());
+        self.skeletons
+            .entry(skeleton_of(name))
+            .or_insert_with(|| name.to_owned());
+    }
+}
 
 impl Bank {
     /// Imports a folder of generation batches; the folder is only read.
@@ -149,276 +176,175 @@ impl Bank {
                 return Ok(());
             }
         };
-        let mut existing = self.catalog.entry_names(&options.project, &batch.collection)?;
-        let mut keys: HashMap<String, String> = existing
-            .iter()
-            .map(|name| (skeleton_of(name), name.clone()))
-            .collect();
+        let mut taken = Names::new(self.catalog.entry_names(&options.project, &batch.collection)?);
         if let Some(manifest) = &manifest {
-            let mut findings = Findings::default();
-            let metadata = manifest.metadata(&mut findings);
-            let purpose = manifest.purpose(&mut findings);
-            record_findings(report, manifest_path.clone(), &findings);
-            if !options.dry_run {
-                self.catalog
-                    .describe_collection(&options.project, &batch.collection, &purpose, &metadata)?;
+            self.describe_batch(batch, options, &manifest_path, manifest, report)?;
+        }
+        let intake = Intake {
+            options,
+            batch,
+            manifest: manifest.as_ref(),
+            base,
+        };
+        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        for (path, named) in image_names(&batch.directory) {
+            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
+            if chunk_is_full(&chunk) {
+                self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
-        for (path, image) in image_names(&batch.directory) {
-            let (relative_path, name) = match image {
-                ImageName::Named { relative, name } => (relative, name),
-                ImageName::Refused(reason) => {
-                    report.failures.push(ImportFailure { path, reason });
-                    continue;
-                }
+        self.flush_chunk(&mut chunk, actor, report)
+    }
+
+    fn describe_batch(
+        &self,
+        batch: &Batch,
+        options: &ImportOptions,
+        manifest_path: &Path,
+        manifest: &Manifest,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        report
+            .failures
+            .extend(manifest.unlinkable().into_iter().map(|reason| ImportFailure {
+                path: manifest_path.to_path_buf(),
+                reason,
+            }));
+        let mut findings = Findings::default();
+        let metadata = manifest.metadata(&mut findings);
+        let purpose = manifest.purpose(&mut findings);
+        record_findings(report, manifest_path.to_path_buf(), &findings);
+        if !options.dry_run {
+            self.catalog
+                .describe_collection(&options.project, &batch.collection, &purpose, &metadata)?;
+        }
+        Ok(())
+    }
+
+    fn import_image(
+        intake: &Intake<'_>,
+        taken: &mut Names,
+        path: PathBuf,
+        named: ImageName,
+        chunk: &mut Vec<StagedImage>,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        let (relative_path, name) = match named {
+            ImageName::Named { relative, name } => (relative, name),
+            ImageName::Refused(reason) => {
+                report.failures.push(ImportFailure { path, reason });
+                return Ok(());
+            }
+        };
+        if taken.is_taken(name.as_str()) {
+            report.skipped = report.skipped.saturating_add(1);
+            return Ok(());
+        }
+        if let Some(other) = taken.confusable_with(name.as_str()) {
+            let refusal = BankError::Confusable {
+                project: intake.options.project.clone(),
+                collection: intake.batch.collection.clone(),
+                name,
+                other,
             };
-            if existing.contains(name.as_str()) {
+            report.failures.push(ImportFailure {
+                path,
+                reason: refusal.to_string(),
+            });
+            return Ok(());
+        }
+        let mut findings = Findings::default();
+        let linked = intake.manifest.map_or(Ok(None), |manifest| {
+            manifest.generation(&relative_path, &intake.options.generator, &mut findings)
+        });
+        record_findings(report, path.clone(), &findings);
+        let generation = match linked {
+            Ok(generation) => generation,
+            Err(error) => {
+                report.failures.push(link_failure(path, &error));
+                return Ok(());
+            }
+        };
+        let entry = NewEntry {
+            project: intake.options.project.clone(),
+            collection: intake.batch.collection.clone(),
+            name,
+            origin: Origin::Imported,
+            source_path: Some(relative_to(&path, intake.base).display().to_string()),
+            generation,
+            annotation: AnnotationChange::default(),
+        };
+        let reserved = entry.name.as_str().to_owned();
+        if intake.options.dry_run {
+            match Self::check_image_file(&path) {
+                Ok(()) => {
+                    taken.reserve(&reserved);
+                    report.added = report.added.saturating_add(1);
+                    report.linked = report
+                        .linked
+                        .saturating_add(u64::from(entry.generation.is_some()));
+                }
+                Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+                    path,
+                    reason: refused.to_string(),
+                }),
+                Err(error) => return Err(error),
+            }
+            return Ok(());
+        }
+        let staged = Self::read_image_file(&path).and_then(|bytes| {
+            let image = ImageInfo::read(&bytes)?;
+            Ok((bytes, image))
+        });
+        match staged {
+            Ok((bytes, image)) => {
+                taken.reserve(&reserved);
+                chunk.push(StagedImage { entry, image, bytes });
+            }
+            Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+                path,
+                reason: refused.to_string(),
+            }),
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn flush_chunk(
+        &self,
+        chunk: &mut Vec<StagedImage>,
+        actor: &Actor,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        let staged = mem::take(chunk);
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let outcomes = self.add_chunk(&staged, actor)?;
+        for (item, outcome) in staged.iter().zip(outcomes) {
+            if outcome.is_none() {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
-            let key = skeleton_of(name.as_str());
-            if options.dry_run
-                && let Some(other) = keys.get(&key)
-            {
-                let refusal = BankError::Confusable {
-                    project: options.project.clone(),
-                    collection: batch.collection.clone(),
-                    name,
-                    other: other.clone(),
-                };
-                report.failures.push(ImportFailure {
-                    path,
-                    reason: refusal.to_string(),
-                });
-                continue;
-            }
-            let mut findings = Findings::default();
-            let generation = manifest
-                .as_ref()
-                .and_then(|manifest| manifest.generation(&relative_path, &options.generator, &mut findings));
-            record_findings(report, path.clone(), &findings);
-            let linked = generation.is_some();
-            let entry = NewEntry {
-                project: options.project.clone(),
-                collection: batch.collection.clone(),
-                name,
-                origin: Origin::Imported,
-                source_path: Some(relative_to(&path, base).display().to_string()),
-                generation,
-                annotation: AnnotationChange::default(),
-            };
-            let outcome = if options.dry_run {
-                Self::check_image_file(&path)
-            } else {
-                Self::read_image_file(&path)
-                    .and_then(|bytes| self.add(&bytes, &entry, actor))
-                    .map(drop)
-            };
-            match outcome {
-                Ok(()) => {
-                    existing.insert(entry.name.as_str().to_owned());
-                    keys.entry(key).or_insert_with(|| entry.name.as_str().to_owned());
-                    report.added = report.added.saturating_add(1);
-                    report.linked = report.linked.saturating_add(u64::from(linked));
-                }
-                Err(error @ (BankError::Image(_) | BankError::Confusable { .. })) => {
-                    report.failures.push(ImportFailure {
-                        path,
-                        reason: error.to_string(),
-                    });
-                }
-                Err(error) => return Err(error),
+            report.added = report.added.saturating_add(1);
+            if item.entry.generation.is_some() {
+                report.linked = report.linked.saturating_add(1);
             }
         }
         Ok(())
     }
 }
 
-struct Discovery {
-    batches: Vec<Batch>,
-    failures: Vec<ImportFailure>,
+fn chunk_is_full(chunk: &[StagedImage]) -> bool {
+    chunk.len() >= IMPORT_CHUNK
+        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
 }
 
-fn discover(root: &Path) -> Result<Discovery, BankError> {
-    let mut found = Discovery {
-        batches: Vec::new(),
-        failures: Vec::new(),
-    };
-    for path in linked_entries(root) {
-        found.failures.push(ImportFailure {
-            path,
-            reason: LINK_NOT_FOLLOWED.to_owned(),
-        });
+fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
+    ImportFailure {
+        path,
+        reason: Report(error).to_string(),
     }
-    let canonical = root
-        .canonicalize()
-        .map_err(BankError::io(FileAction::List, root))?;
-    if canonical.join(MANIFEST_FILE).is_file() {
-        push_batch(&mut found, &canonical)?;
-        return Ok(found);
-    }
-    let listing = fs::read_dir(root).map_err(BankError::io(FileAction::List, root))?;
-    let mut directories = Vec::new();
-    for entry in listing {
-        let entry = entry.map_err(BankError::io(FileAction::List, root))?;
-        let kind = entry.file_type().map_err(BankError::io(FileAction::List, root))?;
-        let path = entry.path();
-        if kind.is_dir() && holds_images(&path) {
-            directories.push(path);
-        }
-    }
-    directories.sort();
-    if !directories.is_empty() {
-        for path in image_files(root).filter(|path| path.parent() == Some(root)) {
-            found.failures.push(ImportFailure {
-                path,
-                reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
-            });
-        }
-    }
-    if directories.is_empty() && holds_images(root) {
-        directories.push(canonical);
-    }
-    for directory in &directories {
-        push_batch(&mut found, directory)?;
-    }
-    Ok(found)
-}
-
-fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
-    match batch_of(directory) {
-        Ok(batch) => found.batches.push(batch),
-        Err(BankError::Name(error)) => found.failures.push(ImportFailure {
-            path: directory.to_owned(),
-            reason: Report(&error).to_string(),
-        }),
-        Err(error) => return Err(error),
-    }
-    Ok(())
-}
-
-fn batch_of(directory: &Path) -> Result<Batch, BankError> {
-    let folder_name = directory
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
-    Ok(Batch {
-        collection: Slug::normalize(folder_name)?,
-        directory: directory.to_owned(),
-    })
-}
-
-fn image_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
-    WalkDir::new(directory)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| ImageFormat::has_image_extension(&entry.file_name().to_string_lossy()))
-        .map(walkdir::DirEntry::into_path)
-}
-
-fn linked_entries(root: &Path) -> impl Iterator<Item = PathBuf> {
-    WalkDir::new(root)
-        .min_depth(1)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(walkdir::DirEntry::path_is_symlink)
-        .map(walkdir::DirEntry::into_path)
-}
-
-fn holds_images(directory: &Path) -> bool {
-    image_files(directory).next().is_some()
-}
-
-fn image_names(directory: &Path) -> Vec<(PathBuf, ImageName)> {
-    let mut found = Vec::new();
-    let mut refused = Vec::new();
-    for path in image_files(directory) {
-        match path.strip_prefix(directory).ok().and_then(slash_path) {
-            Some(relative) => found.push((path, relative)),
-            None => refused.push((path, ImageName::Refused(NOT_UTF8.to_owned()))),
-        }
-    }
-    let mut named = name_images(&found);
-    named.extend(refused);
-    named
-}
-
-fn name_images(found: &[(PathBuf, String)]) -> Vec<(PathBuf, ImageName)> {
-    let relative_paths: Vec<&str> = found.iter().map(|(_, relative)| relative.as_str()).collect();
-    let mut stem_counts: HashMap<&str, usize> = HashMap::new();
-    for path in &relative_paths {
-        let count = stem_counts.entry(stem_of(path)).or_default();
-        *count = count.saturating_add(1);
-    }
-    let bases: Vec<String> = relative_paths
-        .iter()
-        .map(|path| {
-            let stem = stem_of(path);
-            if stem_counts.get(stem).copied().unwrap_or_default() > 1 {
-                without_extension(path).replace('/', ":")
-            } else {
-                stem.to_owned()
-            }
-        })
-        .collect();
-    let mut base_counts: HashMap<&str, usize> = HashMap::new();
-    for base in &bases {
-        let count = base_counts.entry(base.as_str()).or_default();
-        *count = count.saturating_add(1);
-    }
-    let mut taken = HashSet::new();
-    let mut named = Vec::with_capacity(found.len());
-    for ((path, relative), base) in found.iter().zip(&bases) {
-        let text = if base_counts.get(base.as_str()).copied().unwrap_or_default() > 1 {
-            format!("{base}:{}", extension_of(relative))
-        } else {
-            base.clone()
-        };
-        let text = unused_text(&text, &taken);
-        taken.insert(text.clone());
-        let image = match text.parse::<EntryName>() {
-            Ok(name) => ImageName::Named {
-                relative: relative.clone(),
-                name,
-            },
-            Err(error) => ImageName::Refused(Report(&error).to_string()),
-        };
-        named.push((path.clone(), image));
-    }
-    named
-}
-
-fn unused_text(text: &str, taken: &HashSet<String>) -> String {
-    let mut candidate = text.to_owned();
-    let mut counter: u64 = 2;
-    while taken.contains(&candidate) {
-        candidate = format!("{text}:{counter}");
-        counter = counter.saturating_add(1);
-    }
-    candidate
-}
-
-fn extension_of(path: &str) -> &str {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-    file_name.rsplit_once('.').map_or("", |(_, extension)| extension)
-}
-
-fn slash_path(path: &Path) -> Option<String> {
-    let mut parts = Vec::new();
-    for component in path.components() {
-        match component {
-            Component::Normal(part) => parts.push(part.to_str()?.to_owned()),
-            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {}
-        }
-    }
-    Some(parts.join("/"))
-}
-
-fn without_extension(path: &str) -> &str {
-    path.rsplit_once('.').map_or(path, |(rest, _)| rest)
 }
 
 fn relative_to(path: &Path, base: &Path) -> PathBuf {
@@ -438,7 +364,5 @@ fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Findings
     }
 }
 
-fn stem_of(path: &str) -> &str {
-    let file_name = path.rsplit('/').next().unwrap_or(path);
-    without_extension(file_name)
-}
+#[cfg(test)]
+mod tests;

@@ -68,6 +68,12 @@ fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
     Ok(file)
 }
 
+pub(crate) struct StagedImage {
+    pub(crate) entry: NewEntry,
+    pub(crate) image: ImageInfo,
+    pub(crate) bytes: Vec<u8>,
+}
+
 impl Bank {
     /// Opens the bank in `root`, creating the directory and the index on first use.
     ///
@@ -123,6 +129,24 @@ impl Bank {
         let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         self.blobs.put(&image, bytes)?;
         self.catalog.add_entry(entry, &image, actor)
+    }
+
+    pub(crate) fn add_chunk(
+        &self,
+        chunk: &[StagedImage],
+        actor: &Actor,
+    ) -> Result<Vec<Option<Entry>>, BankError> {
+        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        self.blobs.put_all(
+            chunk
+                .iter()
+                .map(|staged| (&staged.image, staged.bytes.as_slice())),
+        )?;
+        let items: Vec<(&NewEntry, &ImageInfo)> = chunk
+            .iter()
+            .map(|staged| (&staged.entry, &staged.image))
+            .collect();
+        self.catalog.add_entries(&items, actor)
     }
 
     /// Reads an image file from disk, refusing anything over the size limit before reading it.
@@ -181,6 +205,14 @@ impl Bank {
             }
         }
         self.catalog.search(query)
+    }
+
+    pub(crate) fn collection_entries(
+        &self,
+        project: &Slug,
+        collection: &Slug,
+    ) -> Result<Vec<Entry>, BankError> {
+        self.catalog.collection_entries(project, collection)
     }
 
     /// Changes the annotation of an entry and journals every field that moved.

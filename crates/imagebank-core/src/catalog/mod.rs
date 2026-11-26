@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+
+use self::migrate::migrate;
 
 use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
-
-use self::migrate::migrate;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -40,6 +41,15 @@ impl Catalog {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
+        connection.create_scalar_function(
+            "casefold",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let value: Option<String> = context.get(0)?;
+                Ok(value.map(|text| text.to_lowercase()))
+            },
+        )?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(connection)
     }
