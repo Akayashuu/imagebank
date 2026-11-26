@@ -36,7 +36,8 @@ The directory is created with mode `0700` on first use.
   reached first. The cap is checked after each file, so a chunk closes after
   the file that crosses 64 MiB and can hold up to one file more than the cap
   (at most 32 MiB). For a chunk, every blob is written and synced, the shard
-  directories that gained a file are synced, and only then is one transaction
+  directories that gained a file are synced, the blob root is synced too
+  when the chunk created a shard directory, and only then is one transaction
   committed for the chunk's rows. A catalog row therefore never refers to a
   blob that is not yet on disk. A chunk that fails to commit stops the import:
   the chunks before it stay committed, and importing again skips them.

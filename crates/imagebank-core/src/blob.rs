@@ -50,13 +50,14 @@ impl BlobStore {
         images: impl IntoIterator<Item = (&'a ImageInfo, &'a [u8])>,
     ) -> Result<(), BankError> {
         let mut shards = BTreeSet::new();
+        let mut created_shard = false;
         for (info, bytes) in images {
-            if self.write_new(info, bytes)? {
-                shards.insert(info.hash.shard().clone());
+            if let Some(created) = self.write_new(info, bytes)? {
+                shards.insert(info.hash.shard());
+                created_shard |= created;
             }
         }
-        for shard in shards {
-            let directory = self.root.join(shard);
+        for directory in directories_to_sync(&self.root, &shards, created_shard) {
             fs::File::open(&directory)
                 .and_then(|handle| handle.sync_all())
                 .map_err(BankError::io(FileAction::Write, &directory))?;
@@ -64,13 +65,14 @@ impl BlobStore {
         Ok(())
     }
 
-    fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<bool, BankError> {
+    fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<Option<bool>, BankError> {
         let path = self.path(&info.hash, info.format);
         if path.is_file() {
             Self::renew(&path)?;
-            return Ok(false);
+            return Ok(None);
         }
         let shard = self.root.join(info.hash.shard());
+        let created_shard = !shard.is_dir();
         fs::create_dir_all(&shard).map_err(BankError::io(FileAction::CreateDir, &shard))?;
         let mut temp = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
@@ -79,7 +81,7 @@ impl BlobStore {
         write_synced(&mut temp, bytes).map_err(BankError::io(FileAction::Write, temp.path()))?;
         temp.persist(&path)
             .map_err(|failure| BankError::io(FileAction::Write, &path)(failure.error))?;
-        Ok(true)
+        Ok(Some(created_shard))
     }
 
     fn renew(path: &Path) -> Result<(), BankError> {
@@ -171,6 +173,14 @@ fn list(directory: &Path) -> Result<Vec<PathBuf>, BankError> {
         .map_err(BankError::io(FileAction::List, directory))
 }
 
+fn directories_to_sync(root: &Path, shards: &BTreeSet<String>, created_shard: bool) -> Vec<PathBuf> {
+    let mut directories: Vec<PathBuf> = shards.iter().map(|shard| root.join(shard)).collect();
+    if created_shard {
+        directories.push(root.to_path_buf());
+    }
+    directories
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -253,5 +263,22 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[test]
+    fn a_chunk_that_creates_a_shard_syncs_the_bank_root_once() {
+        let root = Path::new("/blobs");
+        let shards = BTreeSet::from(["ab".to_owned(), "cd".to_owned()]);
+        assert_eq!(
+            directories_to_sync(root, &shards, true),
+            vec![root.join("ab"), root.join("cd"), root.to_path_buf()]
+        );
+    }
+
+    #[test]
+    fn a_chunk_that_writes_only_into_known_shards_leaves_the_bank_root_alone() {
+        let root = Path::new("/blobs");
+        let shards = BTreeSet::from(["ab".to_owned()]);
+        assert_eq!(directories_to_sync(root, &shards, false), vec![root.join("ab")]);
     }
 }
