@@ -109,7 +109,12 @@ A match is redacted and the key is recorded as holding a credential:
   (`OPENAI_API_KEY=sk-...`, `password: ...`) keeps the name and loses the
   value;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
-  `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced.
+  `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
+- a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
+  replaced;
+- a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,
+  `rk_live_`, `rk_test_`) is replaced;
+- a `Cookie:` header keeps its word and loses its `name=value` pairs.
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`
 and `a red fox` stay as they are.

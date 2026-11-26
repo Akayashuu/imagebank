@@ -53,7 +53,7 @@ const HARMLESS_KEYS: &[&str] = &[
     "samplingtoken",
 ];
 
-const CREDENTIAL_SHAPES: [(&str, &str); 5] = [
+const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (r"(?i)(bearer)\s+[A-Za-z0-9._~+/=-]{6,}", "$1 [redacted]"),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
@@ -65,6 +65,12 @@ const CREDENTIAL_SHAPES: [(&str, &str); 5] = [
         REDACTED,
     ),
     (r"\bAIza[0-9A-Za-z_-]{20,}", REDACTED),
+    (
+        r"\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}",
+        REDACTED,
+    ),
+    (r"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}", REDACTED),
+    (r"(?i)(\bcookie\s*:\s*)[^\s=;]+=[^\n]*", "$1[redacted]"),
 ];
 
 static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
@@ -391,6 +397,25 @@ mod tests {
             "authority",
         ] {
             assert!(!is_secret(key, &json!("kept")), "{key} should be kept");
+        }
+    }
+
+    #[test]
+    fn jwts_provider_keys_and_cookie_headers_are_redacted_in_values() {
+        for (text, leaked) in [
+            (
+                "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.dozjgNryP4J3jVmNHl0w5N",
+                "eyJzdWIiOiIxMjM0",
+            ),
+            ("key sk_live_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"),
+            ("key sk_test_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"),
+            ("key pk_live_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"),
+            ("key rk_live_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"),
+            ("Cookie: session=abc123; theme=dark", "abc123"),
+        ] {
+            let (clean, dropped) = stripped(&json!({"note": text}));
+            assert!(!clean.to_string().contains(leaked), "{text} should be redacted");
+            assert_eq!(dropped, ["note"]);
         }
     }
 }
