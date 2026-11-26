@@ -137,3 +137,5 @@ identity, `agent:unknown` when it has none usable), the `X-Imagebank-Actor`
 header over HTTP.
 Rows written before the `agent:declared:` prefix keep `agent:<name>`, so a
 filter on the actor must match both forms.
+An actor is at most 79 characters: the 15-character `agent:declared:` prefix
+and a 64-character slug.
