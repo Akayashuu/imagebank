@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use unicode_script::{Script, UnicodeScript};
 
 const SLUG_MAX_CHARS: usize = 64;
 const ENTRY_NAME_MAX_CHARS: usize = 200;
@@ -218,7 +219,27 @@ fn joins_letters(characters: &[char], position: usize, joiner: char) -> bool {
         .and_then(|previous| characters.get(previous));
     let after = characters.get(position.saturating_add(1));
     matches!(joiner, '\u{200c}' | '\u{200d}')
-        && matches!((before, after), (Some(&before), Some(&after)) if is_joinable(before) && is_joinable(after))
+        && matches!((before, after), (Some(&before), Some(&after)) if is_joinable(before) && is_joinable(after) && same_script(before, after))
+}
+
+fn letter_script(character: char) -> Option<Script> {
+    let script = character.script();
+    (!matches!(script, Script::Common | Script::Inherited)).then_some(script)
+}
+
+fn same_script(first: char, second: char) -> bool {
+    letter_script(first) == letter_script(second)
+}
+
+fn foreign_script_character(text: &str) -> Option<char> {
+    let has_latin = text
+        .chars()
+        .any(|character| letter_script(character) == Some(Script::Latin));
+    if !has_latin {
+        return None;
+    }
+    text.chars()
+        .find(|&character| letter_script(character).is_some_and(|script| script != Script::Latin))
 }
 
 static JOINABLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}\p{S}\p{Emoji}]$").ok());
@@ -236,9 +257,11 @@ impl FromStr for EntryName {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let characters: Vec<char> = text.chars().collect();
+        let foreign = foreign_script_character(text);
         check(NameKind::EntryName, text, |position, character| {
             character != '/'
                 && !character.is_control()
+                && Some(character) != foreign
                 && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
@@ -365,7 +388,8 @@ mod tests {
 
     #[test]
     fn entry_names_keep_ordinary_unicode_letters() {
-        "héros-été 猫".parse::<EntryName>().unwrap();
+        "héros-été".parse::<EntryName>().unwrap();
+        "猫 2".parse::<EntryName>().unwrap();
     }
 
     #[test]
