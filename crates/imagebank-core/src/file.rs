@@ -5,12 +5,6 @@ use std::path::Path;
 
 use crate::error::{BankError, FileAction, InvalidInput};
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-const NO_FOLLOW_OR_BLOCK: i32 = 0o400_000 | 0o4_000;
-
-#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-const NO_FOLLOW_OR_BLOCK: i32 = 0;
-
 pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
     let listed = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
     if !listed.is_file() {
@@ -38,7 +32,7 @@ pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Bank
 fn open_without_following(path: &Path) -> Result<File, BankError> {
     OpenOptions::new()
         .read(true)
-        .custom_flags(NO_FOLLOW_OR_BLOCK)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(BankError::io(FileAction::Read, path))
 }
