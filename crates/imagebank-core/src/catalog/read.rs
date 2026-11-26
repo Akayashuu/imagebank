@@ -18,7 +18,7 @@ impl Catalog {
     }
 
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
-        self.read(|connection| {
+        self.snapshot(|connection| {
             let filter = Filter::from_query(query);
             let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", filter.clause());
             let total: i64 =
@@ -280,8 +280,8 @@ impl Filter {
         if let Some(needle) = query.text.as_deref().filter(|needle| !needle.trim().is_empty()) {
             let pattern = like_pattern(&casefold(needle.trim()));
             filter.add(
-                "(casefold(e.name) LIKE ? ESCAPE '\\' OR casefold(g.prompt) LIKE ? ESCAPE '\\' \
-                 OR casefold(g.negative) LIKE ? ESCAPE '\\' OR casefold(a.note) LIKE ? ESCAPE '\\')",
+                "(e.name_casefold LIKE ? ESCAPE '\\' OR g.prompt_casefold LIKE ? ESCAPE '\\' \
+                 OR g.negative_casefold LIKE ? ESCAPE '\\' OR a.note_casefold LIKE ? ESCAPE '\\')",
                 [text(&pattern), text(&pattern), text(&pattern), text(&pattern)],
             );
         }

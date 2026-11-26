@@ -61,10 +61,11 @@ impl Catalog {
     }
 
     fn check_in(&self, connection: Connection) {
-        if let Ok(mut idle) = self.idle.lock() {
-            if idle.len() < IDLE_CONNECTIONS {
-                idle.push(connection);
-            }
+        let Ok(mut idle) = self.idle.lock() else {
+            return;
+        };
+        if idle.len() < IDLE_CONNECTIONS {
+            idle.push(connection);
         }
     }
 
@@ -91,6 +92,18 @@ impl Catalog {
         work: impl FnOnce(&Connection) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
         self.with_connection(|connection| work(connection))
+    }
+
+    pub(crate) fn snapshot<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, BankError>,
+    ) -> Result<T, BankError> {
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+            let value = work(&transaction)?;
+            transaction.commit()?;
+            Ok(value)
+        })
     }
 
     pub(crate) fn write<T>(

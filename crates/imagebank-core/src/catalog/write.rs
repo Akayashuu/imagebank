@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use super::read::{entry_in, project_id};
 use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
-use crate::confusables::skeleton_of;
+use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
 use crate::image::{ImageHash, ImageInfo};
@@ -163,8 +163,8 @@ fn insert_entry(
     at: Timestamp,
 ) -> Result<EntryId, BankError> {
     let inserted = transaction.execute(
-        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
-         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton, name_casefold) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             placement.collection_id,
             image.hash.as_str(),
@@ -172,7 +172,8 @@ fn insert_entry(
             entry.origin.as_str(),
             entry.source_path,
             to_millis(at),
-            key
+            key,
+            casefold(entry.name.as_str())
         ],
     );
     match inserted {
@@ -310,8 +311,8 @@ fn insert_generation(
     generation: &Generation,
 ) -> Result<(), BankError> {
     transaction.execute(
-        "INSERT INTO generation (entry_id, generator, model, prompt, negative, seed, size, options) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO generation (entry_id, generator, model, prompt, negative, seed, size, options, prompt_casefold, negative_casefold) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         params![
             id.get(),
             generation.generator.as_str(),
@@ -320,7 +321,9 @@ fn insert_generation(
             generation.negative,
             generation.seed,
             generation.size,
-            Value::Object(generation.options.clone()).to_string()
+            Value::Object(generation.options.clone()).to_string(),
+            generation.prompt.as_deref().map(casefold),
+            generation.negative.as_deref().map(casefold)
         ],
     )?;
     Ok(())
@@ -332,15 +335,16 @@ fn save_annotation(
     annotation: &Annotation,
 ) -> Result<(), BankError> {
     transaction.execute(
-        "INSERT INTO annotation (entry_id, status, rating, note, updated_at) VALUES (?, ?, ?, ?, ?) \
+        "INSERT INTO annotation (entry_id, status, rating, note, updated_at, note_casefold) VALUES (?, ?, ?, ?, ?, ?) \
          ON CONFLICT (entry_id) DO UPDATE SET status = excluded.status, rating = excluded.rating, \
-         note = excluded.note, updated_at = excluded.updated_at",
+         note = excluded.note, updated_at = excluded.updated_at, note_casefold = excluded.note_casefold",
         params![
             id.get(),
             annotation.status.as_str(),
             annotation.rating.get(),
             annotation.note,
-            to_millis(annotation.updated_at)
+            to_millis(annotation.updated_at),
+            casefold(&annotation.note)
         ],
     )?;
     Ok(())

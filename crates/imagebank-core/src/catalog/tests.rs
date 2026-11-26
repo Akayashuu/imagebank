@@ -245,6 +245,14 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
     connection
         .execute("UPDATE entry SET name_skeleton = 'οδος' WHERE name = 'ΟΔΟΣ'", [])
         .unwrap();
+    connection
+        .execute_batch(
+            "ALTER TABLE entry DROP COLUMN name_casefold;
+             ALTER TABLE generation DROP COLUMN prompt_casefold;
+             ALTER TABLE generation DROP COLUMN negative_casefold;
+             ALTER TABLE annotation DROP COLUMN note_casefold;",
+        )
+        .unwrap();
     connection.pragma_update(None, "user_version", 3).unwrap();
     drop(connection);
     let reopened = Catalog::open(&path).unwrap();
