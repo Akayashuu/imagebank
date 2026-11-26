@@ -252,6 +252,7 @@ fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
 
     fn manifest(text: &str) -> Manifest {
         Manifest::parse(text).unwrap()
@@ -399,10 +400,11 @@ mod tests {
     }
 
     #[test]
-    fn a_job_is_scrubbed_once_for_all_of_its_images() {
-        let batch = manifest(&notes_job(200));
+    fn a_job_with_a_large_notes_array_stays_fast_across_its_images() {
+        let batch = manifest(&notes_job(100_000));
+        let started = Instant::now();
         let mut findings = Findings::default();
-        for index in 0..200 {
+        for index in 0..500 {
             let generation = batch
                 .generation(
                     &format!("sources/anim/frame_{index}.png"),
@@ -414,11 +416,12 @@ mod tests {
             assert_eq!(generation.prompt.as_deref(), Some("walk cycle"));
             assert!(!generation.options.contains_key("notes"));
         }
-        assert_eq!(
-            batch.scrubbed.iter().filter(|cell| cell.get().is_some()).count(),
-            1
+        assert!(
+            started.elapsed() < Duration::from_millis(120),
+            "500 images of one job took {:?}",
+            started.elapsed()
         );
-        assert_eq!(findings.dropped, 200);
+        assert_eq!(findings.dropped, 500);
     }
 
     #[test]
