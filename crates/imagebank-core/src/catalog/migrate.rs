@@ -100,14 +100,26 @@ fn name_skeleton_keys(rows: &[(i64, i64, String)]) -> Vec<(i64, String)> {
 }
 
 fn ensure_foreign_keys_hold(transaction: &Transaction<'_>) -> Result<(), BankError> {
-    let mut statement = transaction.prepare("PRAGMA foreign_key_check")?;
-    let mut violations = statement.query([])?;
-    if violations.next()?.is_some() {
-        return Err(BankError::corrupt(
-            "a child row points at an entry that the rebuild lost",
-        ));
+    for child in tables_referencing_entry(transaction)? {
+        let quoted = child.replace('"', "\"\"");
+        let mut statement = transaction.prepare(&format!("PRAGMA foreign_key_check(\"{quoted}\")"))?;
+        let mut violations = statement.query([])?;
+        if violations.next()?.is_some() {
+            return Err(BankError::corrupt(format!(
+                "the {child} table holds a row that points at an entry the rebuild lost"
+            )));
+        }
     }
     Ok(())
+}
+
+fn tables_referencing_entry(transaction: &Transaction<'_>) -> Result<Vec<String>, BankError> {
+    let mut statement = transaction.prepare(
+        "SELECT DISTINCT m.name FROM sqlite_master AS m, pragma_foreign_key_list(m.name) AS f \
+         WHERE m.type = 'table' AND f.\"table\" = 'entry' ORDER BY m.name",
+    )?;
+    let names = statement.query_map([], |row| row.get::<_, String>(0))?;
+    Ok(names.collect::<Result<_, _>>()?)
 }
 
 fn entries_by_id(transaction: &Transaction<'_>) -> Result<Vec<(i64, i64, String)>, BankError> {
@@ -121,3 +133,6 @@ fn entries_by_id(transaction: &Transaction<'_>) -> Result<Vec<(i64, i64, String)
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
+
+#[cfg(test)]
+mod tests;
