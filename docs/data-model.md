@@ -86,15 +86,18 @@ an entry never deletes the image while another entry points to it.
 `source_path` records where an entry's file came from, and it is never an
 absolute path of the machine. Each door writes its own form:
 
-- CLI `add`: the path as typed when it is relative, otherwise the file name.
+- CLI `add`: the path as typed when it is relative and plain, otherwise the
+  file name.
 - MCP `bank_add`: the path relative to the allowed folder that admits it, so
   `sub/casino_a.png` for a file under `sub/` of the root. A file outside
   every root is refused before it is read.
-- HTTP upload: the `source_path` the client sends, kept when relative and
-  reduced to its file name when absolute.
+- HTTP upload: the `source_path` the client sends, kept when it is relative and
+  plain, reduced to its file name otherwise.
 - Import: the path relative to the imported folder.
 
-Where a door drops the folder (an absolute path given to the CLI or to the HTTP
+A path is plain when every part is a name: a path with a `..` or `.` part, or
+an absolute one, is reduced to its file name. Where a door drops the folder (an
+absolute path, or a path with a `..` part, given to the CLI or to the HTTP
 upload), only the file name is kept, so two different files can show the same
 `source_path`. The MCP door never drops the folder: it refuses a path outside
 its roots.

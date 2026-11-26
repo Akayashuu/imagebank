@@ -2,7 +2,9 @@ use std::path::Path;
 
 use axum::body::Bytes;
 use axum::extract::Multipart;
-use imagebank_core::{AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug};
+use imagebank_core::{
+    AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug, source_label,
+};
 use serde::Deserialize;
 
 use crate::error::ApiError;
@@ -61,20 +63,9 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             collection: form.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: form.source_path.map(|path| source_label(&path)),
+            source_path: form.source_path.map(|path| source_label(Path::new(&path))),
             generation: form.generation,
             annotation: form.annotation,
         },
     })
-}
-
-fn source_label(text: &str) -> String {
-    let path = Path::new(text);
-    if path.is_absolute() {
-        path.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default()
-    } else {
-        text.to_owned()
-    }
 }

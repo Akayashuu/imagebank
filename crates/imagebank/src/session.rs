@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, InvalidInput, NewEntry, Origin,
-    SearchQuery,
+    SearchQuery, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -92,14 +92,6 @@ impl<Sink: Write> Session<Sink> {
             annotation: annotation_change(args.annotation),
         };
         self.output.show(&self.bank.add(&bytes, &entry, &self.actor)?)
-    }
-}
-
-fn source_label(path: &Path) -> String {
-    if path.is_absolute() {
-        file_name_of(path)
-    } else {
-        path.display().to_string()
     }
 }
 

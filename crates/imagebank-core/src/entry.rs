@@ -1,4 +1,5 @@
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -183,6 +184,19 @@ impl NewEntry {
             .map_err(|_invalid: InvalidName| InvalidInput::NoName {
                 file: file_name.to_owned(),
             })
+    }
+}
+
+/// The source of a stored entry: the path when it is relative and plain, otherwise its file name.
+#[must_use]
+pub fn source_label(path: &Path) -> String {
+    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+    if plain {
+        path.display().to_string()
+    } else {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
     }
 }
 

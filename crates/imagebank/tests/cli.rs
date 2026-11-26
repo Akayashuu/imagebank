@@ -135,3 +135,30 @@ fn an_added_absolute_path_is_stored_as_its_file_name() {
     let added: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(added["source_path"], "photo.png");
 }
+
+#[test]
+fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let sub = data.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .current_dir(&sub)
+        .arg("--data")
+        .arg(data.path())
+        .args([
+            "--json",
+            "add",
+            "../photo.png",
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
+}

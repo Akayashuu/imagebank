@@ -180,3 +180,12 @@ async fn an_upload_names_its_source_by_file_name_not_by_an_absolute_path() {
     assert!(!body.to_string().contains("/srv/private"));
     assert!(body.to_string().contains("\"photo.png\""));
 }
+
+#[tokio::test]
+async fn an_upload_with_a_parent_step_in_its_source_is_stored_as_its_file_name() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets", "source_path": "../../x/photo.png"});
+    let (_, body) = json_of(&app, upload(&png(12), "photo.png", &entry)).await;
+    assert!(!body.to_string().contains("../"));
+    assert!(body.to_string().contains("\"photo.png\""));
+}
