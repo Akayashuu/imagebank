@@ -26,13 +26,24 @@ The directory is created with mode `0700` on first use.
 - One image is at most 32 MiB. The format and the size come from the file
   header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
   is an image with a zero width or a zero height (415 `unsupported_image`).
+- An import writes its images in chunks of 256 images or 64 MiB, whichever is
+  reached first. For a chunk, every blob is written and synced, the shard
+  directories that gained a file are synced, and only then is one transaction
+  committed for the chunk's rows. A catalog row therefore never refers to a
+  blob that is not yet on disk. A chunk that fails to commit stops the import:
+  the chunks before it stay committed, and importing again skips them.
+- Measured on this machine (release build, one run per size for 10,000 images,
+  three runs for 500): 10,000 images took 305 s before the chunked import and
+  27 s after; 500 images took 6.8 to 13.8 s before and 3.4 to 3.6 s after.
+  Peak resident memory stayed at about 15 MB, because a chunk is written and
+  released before the next one is read.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed.
 - A file `gc.lock` in the data directory, created when the bank opens,
-  serialises collection against writes. Each add holds a shared lock from
-  the blob write until its catalog row is committed. `gc` holds the exclusive
+  serialises collection against writes. Each add, and each chunk of an import,
+  holds a shared lock from the blob write until its catalog rows are committed. `gc` holds the exclusive
   lock for its whole run, including the read of the referenced hashes, so an
   add in flight is never swept and a blob written by an add is never removed
   before its row exists. The lock is an advisory `flock`, released when the
@@ -63,7 +74,8 @@ umask applies), not `0700`: only the exported folder is private.
   readers run while one writer commits; the busy timeout makes a second
   writer wait instead of failing.
 - Every write is one `BEGIN IMMEDIATE` transaction, so the write lock is
-  taken at the start and a transaction never fails halfway on a lock.
+  taken at the start and a transaction never fails halfway on a lock. An
+  import commits one transaction per chunk, not one per image.
 - The schema version is `PRAGMA user_version`. Migrations are SQL files
   embedded in the binary and applied in order at open, inside a transaction.
 

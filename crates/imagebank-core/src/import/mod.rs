@@ -2,6 +2,7 @@ mod linker;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::mem;
 use std::path::{Component, Path, PathBuf};
 
 use serde::Serialize;
@@ -10,13 +11,15 @@ use walkdir::WalkDir;
 use self::linker::Manifest;
 use crate::Report;
 use crate::annotation::AnnotationChange;
-use crate::bank::Bank;
+use crate::bank::{Bank, StagedImage};
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
-use crate::image::ImageFormat;
+use crate::image::{ImageFormat, ImageInfo};
 use crate::name::{Actor, EntryName, InvalidName, Slug};
 
 const MANIFEST_FILE: &str = "manifest.json";
+const IMPORT_CHUNK: usize = 256;
+const IMPORT_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
 /// What an import does.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +127,7 @@ impl Bank {
                 &metadata,
             )?;
         }
+        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
         for (relative_path, name) in image_names(&batch.directory) {
             let name = match name {
                 Ok(name) => name,
@@ -142,11 +146,11 @@ impl Bank {
             let generation = manifest.as_ref().and_then(|manifest| {
                 manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
             });
-            if generation.is_some() {
-                report.linked = report.linked.saturating_add(1);
-            }
-            report.added = report.added.saturating_add(1);
             if options.dry_run {
+                report.added = report.added.saturating_add(1);
+                if generation.is_some() {
+                    report.linked = report.linked.saturating_add(1);
+                }
                 continue;
             }
             let path = batch.directory.join(&relative_path);
@@ -159,19 +163,53 @@ impl Bank {
                 generation,
                 annotation: AnnotationChange::default(),
             };
-            let added = Self::read_image_file(&path).and_then(|bytes| self.add(&bytes, &entry, actor));
-            if let Err(BankError::Image(refused)) = added {
-                report.added = report.added.saturating_sub(1);
-                report.failures.push(ImportFailure {
+            let staged = Self::read_image_file(&path).and_then(|bytes| {
+                let image = ImageInfo::read(&bytes)?;
+                Ok((bytes, image))
+            });
+            match staged {
+                Ok((bytes, image)) => chunk.push(StagedImage { entry, image, bytes }),
+                Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
                     path,
                     reason: refused.to_string(),
-                });
-            } else {
-                added?;
+                }),
+                Err(error) => return Err(error),
+            }
+            if chunk_is_full(&chunk) {
+                self.flush_chunk(&mut chunk, actor, report)?;
+            }
+        }
+        self.flush_chunk(&mut chunk, actor, report)
+    }
+
+    fn flush_chunk(
+        &self,
+        chunk: &mut Vec<StagedImage>,
+        actor: &Actor,
+        report: &mut ImportReport,
+    ) -> Result<(), BankError> {
+        let staged = mem::take(chunk);
+        if staged.is_empty() {
+            return Ok(());
+        }
+        let outcomes = self.add_chunk(&staged, actor)?;
+        for (item, outcome) in staged.iter().zip(outcomes) {
+            if outcome.is_none() {
+                report.skipped = report.skipped.saturating_add(1);
+                continue;
+            }
+            report.added = report.added.saturating_add(1);
+            if item.entry.generation.is_some() {
+                report.linked = report.linked.saturating_add(1);
             }
         }
         Ok(())
     }
+}
+
+fn chunk_is_full(chunk: &[StagedImage]) -> bool {
+    chunk.len() >= IMPORT_CHUNK
+        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
 }
 
 fn discover(root: &Path) -> Result<Vec<Batch>, BankError> {

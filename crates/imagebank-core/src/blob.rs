@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -41,10 +41,34 @@ impl BlobStore {
     }
 
     pub(crate) fn put(&self, info: &ImageInfo, bytes: &[u8]) -> Result<PathBuf, BankError> {
+        self.put_all([(info, bytes)])?;
+        Ok(self.path(&info.hash, info.format))
+    }
+
+    pub(crate) fn put_all<'a>(
+        &self,
+        images: impl IntoIterator<Item = (&'a ImageInfo, &'a [u8])>,
+    ) -> Result<(), BankError> {
+        let mut shards = BTreeSet::new();
+        for (info, bytes) in images {
+            if self.write_new(info, bytes)? {
+                shards.insert(info.hash.shard().to_owned());
+            }
+        }
+        for shard in shards {
+            let directory = self.root.join(shard);
+            fs::File::open(&directory)
+                .and_then(|handle| handle.sync_all())
+                .map_err(BankError::io(FileAction::Write, &directory))?;
+        }
+        Ok(())
+    }
+
+    fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<bool, BankError> {
         let path = self.path(&info.hash, info.format);
         if path.is_file() {
             Self::renew(&path)?;
-            return Ok(path);
+            return Ok(false);
         }
         let shard = self.root.join(info.hash.shard());
         fs::create_dir_all(&shard).map_err(BankError::io(FileAction::CreateDir, &shard))?;
@@ -55,7 +79,7 @@ impl BlobStore {
         write_synced(&mut temp, bytes).map_err(BankError::io(FileAction::Write, temp.path()))?;
         temp.persist(&path)
             .map_err(|failure| BankError::io(FileAction::Write, &path)(failure.error))?;
-        Ok(path)
+        Ok(true)
     }
 
     fn renew(path: &Path) -> Result<(), BankError> {

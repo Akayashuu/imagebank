@@ -24,49 +24,26 @@ impl Catalog {
         image: &ImageInfo,
         actor: &Actor,
     ) -> Result<Entry, BankError> {
+        self.add_entries(&[(entry, image)], actor)?
+            .pop()
+            .flatten()
+            .ok_or_else(|| BankError::Conflict {
+                project: entry.project.clone(),
+                collection: entry.collection.clone(),
+                name: entry.name.clone(),
+            })
+    }
+
+    pub(crate) fn add_entries(
+        &self,
+        items: &[(&NewEntry, &ImageInfo)],
+        actor: &Actor,
+    ) -> Result<Vec<Option<Entry>>, BankError> {
         self.write(|transaction| {
-            let at = now();
-            let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
-            let taken = id_of(
-                transaction,
-                "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
-                params![placement.collection_id, entry.name.as_str()],
-            )?;
-            if taken.is_some() {
-                return Err(BankError::Conflict {
-                    project: entry.project.clone(),
-                    collection: entry.collection.clone(),
-                    name: entry.name.clone(),
-                });
-            }
-            insert_image(transaction, image, at)?;
-            transaction.execute(
-                "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
-                params![
-                    placement.collection_id,
-                    image.hash.as_str(),
-                    entry.name.as_str(),
-                    entry.origin.as_str(),
-                    entry.source_path,
-                    to_millis(at)
-                ],
-            )?;
-            let id = EntryId::from_row(transaction.last_insert_rowid());
-            if let Some(generation) = &entry.generation {
-                insert_generation(transaction, id, generation)?;
-            }
-            let mut annotation = Annotation::fresh(at);
-            let moved = annotation.apply(&entry.annotation, at);
-            save_annotation(transaction, id, &annotation)?;
-            let added = FieldChange {
-                field: JournalField::Added,
-                before: None,
-                after: Some(format!("{}/{}/{}", entry.project, entry.collection, entry.name)),
-            };
-            journal(transaction, id, actor, at, &[added])?;
-            journal(transaction, id, actor, at, &moved)?;
-            entry_in(transaction, id)
+            items
+                .iter()
+                .map(|(entry, image)| add_in(transaction, entry, image, actor))
+                .collect()
         })
     }
 
@@ -115,6 +92,52 @@ impl Catalog {
             Ok(())
         })
     }
+}
+
+fn add_in(
+    transaction: &Transaction<'_>,
+    entry: &NewEntry,
+    image: &ImageInfo,
+    actor: &Actor,
+) -> Result<Option<Entry>, BankError> {
+    let at = now();
+    let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
+    let taken = id_of(
+        transaction,
+        "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+        params![placement.collection_id, entry.name.as_str()],
+    )?;
+    if taken.is_some() {
+        return Ok(None);
+    }
+    insert_image(transaction, image, at)?;
+    transaction.execute(
+        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?)",
+        params![
+            placement.collection_id,
+            image.hash.as_str(),
+            entry.name.as_str(),
+            entry.origin.as_str(),
+            entry.source_path,
+            to_millis(at)
+        ],
+    )?;
+    let id = EntryId::from_row(transaction.last_insert_rowid());
+    if let Some(generation) = &entry.generation {
+        insert_generation(transaction, id, generation)?;
+    }
+    let mut annotation = Annotation::fresh(at);
+    let moved = annotation.apply(&entry.annotation, at);
+    save_annotation(transaction, id, &annotation)?;
+    let added = FieldChange {
+        field: JournalField::Added,
+        before: None,
+        after: Some(format!("{}/{}/{}", entry.project, entry.collection, entry.name)),
+    };
+    journal(transaction, id, actor, at, &[added])?;
+    journal(transaction, id, actor, at, &moved)?;
+    entry_in(transaction, id).map(Some)
 }
 
 fn ensure_collection(

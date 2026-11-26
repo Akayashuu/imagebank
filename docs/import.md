@@ -82,6 +82,13 @@ An image whose name is longer than 200 characters, or holds a character a
 name cannot hold, is listed in `failures` and left out; the rest of its
 batch goes on.
 
+## Chunks
+
+Images are written in chunks of up to 256 images or 64 MiB. A file that is not
+a readable image is listed in `failures` and is in no chunk, so it never
+stops a chunk. A chunk that fails to commit stops the import with that error;
+the chunks before it stay, and importing again skips them.
+
 ## Report
 
 The import answers with the number of collections seen, images added,
