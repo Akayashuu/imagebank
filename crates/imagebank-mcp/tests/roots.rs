@@ -108,6 +108,17 @@ fn a_file_outside_the_allowed_folders_is_refused() {
 }
 
 #[test]
+fn a_missing_path_and_an_outside_path_are_refused_alike() {
+    let (base, allowed, outside) = layout();
+    fs::write(outside.join("casino_a.png"), png(1)).unwrap();
+    let missing = add(base.path(), roots_of(&allowed), &allowed.join("absent.png"));
+    let existing = add(base.path(), roots_of(&allowed), &outside.join("casino_a.png"));
+    assert_refused(&missing);
+    assert_refused(&existing);
+    assert_eq!(missing["content"], existing["content"]);
+}
+
+#[test]
 fn a_link_inside_an_allowed_folder_that_points_outside_is_refused() {
     let (base, allowed, outside) = layout();
     let target = outside.join("casino_a.png");

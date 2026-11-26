@@ -1,4 +1,3 @@
-use std::io;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -30,8 +29,6 @@ pub(crate) enum ToolError {
     Unknown { name: String },
     #[error("this server reads local files only from its allowed folders")]
     Outside,
-    #[error("cannot resolve the path")]
-    Path(#[source] io::Error),
 }
 
 #[derive(Debug, Deserialize)]

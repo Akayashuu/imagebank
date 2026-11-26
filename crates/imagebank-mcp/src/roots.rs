@@ -49,7 +49,7 @@ impl AllowedRoots {
         if path.components().any(|part| part == Component::ParentDir) {
             return Err(ToolError::Outside);
         }
-        let resolved = path.canonicalize().map_err(ToolError::Path)?;
+        let resolved = path.canonicalize().ok().ok_or(ToolError::Outside)?;
         if self.roots.iter().any(|root| resolved.starts_with(root)) {
             Ok(resolved)
         } else {
