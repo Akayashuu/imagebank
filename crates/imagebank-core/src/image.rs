@@ -56,11 +56,8 @@ impl ImageHash {
 
 /// Why a piece of text is not an [`ImageHash`].
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
-#[error("`{text}` is not a SHA-256: 64 lowercase hex digits are expected")]
-pub struct InvalidHash {
-    /// The refused text.
-    pub text: String,
-}
+#[error("this is not a SHA-256: 64 lowercase hex digits are expected")]
+pub struct InvalidHash;
 
 impl FromStr for ImageHash {
     type Err = InvalidHash;
@@ -70,9 +67,7 @@ impl FromStr for ImageHash {
         if text.len() == HASH_HEX_CHARS && text.chars().all(is_hex) {
             Ok(Self(text.to_owned()))
         } else {
-            Err(InvalidHash {
-                text: text.to_owned(),
-            })
+            Err(InvalidHash)
         }
     }
 }
@@ -336,6 +331,14 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_hash_is_refused_without_echoing_it() {
+        let text = "z".repeat(10_240);
+        let message = text.parse::<ImageHash>().unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+    }
 
     #[test]
     fn a_png_header_gives_its_format_and_size() {
