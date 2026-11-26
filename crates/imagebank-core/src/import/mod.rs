@@ -278,7 +278,7 @@ impl Bank {
         };
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
-            match Self::check_image_file(&path) {
+            match Self::check_image_within(intake.base, &path) {
                 Ok(()) => {
                     taken.reserve(&reserved);
                     report.added = report.added.saturating_add(1);
@@ -294,7 +294,7 @@ impl Bank {
             }
             return Ok(());
         }
-        let staged = Self::read_image_file(&path).and_then(|bytes| {
+        let staged = Self::read_image_within(intake.base, &path).and_then(|bytes| {
             let image = ImageInfo::read(&bytes)?;
             Ok((bytes, image))
         });

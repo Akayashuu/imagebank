@@ -1,9 +1,23 @@
+use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::io::{self, Read};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::Path;
+use std::path::{Component, Path};
 
-use crate::error::{BankError, FileAction, InvalidInput};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, openat, statat};
+
+use crate::error::{BankError, FileAction, InvalidInput, Refusal};
+use crate::private_file::{errno_error, refused};
+
+const FOLDER_FLAGS: OFlags = OFlags::DIRECTORY
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::RDONLY)
+    .union(OFlags::CLOEXEC);
+const FILE_FLAGS: OFlags = OFlags::NOFOLLOW
+    .union(OFlags::NONBLOCK)
+    .union(OFlags::RDONLY)
+    .union(OFlags::CLOEXEC);
 
 pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
     let listed = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
@@ -11,6 +25,47 @@ pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Bank
         return Err(not_regular(path));
     }
     let file = open_without_following(path)?;
+    read_capped(file, path, limit)
+}
+
+pub(crate) fn read_regular_file_within(base: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
+    let file = open_within(base, path)?;
+    read_capped(file, path, limit)
+}
+
+fn open_within(base: &Path, path: &Path) -> Result<File, BankError> {
+    let Ok(relative) = path.strip_prefix(base) else {
+        return Err(outside_root(path));
+    };
+    let names = relative
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => Ok(name),
+            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
+                Err(outside_root(path))
+            }
+        })
+        .collect::<Result<Vec<&OsStr>, BankError>>()?;
+    let Some((file_name, folders)) = names.split_last() else {
+        return Err(not_regular(path));
+    };
+    let mut directory = open(
+        base,
+        OFlags::DIRECTORY.union(OFlags::RDONLY).union(OFlags::CLOEXEC),
+        Mode::empty(),
+    )
+    .map_err(|errno| errno_error(base, errno))?;
+    for folder in folders {
+        refuse_link(&directory, folder, path)?;
+        directory = openat(&directory, *folder, FOLDER_FLAGS, Mode::empty())
+            .map_err(|errno| errno_error(path, errno))?;
+    }
+    let file = openat(&directory, *file_name, FILE_FLAGS, Mode::empty())
+        .map_err(|errno| errno_error(path, errno))?;
+    Ok(File::from(file))
+}
+
+fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
     let opened = file.metadata().map_err(BankError::io(FileAction::Read, path))?;
     if !opened.is_file() {
         return Err(not_regular(path));
@@ -35,6 +90,23 @@ fn open_without_following(path: &Path) -> Result<File, BankError> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
         .map_err(BankError::io(FileAction::Read, path))
+}
+
+fn refuse_link(directory: &OwnedFd, name: &OsStr, path: &Path) -> Result<(), BankError> {
+    match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(listed) if FileType::from_raw_mode(listed.st_mode) == FileType::Symlink => {
+            Err(refused(path, Refusal::Link))
+        }
+        Ok(_) => Ok(()),
+        Err(errno) => Err(errno_error(path, errno)),
+    }
+}
+
+fn outside_root(path: &Path) -> BankError {
+    BankError::io(FileAction::Read, path)(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "outside the import root",
+    ))
 }
 
 fn not_regular(path: &Path) -> BankError {
@@ -78,6 +150,36 @@ mod tests {
         symlink(&target, &link).unwrap();
         open_without_following(&link).unwrap_err();
         open_without_following(&target).unwrap();
+    }
+
+    #[test]
+    fn a_file_reached_through_a_linked_folder_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        let outside = directory.path().join("outside");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("image.bin"), b"abcd").unwrap();
+        symlink(&outside, root.join("folder")).unwrap();
+        assert!(matches!(
+            read_regular_file_within(&root, &root.join("folder").join("image.bin"), 4),
+            Err(BankError::Refused {
+                refusal: Refusal::Link,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_file_inside_the_root_is_read_through_its_folders() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        fs::create_dir_all(root.join("folder")).unwrap();
+        fs::write(root.join("folder").join("image.bin"), b"abcd").unwrap();
+        assert_eq!(
+            read_regular_file_within(&root, &root.join("folder").join("image.bin"), 4).unwrap(),
+            b"abcd"
+        );
     }
 
     #[test]

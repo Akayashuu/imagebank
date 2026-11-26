@@ -1,0 +1,175 @@
+use std::collections::HashSet;
+use std::io;
+use std::os::fd::{AsFd, OwnedFd};
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, open, openat, statat, unlinkat};
+use rustix::io::Errno;
+
+use super::{BlobStore, GcReport, TEMP_PREFIX};
+use crate::error::{BankError, FileAction};
+use crate::private_file::errno_error;
+
+impl BlobStore {
+    pub(crate) fn collect_garbage(
+        &self,
+        referenced: &HashSet<String>,
+        min_age: Duration,
+    ) -> Result<GcReport, BankError> {
+        let mut report = GcReport::default();
+        let Some(blobs) = open_root(&self.root)? else {
+            return Ok(report);
+        };
+        for shard in names(&blobs, &self.root)? {
+            let shard_path = self.root.join(&shard);
+            let Some(shard_dir) = open_shard(&blobs, &shard, &shard_path)? else {
+                continue;
+            };
+            #[cfg(test)]
+            if let Some(hook) = self.after_shard_open {
+                hook(&shard_path);
+            }
+            for file in names(&shard_dir, &shard_path)? {
+                collect_file(&shard_dir, &shard_path, &file, referenced, min_age, &mut report)?;
+            }
+        }
+        Ok(report)
+    }
+}
+
+fn directory_flags() -> OFlags {
+    OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY
+}
+
+fn open_root(root: &Path) -> Result<Option<OwnedFd>, BankError> {
+    match open(root, directory_flags(), Mode::empty()) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(Errno::NOENT) => Ok(None),
+        Err(errno) => Err(errno_error(root, errno)),
+    }
+}
+
+fn open_shard(blobs: &OwnedFd, shard: &str, path: &Path) -> Result<Option<OwnedFd>, BankError> {
+    let listed = match statat(blobs, shard, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(listed) => listed,
+        Err(Errno::NOENT) => return Ok(None),
+        Err(errno) => return Err(errno_error(path, errno)),
+    };
+    if FileType::from_raw_mode(listed.st_mode) != FileType::Directory {
+        return Ok(None);
+    }
+    match openat(blobs, shard, directory_flags(), Mode::empty()) {
+        Ok(fd) => Ok(Some(fd)),
+        Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(None),
+        Err(errno) => Err(errno_error(path, errno)),
+    }
+}
+
+fn names(directory: &impl AsFd, path: &Path) -> Result<Vec<String>, BankError> {
+    let listing = Dir::read_from(directory).map_err(|errno| errno_error(path, errno))?;
+    let mut found = Vec::new();
+    for entry in listing {
+        let entry = entry.map_err(|errno| errno_error(path, errno))?;
+        if let Some(name) = entry
+            .file_name()
+            .to_str()
+            .ok()
+            .filter(|name| *name != "." && *name != "..")
+        {
+            found.push(name.to_owned());
+        }
+    }
+    Ok(found)
+}
+
+fn collect_file(
+    shard: &OwnedFd,
+    shard_path: &Path,
+    name: &str,
+    referenced: &HashSet<String>,
+    min_age: Duration,
+    report: &mut GcReport,
+) -> Result<(), BankError> {
+    let path = shard_path.join(name);
+    let listed = match statat(shard, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(listed) => listed,
+        Err(Errno::NOENT) => return Ok(()),
+        Err(errno) => return Err(errno_error(&path, errno)),
+    };
+    if FileType::from_raw_mode(listed.st_mode) != FileType::RegularFile {
+        return Ok(());
+    }
+    let is_temp = name.starts_with(TEMP_PREFIX);
+    let stem = name.split('.').next().unwrap_or_default();
+    let removable = (is_temp || !referenced.contains(stem)) && is_older_than(&listed, min_age);
+    if !removable {
+        return Ok(());
+    }
+    match unlinkat(shard, name, AtFlags::empty()) {
+        Ok(()) => {}
+        Err(Errno::NOENT) => return Ok(()),
+        Err(errno) => return Err(BankError::io(FileAction::Remove, &path)(io::Error::from(errno))),
+    }
+    report.bytes_freed = report
+        .bytes_freed
+        .saturating_add(u64::try_from(listed.st_size).unwrap_or_default());
+    if is_temp {
+        report.temp_files_removed = report.temp_files_removed.saturating_add(1);
+    } else {
+        report.blobs_removed = report.blobs_removed.saturating_add(1);
+    }
+    Ok(())
+}
+
+fn is_older_than(listed: &Stat, min_age: Duration) -> bool {
+    let Ok(seconds) = u64::try_from(listed.st_mtime) else {
+        return false;
+    };
+    let Some(modified) = UNIX_EPOCH.checked_add(Duration::from_secs(seconds)) else {
+        return false;
+    };
+    SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= min_age)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+    use std::time::Duration;
+
+    use tempfile::TempDir;
+
+    use std::collections::HashSet;
+
+    use std::path::Path;
+
+    use super::super::BlobStore;
+
+    fn swap_shard_for_link_to_outside(shard: &Path) {
+        let Some(directory) = shard.parent().and_then(Path::parent) else {
+            return;
+        };
+        let moved = directory.join("moved");
+        let outside = directory.join("outside");
+        fs::rename(shard, &moved).unwrap();
+        symlink(&outside, shard).unwrap();
+    }
+
+    #[test]
+    fn a_shard_swapped_for_a_link_during_gc_is_not_followed_for_removal() {
+        let directory = TempDir::new().unwrap();
+        let blobs = directory.path().join("blobs");
+        fs::create_dir_all(blobs.join("ab")).unwrap();
+        fs::write(blobs.join("ab").join("abcdef.png"), b"stored").unwrap();
+        let outside = directory.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("abcdef.png"), b"outside").unwrap();
+        let mut store = BlobStore::new(blobs);
+        store.after_shard_open = Some(swap_shard_for_link_to_outside);
+        store.collect_garbage(&HashSet::new(), Duration::ZERO).unwrap();
+        assert_eq!(fs::read(outside.join("abcdef.png")).unwrap(), b"outside");
+    }
+}

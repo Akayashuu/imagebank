@@ -1,8 +1,8 @@
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use serde::Serialize;
 use tempfile::NamedTempFile;
@@ -10,6 +10,8 @@ use tempfile::NamedTempFile;
 use crate::error::{BankError, FileAction, Refusal};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::private_file::{open_no_follow, refused};
+
+mod gc;
 
 const TEMP_PREFIX: &str = ".tmp";
 
@@ -19,6 +21,8 @@ pub(crate) struct BlobStore {
     root: PathBuf,
     #[cfg(test)]
     pub(crate) refuse_removal: bool,
+    #[cfg(test)]
+    pub(crate) after_shard_open: Option<fn(&Path)>,
 }
 
 /// What a garbage collection removed.
@@ -38,6 +42,8 @@ impl BlobStore {
             root,
             #[cfg(test)]
             refuse_removal: false,
+            #[cfg(test)]
+            after_shard_open: None,
         }
     }
 
@@ -136,54 +142,6 @@ impl BlobStore {
             .map_err(BankError::io(FileAction::Read, &path))?;
         Ok(file)
     }
-
-    pub(crate) fn collect_garbage(
-        &self,
-        referenced: &HashSet<String>,
-        min_age: Duration,
-    ) -> Result<GcReport, BankError> {
-        let mut report = GcReport::default();
-        if !self.root.is_dir() {
-            return Ok(report);
-        }
-        for shard in list(&self.root)? {
-            if is_plain_dir(&shard) {
-                for file in list(&shard)? {
-                    if is_plain_file(&file) {
-                        Self::collect_file(&file, referenced, min_age, &mut report)?;
-                    }
-                }
-            }
-        }
-        Ok(report)
-    }
-
-    fn collect_file(
-        file: &Path,
-        referenced: &HashSet<String>,
-        min_age: Duration,
-        report: &mut GcReport,
-    ) -> Result<(), BankError> {
-        let name = file
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or_default();
-        let is_temp = name.starts_with(TEMP_PREFIX);
-        let stem = name.split('.').next().unwrap_or_default();
-        let removable = (is_temp || !referenced.contains(stem)) && is_older_than(file, min_age);
-        if !removable {
-            return Ok(());
-        }
-        let size = fs::metadata(file).map_or(0, |metadata| metadata.len());
-        fs::remove_file(file).map_err(BankError::io(FileAction::Remove, file))?;
-        report.bytes_freed = report.bytes_freed.saturating_add(size);
-        if is_temp {
-            report.temp_files_removed = report.temp_files_removed.saturating_add(1);
-        } else {
-            report.blobs_removed = report.blobs_removed.saturating_add(1);
-        }
-        Ok(())
-    }
 }
 
 fn ensure_shard(shard: &Path) -> Result<bool, BankError> {
@@ -256,30 +214,6 @@ fn write_synced(temp: &mut NamedTempFile, bytes: &[u8]) -> io::Result<()> {
     temp.as_file().sync_all()
 }
 
-fn is_older_than(file: &Path, min_age: Duration) -> bool {
-    fs::metadata(file)
-        .and_then(|metadata| metadata.modified())
-        .ok()
-        .and_then(|modified| SystemTime::now().duration_since(modified).ok())
-        .is_some_and(|age| age >= min_age)
-}
-
-fn is_plain_dir(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
-}
-
-fn is_plain_file(path: &Path) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file())
-}
-
-fn list(directory: &Path) -> Result<Vec<PathBuf>, BankError> {
-    let entries = fs::read_dir(directory).map_err(BankError::io(FileAction::List, directory))?;
-    entries
-        .map(|entry| entry.map(|entry| entry.path()))
-        .collect::<Result<_, _>>()
-        .map_err(BankError::io(FileAction::List, directory))
-}
-
 fn directories_to_sync(root: &Path, shards: &BTreeSet<String>, created_shard: bool) -> Vec<PathBuf> {
     let mut directories: Vec<PathBuf> = shards.iter().map(|shard| root.join(shard)).collect();
     if created_shard {
@@ -290,6 +224,9 @@ fn directories_to_sync(root: &Path, shards: &BTreeSet<String>, created_shard: bo
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+    use std::time::Duration;
+
     use super::*;
     use crate::image::fixture;
 

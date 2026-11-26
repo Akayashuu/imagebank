@@ -3,6 +3,8 @@ use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use rustix::io::Errno;
+
 use crate::error::{BankError, FileAction, Refusal};
 
 const PRIVATE_MODE: u32 = 0o600;
@@ -65,6 +67,16 @@ pub(crate) fn sidecars_of(database: &Path) -> Vec<PathBuf> {
             PathBuf::from(name)
         })
         .collect()
+}
+
+pub(crate) fn errno_error(path: &Path, errno: Errno) -> BankError {
+    if errno == Errno::LOOP {
+        refused(path, Refusal::Link)
+    } else if errno == Errno::NOTDIR {
+        refused(path, Refusal::NotADirectory)
+    } else {
+        BankError::io(FileAction::Read, path)(io::Error::from(errno))
+    }
 }
 
 pub(crate) fn refused(path: &Path, refusal: Refusal) -> BankError {

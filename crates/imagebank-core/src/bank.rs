@@ -11,7 +11,7 @@ use crate::blob::{BlobStore, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
-use crate::file::read_regular_file;
+use crate::file::{read_regular_file, read_regular_file_within};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::lock::{LockAnchor, lock_exclusive_within, lock_shared_within};
@@ -73,6 +73,10 @@ pub(crate) struct StagedImage {
     pub(crate) entry: NewEntry,
     pub(crate) image: ImageInfo,
     pub(crate) bytes: Vec<u8>,
+}
+
+fn image_limit() -> u64 {
+    u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX)
 }
 
 impl Bank {
@@ -194,12 +198,15 @@ impl Bank {
 
     /// Reads an image file from disk, refusing anything over the size limit before reading it.
     ///
+    /// Only the last path component is refused when it is a symbolic link. Folders above it
+    /// are followed; an import walks its tree from a root and checks every folder on the way.
+    ///
     /// # Errors
     ///
     /// Returns [`BankError::Io`] when the file cannot be read and
     /// [`BankError::Image`] when it is too large.
     pub fn read_image_file(path: &Path) -> Result<Vec<u8>, BankError> {
-        read_regular_file(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
+        read_regular_file(path, image_limit())
     }
 
     /// Checks that an image file would be accepted, without storing anything.
@@ -210,6 +217,16 @@ impl Bank {
     /// [`BankError::Image`] when its bytes are not an accepted image.
     pub fn check_image_file(path: &Path) -> Result<(), BankError> {
         let bytes = Self::read_image_file(path)?;
+        ImageInfo::read(&bytes)?;
+        Ok(())
+    }
+
+    pub(crate) fn read_image_within(base: &Path, path: &Path) -> Result<Vec<u8>, BankError> {
+        read_regular_file_within(base, path, image_limit())
+    }
+
+    pub(crate) fn check_image_within(base: &Path, path: &Path) -> Result<(), BankError> {
+        let bytes = Self::read_image_within(base, path)?;
         ImageInfo::read(&bytes)?;
         Ok(())
     }
