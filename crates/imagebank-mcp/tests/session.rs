@@ -293,6 +293,18 @@ fn an_unknown_tool_is_not_echoed() {
 }
 
 #[test]
+fn an_unknown_argument_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let key = "k".repeat(10_240);
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(key.clone(), json!(1));
+    let replies = session(&directory, &[call(1, "bank_projects", &Value::Object(arguments))]);
+    let message = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&key));
+}
+
+#[test]
 fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
     let directory = tempfile::tempdir().unwrap();
     fs::write(directory.path().join("casino_a.png"), png(1)).unwrap();

@@ -20,8 +20,8 @@ pub(crate) enum ToolError {
     Bank(#[from] BankError),
     #[error("the arguments do not fit the tool")]
     Arguments(#[source] serde_json::Error),
-    #[error("`{key}` is not an argument of this tool")]
-    Unexpected { key: String },
+    #[error("this tool has no argument of that name")]
+    Unexpected,
     #[error("this server has no tool of that name")]
     Unknown,
     #[error("this server reads local files only from its allowed folders")]
@@ -141,8 +141,8 @@ fn call_json(
     match name {
         "bank_projects" => {
             let extra: Map<String, Value> = parse(arguments)?;
-            if let Some(key) = extra.keys().next() {
-                return Err(ToolError::Unexpected { key: key.clone() });
+            if !extra.is_empty() {
+                return Err(ToolError::Unexpected);
             }
             let mut views = Vec::new();
             for project in bank.projects()? {
