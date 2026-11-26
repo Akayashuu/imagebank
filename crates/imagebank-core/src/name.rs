@@ -58,6 +58,12 @@ pub enum InvalidName {
         /// The refused text.
         text: String,
     },
+    /// The text is not valid UTF-8, so it has no name at all.
+    #[error("{kind} is not valid UTF-8")]
+    NotUtf8 {
+        /// The kind of name that was expected.
+        kind: NameKind,
+    },
     /// The text holds a character the kind refuses.
     #[error("{kind} cannot hold {character:?}, in `{text}`")]
     Character {

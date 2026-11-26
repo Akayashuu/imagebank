@@ -1,8 +1,11 @@
+use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tempfile::TempDir;
@@ -17,6 +20,7 @@ use crate::name::Slug;
 const SOURCES_DIR: &str = "sources";
 const MANIFEST_FILE: &str = "manifest.json";
 const STAGING_PREFIX: &str = ".imagebank-export-";
+const FILE_NAME_MAX_BYTES: usize = 255;
 
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -50,7 +54,8 @@ impl Bank {
     /// Writes a collection as `manifest.json` plus its images under `sources/`.
     ///
     /// Entry names holding `:` (frames imported from sub-folders) become
-    /// sub-folders again. The files are first written to a staging folder
+    /// sub-folders again, and a file name that would collide with another or
+    /// exceed 255 bytes gets a counter or is shortened. The files are first written to a staging folder
     /// beside `target`, which is renamed to `target` only once complete, so a
     /// failed export leaves no partial folder behind. The published folder is
     /// readable by its owner only.
@@ -80,10 +85,11 @@ impl Bank {
         ensure_empty(target)?;
         let mut entries = self.all_entries(project, collection)?;
         entries.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut plan = SourcePlan::default();
+        let sources: Vec<String> = entries.iter().map(|entry| plan.place(entry)).collect();
         let staging = staging_dir(target)?;
         let mut exported = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let source = source_path(entry);
+        for (entry, source) in entries.iter().zip(sources) {
             let destination = staging.path().join(&source);
             if let Some(parent) = destination.parent() {
                 fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
@@ -109,6 +115,7 @@ impl Bank {
         let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
         fs::write(&manifest_path, text).map_err(BankError::io(FileAction::Write, &manifest_path))?;
+        clear_empty_target(target)?;
         publish(&staging, target)?;
         Ok(ExportReport {
             directory: target.to_owned(),
@@ -161,25 +168,109 @@ fn staging_dir(target: &Path) -> Result<TempDir, BankError> {
 }
 
 fn publish(staging: &TempDir, target: &Path) -> Result<(), BankError> {
+    renameat_with(CWD, staging.path(), CWD, target, RenameFlags::NOREPLACE)
+        .map_err(io::Error::from)
+        .map_err(BankError::io(FileAction::Write, target))
+}
+
+fn clear_empty_target(target: &Path) -> Result<(), BankError> {
     if target.exists() {
         fs::remove_dir(target).map_err(BankError::io(FileAction::Write, target))?;
     }
-    fs::rename(staging.path(), target).map_err(BankError::io(FileAction::Write, target))
+    Ok(())
 }
 
-fn source_path(entry: &Entry) -> String {
-    let parts: Vec<&str> = entry
-        .name
-        .as_str()
-        .split(':')
-        .map(|part| match part {
-            "" | "." | ".." => "_",
-            other => other,
-        })
-        .collect();
-    format!(
-        "{SOURCES_DIR}/{}.{}",
-        parts.join("/"),
-        entry.image.format.extension()
-    )
+#[derive(Default)]
+struct SourcePlan {
+    files: HashSet<String>,
+    dirs: HashSet<String>,
+}
+
+impl SourcePlan {
+    fn place(&mut self, entry: &Entry) -> String {
+        let mut parts: Vec<&str> = entry.name.as_str().split(':').map(sanitize_part).collect();
+        let stem = parts.pop().unwrap_or_default();
+        let mut folders = String::new();
+        for folder in &parts {
+            folders.push_str(truncate_bytes(folder, FILE_NAME_MAX_BYTES));
+            folders.push('/');
+        }
+        let extension = entry.image.format.extension();
+        let mut counter: u64 = 1;
+        loop {
+            let candidate = format!("{SOURCES_DIR}/{folders}{}", file_name(stem, counter, extension));
+            if self.is_free(&candidate) {
+                self.claim(&candidate);
+                return candidate;
+            }
+            counter = counter.saturating_add(1);
+        }
+    }
+
+    fn is_free(&self, candidate: &str) -> bool {
+        !self.files.contains(candidate)
+            && !self.dirs.contains(candidate)
+            && ancestors(candidate).all(|dir| !self.files.contains(dir))
+    }
+
+    fn claim(&mut self, candidate: &str) {
+        self.files.insert(candidate.to_owned());
+        for dir in ancestors(candidate) {
+            self.dirs.insert(dir.to_owned());
+        }
+    }
+}
+
+fn sanitize_part(part: &str) -> &str {
+    match part {
+        "" | "." | ".." => "_",
+        other => other,
+    }
+}
+
+fn file_name(stem: &str, counter: u64, extension: &str) -> String {
+    let suffix = if counter == 1 {
+        String::new()
+    } else {
+        format!("_{counter}")
+    };
+    let room = FILE_NAME_MAX_BYTES
+        .saturating_sub(extension.len())
+        .saturating_sub(1)
+        .saturating_sub(suffix.len());
+    format!("{}{suffix}.{extension}", truncate_bytes(stem, room))
+}
+
+fn truncate_bytes(text: &str, max: usize) -> &str {
+    let mut end = max.min(text.len());
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text.get(..end).unwrap_or_default()
+}
+
+fn ancestors(path: &str) -> impl Iterator<Item = &str> {
+    path.rmatch_indices('/')
+        .map(|(index, _)| path.get(..index).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::publish;
+    use std::fs;
+
+    #[test]
+    fn publish_never_replaces_a_target_that_appeared_meanwhile() {
+        let parent = tempfile::tempdir().unwrap();
+        let staging = tempfile::Builder::new()
+            .prefix(".staging")
+            .tempdir_in(parent.path())
+            .unwrap();
+        fs::write(staging.path().join("manifest.json"), "exported").unwrap();
+        let target = parent.path().join("out");
+        fs::create_dir(&target).unwrap();
+        assert!(publish(&staging, &target).is_err());
+        assert!(target.is_dir());
+        assert!(!target.join("manifest.json").exists());
+    }
 }

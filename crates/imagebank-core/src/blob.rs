@@ -52,7 +52,7 @@ impl BlobStore {
         let mut shards = BTreeSet::new();
         for (info, bytes) in images {
             if self.write_new(info, bytes)? {
-                shards.insert(info.hash.shard().to_owned());
+                shards.insert(info.hash.shard().clone());
             }
         }
         for shard in shards {

@@ -25,12 +25,11 @@ pub struct ImageHash(String);
 impl ImageHash {
     /// Hashes the given bytes.
     pub fn of(bytes: &[u8]) -> Self {
-        let digest = Sha256::digest(bytes);
-        let mut hex = String::with_capacity(HASH_HEX_CHARS);
-        for byte in digest {
-            hex.push(hex_digit(byte >> 4));
-            hex.push(hex_digit(byte & 0x0f));
-        }
+        let hex = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat();
         Self(hex)
     }
 
@@ -40,13 +39,9 @@ impl ImageHash {
     }
 
     /// The first two hex digits, the name of the blob's directory.
-    pub fn shard(&self) -> &str {
-        self.0.get(..2).unwrap_or_default()
+    pub fn shard(&self) -> String {
+        self.0.chars().take(2).collect()
     }
-}
-
-fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 /// Why a piece of text is not an [`ImageHash`].
@@ -267,6 +262,14 @@ mod tests {
         assert_eq!((info.format, info.width, info.height), (ImageFormat::Png, 32, 16));
         assert_eq!(info.hash.as_str().len(), 64);
         assert_eq!(info.hash.shard().len(), 2);
+    }
+
+    #[test]
+    fn the_hash_of_known_bytes_is_the_published_sha256() {
+        assert_eq!(
+            ImageHash::of(b"abc").as_str(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

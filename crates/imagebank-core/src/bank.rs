@@ -149,6 +149,18 @@ impl Bank {
         fs::read(path).map_err(BankError::io(FileAction::Read, path))
     }
 
+    /// Checks that an image file would be accepted, without storing anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when the file cannot be read and
+    /// [`BankError::Image`] when its bytes are not an accepted image.
+    pub fn check_image_file(path: &Path) -> Result<(), BankError> {
+        let bytes = Self::read_image_file(path)?;
+        ImageInfo::read(&bytes)?;
+        Ok(())
+    }
+
     /// One entry in full.
     ///
     /// # Errors
