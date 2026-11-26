@@ -283,7 +283,10 @@ async fn a_rating_filter_that_is_not_a_number_is_invalid_and_named() {
     let (status, body) = json_of(&app, get("/v1/entries?min_rating=five")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid");
-    assert!(body["error"]["message"].as_str().unwrap().contains("`five`"));
+    assert_eq!(
+        body["error"]["message"],
+        "`min_rating`: a rating is a whole number from 0 to 5"
+    );
 }
 
 #[tokio::test]

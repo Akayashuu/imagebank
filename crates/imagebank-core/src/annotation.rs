@@ -94,9 +94,7 @@ impl FromStr for Rating {
     type Err = InvalidInput;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        let rating = text.parse::<i64>().ok().ok_or_else(|| InvalidInput::RatingText {
-            text: text.to_owned(),
-        })?;
+        let rating = text.parse::<i64>().ok().ok_or(InvalidInput::RatingText)?;
         Self::try_from(rating)
     }
 }
@@ -259,6 +257,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rating_that_is_not_a_number_is_refused_without_echoing_it() {
+        let text = "9".repeat(10_240);
+        let message = text.parse::<Rating>().unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+    }
+
+    #[test]
     fn ratings_stop_at_five() {
         assert_eq!(Rating::try_from(5).unwrap().get(), 5);
         Rating::try_from(6).unwrap_err();
@@ -294,11 +300,8 @@ mod tests {
     }
 
     #[test]
-    fn a_rating_too_large_to_parse_is_named_as_written() {
+    fn a_rating_too_large_to_parse_is_refused_as_not_a_whole_number() {
         let error = "99999999999999999999".parse::<Rating>().unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "a rating is 0 to 5, not `99999999999999999999`"
-        );
+        assert_eq!(error.to_string(), "a rating is a whole number from 0 to 5");
     }
 }
