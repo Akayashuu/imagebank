@@ -206,6 +206,14 @@ fn discover(root: &Path) -> Result<Discovery, BankError> {
         }
     }
     directories.sort();
+    if !directories.is_empty() {
+        for path in image_files(root).filter(|path| path.parent() == Some(root)) {
+            found.failures.push(ImportFailure {
+                path,
+                reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
+            });
+        }
+    }
     if directories.is_empty() && holds_images(root) {
         directories.push(root.to_owned());
     }

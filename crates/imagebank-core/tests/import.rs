@@ -266,3 +266,18 @@ fn a_batch_folder_name_that_is_not_utf8_is_a_failure_not_a_renamed_collection() 
     );
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
 }
+
+#[test]
+fn an_image_at_the_root_next_to_batch_folders_is_a_failure_not_silently_skipped() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    fs::write(incoming.join("loose.png"), png(8, 8, 9)).unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    let loose = incoming.join("loose.png");
+    assert!(
+        report.failures.iter().any(|failure| failure.path == loose),
+        "{:?}",
+        report.failures
+    );
+}
