@@ -204,12 +204,32 @@ fn is_format_character(character: char) -> bool {
         .any(|&(first, last)| (first..=last).contains(&character))
 }
 
+fn joins_letters(characters: &[char], position: usize, joiner: char) -> bool {
+    let before = position
+        .checked_sub(1)
+        .and_then(|previous| characters.get(previous));
+    let after = characters.get(position.saturating_add(1));
+    matches!(joiner, '\u{200c}' | '\u{200d}')
+        && matches!((before, after), (Some(&before), Some(&after)) if is_joinable(before) && is_joinable(after))
+}
+
+fn is_joinable(character: char) -> bool {
+    character.is_alphanumeric()
+        || (!character.is_ascii()
+            && !character.is_whitespace()
+            && !character.is_control()
+            && !is_format_character(character))
+}
+
 impl FromStr for EntryName {
     type Err = InvalidName;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        check(NameKind::EntryName, text, |_, character| {
-            character != '/' && !character.is_control() && !is_format_character(character)
+        let characters: Vec<char> = text.chars().collect();
+        check(NameKind::EntryName, text, |position, character| {
+            character != '/'
+                && !character.is_control()
+                && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
             return Err(InvalidName::Character {
@@ -342,5 +362,30 @@ mod tests {
     fn actors_are_visible_ascii_without_spaces() {
         "agent:claude".parse::<Actor>().unwrap();
         "two words".parse::<Actor>().unwrap_err();
+    }
+
+    #[test]
+    fn entry_names_keep_joiners_between_letters_and_emoji() {
+        for kept in [
+            "family-\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{067e}\u{06cc}\u{0634}\u{200c}\u{0646}\u{0647}\u{0627}\u{062f}",
+            "e\u{200d}\u{00e9}",
+        ] {
+            kept.parse::<EntryName>().unwrap();
+        }
+    }
+
+    #[test]
+    fn entry_names_refuse_joiners_at_an_edge_or_next_to_a_space() {
+        for refused in [
+            "\u{200d}start",
+            "end\u{200c}",
+            "a\u{200d} b",
+            "a \u{200c}b",
+            "a\u{200d}\u{202e}b",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
     }
 }

@@ -39,10 +39,14 @@ imported, for example `2026-11-21-octopus-pet/sources/concepts/casino_a.png`.
 It never contains the machine's absolute path.
 
 An image whose name would contain a Unicode format character (zero-width
-spaces and joiners, bidirectional marks and overrides, the invisible
-operators, byte-order marks, language tags and similar characters of the
-general category `Cf`) is refused: it would look like another name and
-could hide text from a reader. It is listed in `failures` and left out.
+spaces, bidirectional marks and overrides, the invisible operators,
+byte-order marks, language tags and similar characters of the general
+category `Cf`) is refused: it would look like another name and could hide
+text from a reader. It is listed in `failures` and left out. The one
+exception is a zero-width joiner (U+200D) or non-joiner (U+200C) whose two
+neighbours are letters, marks, emoji or symbols, as in `family-👨‍👩‍👧` or
+Persian words written with a non-joiner; at an edge of the name or next to
+a space or a control character it is refused too.
 
 ## Linking an image to its job
 
