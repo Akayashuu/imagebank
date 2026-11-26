@@ -35,11 +35,21 @@ the add is refused as a link when the shard name refers to a link at that point.
 
 The bank refuses to run on a network filesystem. The root and `blobs/` are
 checked with `fstatfs` when opened, and a folder on NFS, CIFS or SMB (including
-SMB2 and SMB3), Ceph, Lustre, GPFS, 9P, AFS or Coda is refused with a network
-filesystem refusal, because their locks and renames do not give the guarantees
-the bank relies on. Two gaps remain: a FUSE mount has the same type for local
-and remote filesystems, so a remote FUSE mount is not caught, and a shard folder
-or a mount placed below `blobs/` is not checked one by one.
+SMB2 and SMB3), Ceph, Lustre, GPFS, 9P, AFS (both magics), Coda, NCP, GFS2 or
+OCFS2 is refused with a network filesystem refusal, because their locks and
+renames do not give the guarantees the bank relies on.
+
+Every FUSE mount is refused too, including local ones such as encfs or
+gocryptfs. The kernel reports the same type for sshfs, rclone and other remote
+FUSE mounts as for a local FUSE filesystem, and their locks and renames depend
+on a user-space daemon the bank cannot inspect. The refusal is a false positive
+for local FUSE, and it is the accepted cost: a remote FUSE mount must not be
+run as a data folder. Keep the data folder on a local disk or a local
+filesystem. The FUSE refusal is not measured on a real sshfs mount, because no
+such mount exists on the machine where it was written.
+
+One gap remains: a shard folder or a mount placed below `blobs/` is not checked
+one by one.
 
 ## Blobs
 

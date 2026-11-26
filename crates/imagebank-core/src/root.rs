@@ -99,17 +99,22 @@ pub(crate) fn refuse_link_named(parent: &impl AsFd, name: &str, display: &Path) 
     }
 }
 
-const NETWORK_FILESYSTEMS: [u64; 10] = [
+const NETWORK_FILESYSTEMS: [u64; 15] = [
     0x6969,
     0xFF53_4D42,
     0x517B,
     0xFE53_4D42,
     0x7375_7245,
     0x5346_414F,
+    0x6B41_4653,
     0x0102_1997,
     0x00C3_6400,
     0x0BD0_0BD0,
     0x4750_4653,
+    0x564C,
+    0x0116_1970,
+    0x7461_636F,
+    0x6573_5546,
 ];
 
 fn is_network_filesystem(magic: FsWord) -> bool {
@@ -141,10 +146,15 @@ mod tests {
             0xFE53_4D42,
             0x7375_7245,
             0x5346_414F,
+            0x6B41_4653,
             0x0102_1997,
             0x00C3_6400,
             0x0BD0_0BD0,
             0x4750_4653,
+            0x564C,
+            0x0116_1970,
+            0x7461_636F,
+            0x6573_5546,
         ] {
             assert!(is_network_filesystem(magic(value)), "{value:#x}");
         }
