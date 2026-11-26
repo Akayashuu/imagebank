@@ -144,7 +144,12 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
     assert_eq!((report.added, report.skipped), (1, 1));
     assert_eq!(report.failures, Vec::new());
-    assert_eq!(report.cleanup_failures.len(), 1);
+    let leftover = staged_image("cop", 3).image.hash;
+    assert_eq!(
+        report.cleanup_failures,
+        vec![format!("blob {leftover}: left for garbage collection")]
+    );
     let page = bank.search(&SearchQuery::default()).unwrap();
     assert_eq!(page.total, 2);
+    assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
 }

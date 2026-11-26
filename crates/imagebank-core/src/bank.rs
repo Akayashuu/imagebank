@@ -20,7 +20,7 @@ use crate::private_file::open_private;
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
     pub(crate) outcomes: Vec<Result<Option<Entry>, BankError>>,
-    pub(crate) cleanup: Option<BankError>,
+    pub(crate) leftovers: Vec<ImageHash>,
 }
 
 const INDEX_FILE: &str = "imagebank.db";
@@ -144,7 +144,7 @@ impl Bank {
         match outcome {
             Ok(added) => Ok(added),
             Err(error) => {
-                let _leftover = self.discard_unreferenced(&written);
+                self.remove_unreferenced(&written);
                 Err(error)
             }
         }
@@ -169,31 +169,35 @@ impl Bank {
         drop(writing);
         match outcomes {
             Ok(outcomes) => {
-                let cleanup = if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
-                    self.discard_unreferenced(&written).err()
+                let leftovers = if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
+                    self.remove_unreferenced(&written)
                 } else {
-                    None
+                    Vec::new()
                 };
-                Ok(ChunkOutcome { outcomes, cleanup })
+                Ok(ChunkOutcome { outcomes, leftovers })
             }
             Err(error) => {
-                let _leftover = self.discard_unreferenced(&written);
+                self.remove_unreferenced(&written);
                 Err(error)
             }
         }
     }
 
-    fn discard_unreferenced(&self, written: &[ImageInfo]) -> Result<(), BankError> {
+    fn remove_unreferenced(&self, written: &[ImageInfo]) -> Vec<ImageHash> {
         if written.is_empty() {
-            return Ok(());
+            return Vec::new();
         }
-        let _sweeping = lock_exclusive(&self.root)?;
-        for info in written {
-            if !self.catalog.image_stored(&info.hash)? {
-                self.blobs.remove(info)?;
-            }
-        }
-        Ok(())
+        let Ok(_sweeping) = lock_exclusive(&self.root) else {
+            return written.iter().map(|info| info.hash.clone()).collect();
+        };
+        written
+            .iter()
+            .filter(|info| match self.catalog.image_stored(&info.hash) {
+                Ok(stored) => !stored && self.blobs.remove(info).is_err(),
+                Err(_) => true,
+            })
+            .map(|info| info.hash.clone())
+            .collect()
     }
 
     /// Reads an image file from disk, refusing anything over the size limit before reading it.

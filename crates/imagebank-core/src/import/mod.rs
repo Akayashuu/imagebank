@@ -328,8 +328,10 @@ impl Bank {
             return Ok(());
         }
         let stored = self.add_chunk(&staged, actor)?;
-        if let Some(cleanup) = stored.cleanup {
-            report.cleanup_failures.push(cleanup.to_string());
+        for hash in stored.leftovers {
+            report
+                .cleanup_failures
+                .push(format!("blob {hash}: left for garbage collection"));
         }
         for (item, outcome) in staged.into_iter().zip(stored.outcomes) {
             match outcome {
