@@ -15,6 +15,13 @@ Resolved in this order: `--data <dir>`, then `IMAGEBANK_DATA`, then
 
 The directory is created with mode `0700` on first use.
 
+Links inside the data directory are never followed. A symbolic link at the
+root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`), or at
+`gc.lock` is refused with a link refusal, and so is a path that is not the
+folder or file the bank needs, or a folder owned by another user. Nothing is
+read or written through a link. The bank checks the root and `blobs/` without
+following links each time it opens.
+
 ## Blobs
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
@@ -71,7 +78,9 @@ The directory is created with mode `0700` on first use.
   is refused with an I/O error of kind storage-full, and no partial file is
   left behind.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
-  a symlink, is neither followed nor removed.
+  a symlink, is neither followed nor removed. The walk holds each folder open
+  and removes entries relative to that handle, so a folder swapped for a link
+  during the walk is not followed either.
 - A file `gc.lock` in the data directory, created when the bank opens,
   serialises collection against writes. The bank pins that file when it opens; if it is later replaced, each add and `gc` refuses with a `Replaced` refusal instead of locking a file no other writer shares. Each add, and each chunk of an import,
   holds a shared lock from the blob write until its catalog rows are committed. `gc` waits up to 10 seconds
@@ -92,8 +101,12 @@ The directory is created with mode `0700` on first use.
 
 ## Export
 
-`imagebank export` writes a collection into an empty target directory. The
-files go first into a staging folder `.imagebank-export-*` beside the target,
+`imagebank export` writes a collection into an empty target directory. Each
+exported file and the manifest are created owner-only (mode `0600`) with
+`O_EXCL` and `O_NOFOLLOW`: a file that already exists, or a link at its path,
+is refused and never overwritten or written through. Names that differ only
+by case get different files, so a case-insensitive filesystem cannot hold two
+images under one name. The files go first into a staging folder `.imagebank-export-*` beside the target,
 which is renamed to the target only once complete. A failed export removes
 the staging folder and leaves no target behind. Each image is written under
 `sources/` at the path its name gives, `:` making sub-folders. Two names that

@@ -92,9 +92,18 @@ fn image_limit() -> u64 {
 impl Bank {
     /// Opens the bank in `root`, creating the directory and the index on first use.
     ///
+    /// The root, its `blobs` folder, the index and `gc.lock` must each be a plain
+    /// file or folder: a symbolic link at any of them is refused with
+    /// [`BankError::Refused`] (`Refusal::Link`), as is a path that is not a folder
+    /// where one is needed or a folder owned by another user. Each path is
+    /// checked without following links, so the bank never reads or writes through
+    /// one. The bank pins `gc.lock` when it opens and refuses later if it is
+    /// replaced.
+    ///
     /// # Errors
     ///
-    /// Returns [`BankError::Io`] when the directory cannot be created and
+    /// Returns [`BankError::Io`] when the directory cannot be created,
+    /// [`BankError::Refused`] when a path is a link or not what the bank needs, and
     /// [`BankError::Database`] when the index cannot be opened or migrated.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, BankError> {
         let root = root.into();
