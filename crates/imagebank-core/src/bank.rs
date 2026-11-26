@@ -46,7 +46,7 @@ pub struct Bank {
     pub(crate) blobs: BlobStore,
     anchor: Arc<LockAnchor>,
     #[cfg(test)]
-    between_batches: Option<fn(&LockAnchor)>,
+    between_batches: Option<fn(&Bank)>,
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
@@ -406,7 +406,7 @@ impl Bank {
             let (batch, rest) = pending.split_at(pending.len().min(GARBAGE_BATCH_FILES));
             #[cfg(test)]
             if let Some(hook) = self.between_batches {
-                hook(&self.anchor);
+                hook(self);
             }
             let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
             for garbage in batch {
