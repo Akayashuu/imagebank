@@ -1,18 +1,32 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter::{self, once};
 
 use serde_json::{Map, Value};
 
 use crate::image::ImageFormat;
 
+pub(super) const MAX_REFERENCE_SEPARATORS: usize = 32;
+
 #[derive(Debug, Default)]
 pub(super) struct Index {
-    paths: HashMap<String, Best>,
-    file_names: HashMap<String, Best>,
-    folders: HashMap<String, Best>,
-    names: HashMap<String, usize>,
+    references: Vec<Box<str>>,
+    paths: Slots,
+    file_names: Slots,
+    folders: Slots,
+    names: Slots,
     too_deep: Vec<TooDeep>,
+}
+
+type Slots = HashMap<u64, Vec<Slot>>;
+
+#[derive(Debug, Clone, Copy)]
+struct Slot {
+    reference: usize,
+    start: usize,
+    end: usize,
+    best: Best,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,8 +34,6 @@ pub(super) struct TooDeep {
     pub(super) position: usize,
     pub(super) separators: usize,
 }
-
-pub(super) const MAX_REFERENCE_SEPARATORS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Best {
@@ -34,7 +46,19 @@ impl Index {
         let mut index = Self::default();
         for (position, job) in jobs {
             if let Some(name) = job.get("name").and_then(Value::as_str) {
-                index.names.entry(name.to_owned()).or_insert(position);
+                let reference = index.intern(name);
+                let candidate = Best {
+                    length: name.len(),
+                    job: Reverse(position),
+                };
+                offer(
+                    &mut index.names,
+                    &index.references,
+                    reference,
+                    0,
+                    name.len(),
+                    candidate,
+                );
             }
             for reference in references(job) {
                 let separators = reference.matches('/').count();
@@ -42,18 +66,40 @@ impl Index {
                     index.too_deep.push(TooDeep { position, separators });
                     continue;
                 }
+                let id = index.intern(reference);
                 let candidate = Best {
                     length: reference.len(),
                     job: Reverse(position),
                 };
-                for suffix in suffixes(reference) {
-                    offer(&mut index.paths, suffix, candidate);
+                for start in suffix_starts(reference) {
+                    offer(
+                        &mut index.paths,
+                        &index.references,
+                        id,
+                        start,
+                        reference.len(),
+                        candidate,
+                    );
                 }
-                offer(&mut index.file_names, reference, candidate);
+                offer(
+                    &mut index.file_names,
+                    &index.references,
+                    id,
+                    0,
+                    reference.len(),
+                    candidate,
+                );
                 let folder = reference.trim_end_matches('/');
                 if !ImageFormat::has_image_extension(reference) && !folder.is_empty() {
-                    for suffix in suffixes(folder) {
-                        offer(&mut index.folders, suffix, candidate);
+                    for start in suffix_starts(folder) {
+                        offer(
+                            &mut index.folders,
+                            &index.references,
+                            id,
+                            start,
+                            folder.len(),
+                            candidate,
+                        );
                     }
                 }
             }
@@ -61,19 +107,24 @@ impl Index {
         index
     }
 
+    fn intern(&mut self, text: &str) -> usize {
+        self.references.push(Box::from(text));
+        self.references.len().saturating_sub(1)
+    }
+
     pub(super) fn best_reference(&self, relative_path: &str) -> Option<usize> {
-        let by_path = self.paths.get(relative_path).copied();
+        let by_path = best_for(&self.paths, &self.references, relative_path);
         let by_file_name = suffixes(relative_path)
-            .filter_map(|suffix| self.file_names.get(suffix).copied())
+            .filter_map(|suffix| best_for(&self.file_names, &self.references, suffix))
             .max();
         let by_folder = ancestors(relative_path)
-            .filter_map(|ancestor| self.folders.get(ancestor).copied())
+            .filter_map(|ancestor| best_for(&self.folders, &self.references, ancestor))
             .max();
         by_path.or(by_file_name).or(by_folder).map(|best| best.job.0)
     }
 
     pub(super) fn named(&self, stem: &str) -> Option<usize> {
-        self.names.get(stem).copied()
+        best_for(&self.names, &self.references, stem).map(|best| best.job.0)
     }
 
     pub(super) fn too_deep(&self) -> &[TooDeep] {
@@ -81,17 +132,53 @@ impl Index {
     }
 
     #[cfg(test)]
-    pub(super) fn key_count(&self) -> usize {
-        self.paths
-            .len()
-            .saturating_add(self.file_names.len())
-            .saturating_add(self.folders.len())
+    pub(super) fn owned_text_bytes(&self) -> usize {
+        self.references.iter().map(|text| text.len()).sum()
     }
 }
 
-fn offer(map: &mut HashMap<String, Best>, key: &str, candidate: Best) {
-    let held = map.entry(key.to_owned()).or_insert(candidate);
-    *held = (*held).max(candidate);
+fn offer(
+    slots: &mut Slots,
+    references: &[Box<str>],
+    reference: usize,
+    start: usize,
+    end: usize,
+    candidate: Best,
+) {
+    let Some(key) = references.get(reference).and_then(|text| text.get(start..end)) else {
+        return;
+    };
+    let bucket = slots.entry(hash_of(key)).or_default();
+    match bucket
+        .iter_mut()
+        .find(|slot| slot_text(references, slot) == Some(key))
+    {
+        Some(slot) => slot.best = slot.best.max(candidate),
+        None => bucket.push(Slot {
+            reference,
+            start,
+            end,
+            best: candidate,
+        }),
+    }
+}
+
+fn best_for(slots: &Slots, references: &[Box<str>], key: &str) -> Option<Best> {
+    slots
+        .get(&hash_of(key))?
+        .iter()
+        .find(|slot| slot_text(references, slot) == Some(key))
+        .map(|slot| slot.best)
+}
+
+fn slot_text<'a>(references: &'a [Box<str>], slot: &Slot) -> Option<&'a str> {
+    references.get(slot.reference)?.get(slot.start..slot.end)
+}
+
+fn hash_of(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 fn references(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -108,11 +195,12 @@ fn direct_strings(value: &Value) -> Vec<&str> {
     }
 }
 
+fn suffix_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
+    once(0).chain(text.match_indices('/').map(|(index, _)| index.saturating_add(1)))
+}
+
 fn suffixes(text: &str) -> impl Iterator<Item = &str> {
-    once(text).chain(
-        text.match_indices('/')
-            .filter_map(move |(index, _)| text.get(index.saturating_add(1)..)),
-    )
+    suffix_starts(text).filter_map(move |start| text.get(start..))
 }
 
 fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {

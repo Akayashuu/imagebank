@@ -270,7 +270,7 @@ fn a_reference_deeper_than_the_cap_takes_no_index_keys() {
     let deep = vec!["a"; 2000].join("/");
     let text = format!(r#"{{"jobs":[{{"output":"{deep}"}}]}}"#);
     let manifest = Manifest::parse(&text).unwrap();
-    assert_eq!(manifest.index.key_count(), 0);
+    assert_eq!(manifest.index.owned_text_bytes(), 0);
     assert_eq!(manifest.unlinkable().len(), 1);
     assert!(manifest.job_for(&format!("{deep}/frame.png")).is_none());
 }
@@ -284,4 +284,22 @@ fn a_reference_at_the_cap_still_links_its_images() {
     assert_eq!(manifest.unlinkable(), Vec::<String>::new());
     let job = manifest.job_for(&format!("{reference}/frame.png")).unwrap();
     assert_eq!(job.get("name"), Some(&Value::String("capped".to_owned())));
+}
+
+#[test]
+fn the_index_owns_no_more_text_than_the_references_hold() {
+    let references: Vec<String> = (0..6)
+        .map(|index| vec![format!("{index}{}", "p".repeat(200)); 33].join("/"))
+        .collect();
+    let text = format!(
+        r#"{{"jobs":[{{"refs":{}}}]}}"#,
+        serde_json::to_string(&references).unwrap()
+    );
+    let manifest = Manifest::parse(&text).unwrap();
+    let total: usize = references.iter().map(String::len).sum();
+    assert!(
+        manifest.index.owned_text_bytes() <= 2 * total,
+        "{} owned bytes for {total} bytes of references",
+        manifest.index.owned_text_bytes()
+    );
 }
