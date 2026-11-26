@@ -19,8 +19,9 @@ The directory is created with mode `0700` on first use.
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
   sniffed format. Two adds of the same bytes write one file.
-- A write goes to `<hash>.<ext>.tmp` in the final directory, is synced, then
-  renamed. A crash leaves at worst a `.tmp` file, never a truncated blob.
+- A write goes to a temporary file `.tmpXXXXXX` (six random characters after
+  `.tmp`) in the shard directory `blobs/ab/`, is synced, then renamed to
+  `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a truncated blob.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - One image is at most 32 MiB. The format and the size come from the file
