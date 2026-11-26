@@ -6,8 +6,11 @@ cd "$(dirname "$0")"
 cap_limits=(-p MemoryMax=6G -p MemorySwapMax=0)
 memory_cap=()
 
-if [[ -n "${IMAGEBANK_UNCAPPED:-}" ]]; then
-    echo "check.sh: IMAGEBANK_UNCAPPED is set, the checks run without a memory cap" >&2
+if [[ "${IMAGEBANK_UNCAPPED:-}" == 1 ]]; then
+    echo "check.sh: IMAGEBANK_UNCAPPED=1, the checks run without a memory cap" >&2
+elif [[ -v IMAGEBANK_UNCAPPED ]]; then
+    echo "check.sh: IMAGEBANK_UNCAPPED must be exactly 1 to run without a memory cap, got '$IMAGEBANK_UNCAPPED'" >&2
+    exit 1
 elif probe_error=$(systemd-run --user --scope "${cap_limits[@]}" -q true 2>&1); then
     memory_cap=(systemd-run --user --scope "${cap_limits[@]}" -q)
 elif [[ "${GITHUB_ACTIONS:-}" == true ]]; then
