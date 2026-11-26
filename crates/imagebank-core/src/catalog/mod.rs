@@ -1,4 +1,5 @@
 mod migrate;
+mod plan;
 mod read;
 mod row;
 #[cfg(test)]

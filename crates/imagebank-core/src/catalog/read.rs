@@ -3,9 +3,8 @@ use std::collections::HashSet;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
-use super::row::{
-    ENTRY_COLUMNS, ENTRY_JOINS, ENTRY_JOINS_ANNOTATION_FIRST, ENTRY_JOINS_ENTRY_FIRST, RawEntry, parse_object,
-};
+use super::plan::plan_for;
+use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
 use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
@@ -23,12 +22,13 @@ impl Catalog {
 
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
         self.snapshot(IndexAction::Search, |connection| {
-            let filter = Filter::from_query(query, joins_for(connection, query)?);
-            let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", filter.clause());
+            let choice = plan_for(connection, query)?;
+            let counted = Filter::from_query(query, ENTRY_JOINS, None);
+            let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", counted.clause());
             let total: i64 = connection
-                .query_row(&count_sql, params_from_iter(&filter.values), |row| row.get(0))
+                .query_row(&count_sql, params_from_iter(&counted.values), |row| row.get(0))
                 .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
-            let page = filter.clone().after(query.after);
+            let page = Filter::from_query(query, choice.joins, choice.tag).after(query.after);
             let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
             let mut values = page.values;
             values.push(SqlValue::Integer(i64::from(query.limit)));
@@ -55,6 +55,7 @@ impl Catalog {
                 ..SearchQuery::default()
             },
             ENTRY_JOINS,
+            None,
         );
         self.read(IndexAction::Read, |connection| {
             read_entries(connection, &filter.ordered_entries_sql(), &filter.values)
@@ -263,7 +264,7 @@ struct Filter {
 }
 
 impl Filter {
-    fn from_query(query: &SearchQuery, joins: &'static str) -> Self {
+    fn from_query(query: &SearchQuery, joins: &'static str, driving_tag: Option<&Slug>) -> Self {
         let mut filter = Self {
             joins,
             conditions: Vec::new(),
@@ -285,6 +286,9 @@ impl Filter {
                 "EXISTS (SELECT 1 FROM tag t WHERE t.entry_id = e.id AND t.tag = ?)",
                 [text(tag.as_str())],
             );
+        }
+        if let Some(tag) = driving_tag {
+            filter.add("t.tag = ?", [text(tag.as_str())]);
         }
         if let Some(rating) = query.min_rating {
             filter.add("a.rating >= ?", [SqlValue::Integer(i64::from(rating.get()))]);
@@ -343,38 +347,13 @@ impl Filter {
 
 #[cfg(test)]
 pub(super) fn search_plan(connection: &Connection, query: &SearchQuery) -> Result<String, BankError> {
-    let filter = Filter::from_query(query, joins_for(connection, query)?);
+    let choice = plan_for(connection, query)?;
+    let filter = Filter::from_query(query, choice.joins, choice.tag);
     let sql = format!("EXPLAIN QUERY PLAN {} LIMIT 100", filter.ordered_entries_sql());
     let mut statement = connection.prepare(&sql)?;
     let details = statement.query_map(params_from_iter(&filter.values), |row| row.get::<_, String>(3))?;
     let lines: Vec<String> = details.collect::<Result<_, _>>()?;
     Ok(lines.join("\n"))
-}
-
-const RARE_STATUS_MATCHES: i64 = 2_000;
-
-fn joins_for(connection: &Connection, query: &SearchQuery) -> Result<&'static str, BankError> {
-    if query.statuses.is_empty() {
-        return Ok(ENTRY_JOINS);
-    }
-    let placeholders = vec!["?"; query.statuses.len()].join(", ");
-    let sql = format!(
-        "SELECT count(*) FROM (SELECT 1 FROM annotation a WHERE a.status IN ({placeholders}) LIMIT ?)"
-    );
-    let mut values: Vec<SqlValue> = query
-        .statuses
-        .iter()
-        .map(|status| text(status.as_str()))
-        .collect();
-    values.push(SqlValue::Integer(RARE_STATUS_MATCHES + 1));
-    let matches: i64 = connection
-        .query_row(&sql, params_from_iter(values), |row| row.get(0))
-        .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
-    Ok(if matches <= RARE_STATUS_MATCHES {
-        ENTRY_JOINS_ANNOTATION_FIRST
-    } else {
-        ENTRY_JOINS_ENTRY_FIRST
-    })
 }
 
 fn next_cursor(entries: &[Entry], limit: u32) -> Option<Cursor> {
@@ -394,7 +373,7 @@ fn read_entries(connection: &Connection, sql: &str, values: &[SqlValue]) -> Resu
     Ok(entries)
 }
 
-fn text(value: &str) -> SqlValue {
+pub(super) fn text(value: &str) -> SqlValue {
     SqlValue::Text(value.to_owned())
 }
 
@@ -416,16 +395,18 @@ mod tests {
     use rusqlite::params_from_iter;
     use tempfile::TempDir;
 
-    use super::{Catalog, Filter, joins_for};
+    use super::super::plan::plan_for;
+    use super::{Catalog, Filter};
     use crate::error::IndexAction;
     use crate::listing::SearchQuery;
 
-    fn plan_for(query: &SearchQuery) -> String {
+    fn listing_plan(query: &SearchQuery) -> String {
         let directory = TempDir::new().expect("temp dir");
         let catalog = Catalog::open(&directory.path().join("imagebank.db")).expect("catalog");
         catalog
             .read(IndexAction::Read, |connection| {
-                let filter = Filter::from_query(query, joins_for(connection, query)?);
+                let choice = plan_for(connection, query)?;
+                let filter = Filter::from_query(query, choice.joins, choice.tag);
                 let sql = format!("EXPLAIN QUERY PLAN {}", filter.ordered_entries_sql());
                 let mut statement = connection.prepare(&sql)?;
                 let details =
@@ -443,13 +424,13 @@ mod tests {
             collection: Some("collection".parse().expect("slug")),
             ..SearchQuery::default()
         };
-        let plan = plan_for(&query);
+        let plan = listing_plan(&query);
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 
     #[test]
     fn the_whole_catalog_listing_reads_its_entries_in_order_without_sorting() {
-        let plan = plan_for(&SearchQuery::default());
+        let plan = listing_plan(&SearchQuery::default());
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 }

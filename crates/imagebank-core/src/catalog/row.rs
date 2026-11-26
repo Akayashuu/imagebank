@@ -34,6 +34,35 @@ pub(super) const ENTRY_JOINS_ANNOTATION_FIRST: &str = "FROM annotation a \
      CROSS JOIN image i ON i.hash = e.image_hash \
      LEFT JOIN generation g ON g.entry_id = e.id";
 
+pub(super) const GENERATION_FIRST: &str = "FROM generation g \
+     CROSS JOIN entry e ON e.id = g.entry_id \
+     CROSS JOIN collection c ON c.id = e.collection_id \
+     CROSS JOIN project p ON p.id = c.project_id \
+     CROSS JOIN image i ON i.hash = e.image_hash \
+     CROSS JOIN annotation a ON a.entry_id = e.id";
+
+pub(super) const TAG_FIRST: &str = "FROM tag t \
+     CROSS JOIN entry e ON e.id = t.entry_id \
+     CROSS JOIN collection c ON c.id = e.collection_id \
+     CROSS JOIN project p ON p.id = c.project_id \
+     CROSS JOIN image i ON i.hash = e.image_hash \
+     CROSS JOIN annotation a ON a.entry_id = e.id \
+     LEFT JOIN generation g ON g.entry_id = e.id";
+
+pub(super) const COLLECTION_FIRST: &str = "FROM collection c \
+     CROSS JOIN entry e ON e.collection_id = c.id \
+     CROSS JOIN project p ON p.id = c.project_id \
+     CROSS JOIN image i ON i.hash = e.image_hash \
+     CROSS JOIN annotation a ON a.entry_id = e.id \
+     LEFT JOIN generation g ON g.entry_id = e.id";
+
+pub(super) const PROJECT_FIRST: &str = "FROM project p \
+     CROSS JOIN collection c ON c.project_id = p.id \
+     CROSS JOIN entry e ON e.collection_id = c.id \
+     CROSS JOIN image i ON i.hash = e.image_hash \
+     CROSS JOIN annotation a ON a.entry_id = e.id \
+     LEFT JOIN generation g ON g.entry_id = e.id";
+
 #[derive(Debug)]
 pub(super) struct RawEntry {
     id: i64,
