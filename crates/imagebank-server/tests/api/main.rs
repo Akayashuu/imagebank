@@ -305,3 +305,28 @@ async fn a_page_holds_one_to_the_maximum_entries_over_http() {
     let (over, _) = json_of(&app, get("/v1/entries?limit=501")).await;
     assert_eq!(over, StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn a_search_pages_on_its_cursor_and_refuses_a_malformed_one() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    json_of(&app, upload(&png(1), "one.png", &entry)).await;
+    json_of(&app, upload(&png(2), "two.png", &entry)).await;
+    let (first_status, first) = json_of(&app, get("/v1/entries?limit=1")).await;
+    assert_eq!(first_status, StatusCode::OK);
+    let next = first["next"].as_str().unwrap().to_owned();
+    let (second_status, second) = json_of(&app, get(&format!("/v1/entries?limit=1&after={next}"))).await;
+    assert_eq!(second_status, StatusCode::OK);
+    assert_ne!(first["entries"][0]["id"], second["entries"][0]["id"]);
+    for malformed in [
+        "nonsense",
+        "1700000000000",
+        "99999999999999999999.1",
+        "1700000000000.0",
+    ] {
+        let (refused, _) = error_of(&app, get(&format!("/v1/entries?after={malformed}"))).await;
+        assert_eq!(refused, StatusCode::BAD_REQUEST, "{malformed}");
+    }
+    let (forged_status, _) = json_of(&app, get("/v1/entries?after=1.1")).await;
+    assert_eq!(forged_status, StatusCode::OK);
+}

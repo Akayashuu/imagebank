@@ -1,11 +1,13 @@
 use std::fmt;
+use std::str::FromStr;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::annotation::{Rating, Status};
 use crate::entry::{Entry, EntryId};
+use crate::error::InvalidInput;
 use crate::name::{Actor, Slug};
 
 /// The largest page a search returns.
@@ -59,12 +61,42 @@ impl Default for SearchQuery {
 }
 
 /// The position of an entry in a search, to continue the search after it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cursor {
     /// When the entry was created.
     pub created_at: Timestamp,
     /// The entry.
     pub id: EntryId,
+}
+
+impl fmt::Display for Cursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.created_at.as_millisecond(), self.id)
+    }
+}
+
+impl FromStr for Cursor {
+    type Err = InvalidInput;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let refused = || InvalidInput::Cursor {
+            text: text.to_owned(),
+        };
+        let (millis, id) = text.split_once('.').ok_or_else(refused)?;
+        let created_at = millis
+            .parse::<i64>()
+            .ok()
+            .and_then(|millis| Timestamp::from_millisecond(millis).ok())
+            .ok_or_else(refused)?;
+        let id = id.parse::<EntryId>().ok().ok_or_else(refused)?;
+        Ok(Self { created_at, id })
+    }
+}
+
+impl Serialize for Cursor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
 }
 
 /// One page of a search, newest first.

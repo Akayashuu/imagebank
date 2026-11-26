@@ -111,7 +111,8 @@ fn search_properties() -> Value {
         "seed": {"type": "integer"},
         "text": {"type": "string", "description": "in the name, prompt, negative or note, any case"},
         "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": DEFAULT_PAGE},
-        "offset": {"type": "integer", "minimum": 0, "default": 0}
+        "offset": {"type": "integer", "minimum": 0, "default": 0},
+        "after": {"type": "string", "description": "the next of the previous page, passed back unchanged"}
     })
 }
 

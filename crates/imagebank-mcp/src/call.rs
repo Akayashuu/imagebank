@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, CollectionSummary, DEFAULT_PAGE, EntryId, EntryName,
+    Actor, AnnotationChange, Bank, BankError, CollectionSummary, Cursor, DEFAULT_PAGE, EntryId, EntryName,
     Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
 };
 use serde::de::DeserializeOwned;
@@ -43,6 +43,7 @@ struct SearchArgs {
     text: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
+    after: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -152,7 +153,8 @@ fn call_json(
         }
         "bank_search" => {
             let args: SearchArgs = parse(arguments)?;
-            Ok(vec![text(&bank.search(&search_query(args))?)])
+            let query = search_query(args)?;
+            Ok(vec![text(&bank.search(&query)?)])
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
@@ -212,8 +214,9 @@ fn text(value: &impl Serialize) -> Value {
     json!({"type": "text", "text": rendered})
 }
 
-fn search_query(args: SearchArgs) -> SearchQuery {
-    SearchQuery {
+fn search_query(args: SearchArgs) -> Result<SearchQuery, BankError> {
+    let after = args.after.map(|text| text.parse::<Cursor>()).transpose()?;
+    Ok(SearchQuery {
         project: args.project,
         collection: args.collection,
         statuses: args.status,
@@ -224,8 +227,8 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         text: args.text,
         limit: args.limit.unwrap_or(DEFAULT_PAGE),
         offset: args.offset.unwrap_or_default(),
-        after: None,
-    }
+        after,
+    })
 }
 
 fn new_entry(args: AddArgs) -> Result<NewEntry, BankError> {

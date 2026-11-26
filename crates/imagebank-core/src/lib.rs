@@ -47,7 +47,7 @@ pub use image::{
 };
 pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
-    CollectionSummary, DEFAULT_PAGE, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage,
+    CollectionSummary, Cursor, DEFAULT_PAGE, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage,
     SearchQuery,
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};

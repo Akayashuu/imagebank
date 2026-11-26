@@ -135,7 +135,8 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   that position instead of skipping rows. On the 200,000-entry fixture, a text
   page at offset 40,000 took 0.17 to 0.19 s and the same page from its cursor
   took under 1 ms. The total is still a full count, which costs the same scan
-  on every page. The HTTP API and the CLI still paginate by offset.
+  on every page. The HTTP API, the MCP server and the CLI all pass that cursor
+  as `after`, so every door pages the same way.
 
 ## Concurrency
 

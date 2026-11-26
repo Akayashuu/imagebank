@@ -22,7 +22,7 @@ client sends no usable name.
 | Tool | Does |
 |---|---|
 | `bank_projects` | lists projects with their collections and entry counts |
-| `bank_search` | finds entries; same filters as the HTTP search |
+| `bank_search` | finds entries; same filters as the HTTP search, and `after` takes the `next` of the previous page (a malformed one is a tool error) |
 | `bank_get` | one entry with its generation and annotation; `view: true` also returns the image itself so the agent can look at it |
 | `bank_add` | adds a local image file with its generation parameters and an optional first annotation |
 | `bank_annotate` | changes status, rating, note, tags of one entry; one change moves at most 256 tags, an entry holds at most 1024 tags, and a note holds at most 64 KiB; over any of these the tool answers an error and writes nothing |

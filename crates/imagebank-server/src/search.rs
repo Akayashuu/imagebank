@@ -19,6 +19,7 @@ pub(crate) fn search_query(pairs: Vec<(String, String)>) -> Result<SearchQuery, 
             "text" => query.text = Some(value),
             "limit" => query.limit = parsed(&key, &value)?,
             "offset" => query.offset = parsed(&key, &value)?,
+            "after" => query.after = Some(parsed(&key, &value)?),
             _unknown => return Err(ApiError::invalid(format!("`{key}` is not a search parameter"))),
         }
     }
@@ -67,5 +68,13 @@ mod tests {
         assert_eq!(unknown.to_string(), "`colour` is not a search parameter");
         let bad = search_query(pairs(&[("seed", "eleven")])).unwrap_err();
         assert!(bad.to_string().starts_with("`seed`: "));
+    }
+
+    #[test]
+    fn a_cursor_is_read_back_and_a_malformed_one_is_named() {
+        let query = search_query(pairs(&[("after", "1700000000000.5")])).unwrap();
+        assert_eq!(query.after.unwrap().to_string(), "1700000000000.5");
+        let malformed = search_query(pairs(&[("after", "nonsense")])).unwrap_err();
+        assert!(malformed.to_string().starts_with("`after`: "), "{malformed}");
     }
 }

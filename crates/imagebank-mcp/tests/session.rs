@@ -268,3 +268,47 @@ fn a_search_page_over_the_maximum_is_a_tool_error_not_a_clamp() {
     let message = over["result"]["content"][0]["text"].as_str().unwrap();
     assert!(message.contains("1 to 500"), "{message}");
 }
+
+#[test]
+fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("casino_a.png"), png(1)).unwrap();
+    fs::write(directory.path().join("casino_b.png"), png(2)).unwrap();
+    session(
+        &directory,
+        &[
+            call(
+                1,
+                "bank_add",
+                &json!({"path": directory.path().join("casino_a.png"), "project": "enderbot", "collection": "pets"}),
+            ),
+            call(
+                2,
+                "bank_add",
+                &json!({"path": directory.path().join("casino_b.png"), "project": "enderbot", "collection": "pets"}),
+            ),
+        ],
+    );
+    let first = session(&directory, &[call(1, "bank_search", &json!({"limit": 1}))]);
+    let first_page = text_of(&first[0]);
+    let next = first_page["next"].as_str().unwrap().to_owned();
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_search", &json!({"limit": 1, "after": next})),
+            call(2, "bank_search", &json!({"after": "nonsense"})),
+            call(3, "bank_search", &json!({"after": "1.1"})),
+        ],
+    );
+    let [second, malformed, forged] = replies.as_slice() else {
+        panic!("three replies expected");
+    };
+    assert_ne!(
+        text_of(second)["entries"][0]["id"],
+        first_page["entries"][0]["id"]
+    );
+    assert_eq!(malformed["result"]["isError"], true);
+    let message = malformed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("not a search cursor"), "{message}");
+    assert_ne!(forged["result"]["isError"], true);
+}

@@ -1,5 +1,6 @@
 //! The command line run as a process: the exit code a failed command leaves.
 
+use std::fs;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
@@ -92,5 +93,56 @@ fn a_search_page_over_the_maximum_exits_65() {
     assert_eq!(
         imagebank(&data, &["search", "--limit", "501"]).status.code(),
         Some(65)
+    );
+}
+
+#[cfg(test)]
+fn png(salt: u8) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[test]
+fn a_search_prints_its_next_cursor_and_a_malformed_one_exits_65() {
+    let data = TempDir::new().unwrap();
+    let images = TempDir::new().unwrap();
+    for salt in [1, 2] {
+        let file = images.path().join(format!("casino_{salt}.png"));
+        fs::write(&file, png(salt)).unwrap();
+        let file = file.to_str().unwrap();
+        let added = imagebank(
+            &data,
+            &["add", file, "--project", "enderbot", "--collection", "pets"],
+        );
+        assert_eq!(added.status.code(), Some(0));
+    }
+    let page = imagebank(&data, &["search", "--limit", "1"]);
+    assert_eq!(page.status.code(), Some(0));
+    let stdout = String::from_utf8(page.stdout).unwrap();
+    let next = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("next\t"))
+        .expect("a page with a second entry names its next cursor");
+    let after = imagebank(&data, &["search", "--limit", "1", "--after", next]);
+    assert_eq!(after.status.code(), Some(0));
+    assert_eq!(
+        imagebank(&data, &["search", "--after", "nonsense"]).status.code(),
+        Some(65)
+    );
+    assert_eq!(
+        imagebank(&data, &["search", "--after", "1.1"]).status.code(),
+        Some(0)
     );
 }
