@@ -249,3 +249,22 @@ fn an_annotate_over_the_tag_cap_is_a_tool_error_that_writes_nothing() {
     assert!(message.contains("at most 256"), "{message}");
     assert_eq!(text_of(fetched)["annotation"]["tags"], json!([]));
 }
+
+#[test]
+fn a_search_page_over_the_maximum_is_a_tool_error_not_a_clamp() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_search", &json!({"limit": 500})),
+            call(2, "bank_search", &json!({"limit": 501})),
+        ],
+    );
+    let [largest, over] = replies.as_slice() else {
+        panic!("two replies expected");
+    };
+    assert_ne!(largest["result"]["isError"], true);
+    assert_eq!(over["result"]["isError"], true);
+    let message = over["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("1 to 500"), "{message}");
+}
