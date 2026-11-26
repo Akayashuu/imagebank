@@ -1,7 +1,7 @@
 [package]
 name = "imagebank-server"
 version = "0.1.0"
-description = "Loopback HTTP JSON API of the image bank"
+description = "HTTP JSON API of the image bank, over an owner-only Unix socket"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 axum.workspace = true
 imagebank-core.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -20,6 +21,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
 tower.workspace = true
 
 [lints]

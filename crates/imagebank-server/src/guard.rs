@@ -11,7 +11,7 @@ use crate::error::ApiError;
 
 pub(crate) const CLIENT_HEADER: &str = "x-imagebank-client";
 
-const LOOPBACK_NAMES: [&str; 3] = ["127.0.0.1", "localhost", "[::1]"];
+const LOCALHOST: &str = "localhost";
 const SEC_FETCH_SITE: HeaderName = HeaderName::from_static("sec-fetch-site");
 
 #[derive(Debug)]
@@ -21,16 +21,10 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
-    pub(crate) fn loopback(port: u16) -> Self {
+    pub(crate) fn localhost() -> Self {
         Self {
-            hosts: LOOPBACK_NAMES
-                .iter()
-                .map(|name| format!("{name}:{port}"))
-                .collect(),
-            origins: LOOPBACK_NAMES
-                .iter()
-                .map(|name| format!("http://{name}:{port}"))
-                .collect(),
+            hosts: vec![LOCALHOST.to_owned()],
+            origins: vec![format!("http://{LOCALHOST}")],
         }
     }
 

@@ -1,0 +1,176 @@
+use std::fs;
+use std::io;
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use axum::serve::Listener;
+use rustix::process::geteuid;
+use tokio::net::{UnixListener, UnixStream, unix::SocketAddr};
+use tokio::time::sleep;
+
+use crate::ServeError;
+
+const OWNER_ONLY_SOCKET: u32 = 0o600;
+const OWNER_ONLY_DIRECTORY: u32 = 0o700;
+const CLOSED_TO_OTHERS: u32 = 0o077;
+const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+
+/// A Unix socket that only the account running the server can connect to.
+#[derive(Debug)]
+pub struct SocketListener {
+    listener: UnixListener,
+    path: PathBuf,
+    owner: u32,
+}
+
+impl SocketListener {
+    /// The path of the socket file.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn admits(&self, stream: &UnixStream) -> bool {
+        stream
+            .peer_cred()
+            .is_ok_and(|credentials| is_owner(credentials.uid(), self.owner))
+    }
+}
+
+impl Drop for SocketListener {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_file(&self.path) {
+            tracing::warn!(path = %self.path.display(), %error, "cannot remove the socket file");
+        }
+    }
+}
+
+impl Listener for SocketListener {
+    type Io = UnixStream;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            match self.listener.accept().await {
+                Ok((stream, address)) if self.admits(&stream) => return (stream, address),
+                Ok(_) => tracing::warn!("refused a connection from another account"),
+                Err(error) => {
+                    tracing::error!(%error, "cannot accept a connection");
+                    sleep(ACCEPT_RETRY).await;
+                }
+            }
+        }
+    }
+
+    fn local_addr(&self) -> io::Result<Self::Addr> {
+        self.listener.local_addr()
+    }
+}
+
+/// Binds the socket at `path`, which must sit in a directory closed to other accounts.
+///
+/// A stale socket left by an earlier run is replaced; a socket that still accepts
+/// connections, another account's socket, or any other file is refused.
+///
+/// # Errors
+///
+/// Returns [`ServeError`] when the directory is open to others, the path is taken,
+/// or the socket cannot be created.
+pub async fn bind(path: &Path) -> Result<SocketListener, ServeError> {
+    let owner = geteuid().as_raw();
+    check_directory(path, owner)?;
+    clear_stale(path, owner).await?;
+    let listener = UnixListener::bind(path).map_err(|source| ServeError::Socket {
+        path: path.to_owned(),
+        source,
+    })?;
+    restrict(path, OWNER_ONLY_SOCKET)?;
+    Ok(SocketListener {
+        listener,
+        path: path.to_owned(),
+        owner,
+    })
+}
+
+/// Makes `directory` private to its owner, so no other account can reach a socket in it.
+///
+/// # Errors
+///
+/// Returns [`ServeError::Directory`] when its permissions cannot be set.
+pub fn make_private(directory: &Path) -> Result<(), ServeError> {
+    fs::set_permissions(directory, fs::Permissions::from_mode(OWNER_ONLY_DIRECTORY)).map_err(|source| {
+        ServeError::Directory {
+            path: directory.to_owned(),
+            source,
+        }
+    })
+}
+
+fn is_owner(peer: u32, owner: u32) -> bool {
+    peer == owner
+}
+
+fn check_directory(path: &Path, owner: u32) -> Result<(), ServeError> {
+    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let metadata = fs::metadata(directory).map_err(|source| ServeError::Directory {
+        path: directory.to_owned(),
+        source,
+    })?;
+    if metadata.uid() != owner || metadata.permissions().mode() & CLOSED_TO_OTHERS != 0 {
+        return Err(ServeError::OpenDirectory {
+            path: directory.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+async fn clear_stale(path: &Path, owner: u32) -> Result<(), ServeError> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(source) => {
+            return Err(ServeError::Socket {
+                path: path.to_owned(),
+                source,
+            });
+        }
+    };
+    if !metadata.file_type().is_socket() {
+        return Err(ServeError::NotASocket {
+            path: path.to_owned(),
+        });
+    }
+    if metadata.uid() != owner {
+        return Err(ServeError::ForeignSocket {
+            path: path.to_owned(),
+        });
+    }
+    if UnixStream::connect(path).await.is_ok() {
+        return Err(ServeError::InUse {
+            path: path.to_owned(),
+        });
+    }
+    fs::remove_file(path).map_err(|source| ServeError::Socket {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+fn restrict(path: &Path, mode: u32) -> Result<(), ServeError> {
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).map_err(|source| ServeError::Socket {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owning_account_is_admitted() {
+        assert!(is_owner(1000, 1000));
+        assert!(!is_owner(1001, 1000));
+        assert!(!is_owner(0, 1000));
+    }
+}

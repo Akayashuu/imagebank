@@ -1,8 +1,9 @@
 use std::fmt;
 use std::io;
-use std::net::SocketAddr;
+use std::path::Path;
 
 use imagebank_core::Bank;
+use imagebank_server::make_private;
 use tokio::runtime::Builder;
 use tokio::signal::unix::{Signal, SignalKind, signal};
 use tracing_subscriber::EnvFilter;
@@ -49,7 +50,9 @@ impl Shutdown {
     }
 }
 
-pub(crate) fn run(bank: Bank, listen: SocketAddr) -> Result<(), Failure> {
+pub(crate) const SOCKET_FILE: &str = "imagebank.sock";
+
+pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::builder()
@@ -64,8 +67,11 @@ pub(crate) fn run(bank: Bank, listen: SocketAddr) -> Result<(), Failure> {
         .map_err(Failure::Runtime)?;
     runtime.block_on(async {
         let shutdown = Shutdown::install().map_err(Failure::Runtime)?;
-        let listener = imagebank_server::bind(listen).await?;
-        tracing::info!(%listen, data = %bank.root().display(), "serving");
+        if socket.parent() == Some(bank.root()) {
+            make_private(bank.root())?;
+        }
+        let listener = imagebank_server::bind(socket).await?;
+        tracing::info!(socket = %socket.display(), data = %bank.root().display(), "serving");
         imagebank_server::serve(listener, bank, shutdown.wait())
             .await
             .map_err(Failure::Serve)
