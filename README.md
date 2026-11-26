@@ -48,32 +48,66 @@ API, the MCP tools, the command line, the import format and the decisions.
 
 ## Development
 
-`./check.sh` runs fmt, clippy with warnings denied, the tests and the docs,
-then its own greps. Clippy enforces the workspace lints: `unsafe_code` is
-forbidden, and `unwrap_used`, `expect_used`, `panic` and `missing_docs` are
-denied with `-D warnings` (unwrap, expect and panic are allowed in tests
-only, through `clippy.toml`). `scripts/plain-comments.pl` rejects plain `//`
-comments, skipping string, char and same-line block comment spans; a multi-line
-string or block comment is not tracked. The greps reject `#[allow]` and
-`#[expect]`, files over 500 lines, and en or em dashes in `.rs`, `.md`, `.toml`,
-`.sh` and `.pl` files and in `.githooks`. Typed errors are held by review, not by a tool.
+`./check.sh` takes one check by name, or `all` (the default):
 
-The gate is local: there is no hosted CI. Enable the pre-push hook once per
-clone:
+- `fmt`: `cargo fmt --all --check`;
+- `clippy`: clippy on every target, warnings denied;
+- `test`: the workspace tests;
+- `doc`: rustdoc with warnings denied;
+- `rules`: the repo rules, below;
+- `deny`: `cargo deny --locked check`;
+- `machete`: `cargo machete`.
+
+Clippy enforces the workspace lints: `unsafe_code` is forbidden, and
+`unwrap_used`, `expect_used`, `panic` and `missing_docs` are denied with
+`-D warnings` (unwrap, expect and panic are allowed in tests only, through
+`clippy.toml`). The `rules` check runs `scripts/plain-comments.pl`, which
+rejects plain `//` comments, skipping string, char and same-line block comment
+spans; a multi-line string or block comment is not tracked. It also rejects
+`#[allow]` and `#[expect]`, files over 500 lines, and en or em dashes in any
+file of the repository (YAML, Markdown, TOML, shell and the rest). The dash
+check reads every file as bytes, so a file that is not valid UTF-8 fails it, and
+so does a grep that cannot run. Each grep rule fails closed: a grep error is a
+failure, never a clean result. The list of image types is closed: png, jpg,
+jpeg, webp, gif, avif and ico. A file with one of these extensions is skipped
+only when its first bytes match that format. Any other binary format fails the
+gate until the list and its magic bytes are extended, and an empty image file
+fails too. Typed errors are held by review, not by a tool.
+
+The cargo checks run under `systemd-run --user` with a 6 GB memory cap
+(`MemoryMax=6G`, `MemorySwapMax=0`). If the cap cannot be set up, `check.sh`
+exits with an error instead of running uncapped. There are two opt-outs, and
+both run uncapped with a warning. `IMAGEBANK_UNCAPPED=1` is the only value that
+runs uncapped on any machine: any other set value, `0`, `yes` or empty included,
+stops with an error. `GITHUB_ACTIONS=true` lets a GitHub runner run uncapped
+when no cap can be set up; it is meant for the runner only, not for a developer
+machine.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on every push to
+`main`, on GitHub-hosted `ubuntu-24.04` runners. Each job calls named checks of
+`check.sh`: `fmt` and `rules` share a job, `deny` and `machete` share one job
+(`cargo deny` and `cargo machete` installed by pinned version), and `clippy`,
+`test` and `doc` each have their own, so they run in parallel. The toolchain
+comes from `rust-toolchain.toml`. The workflow has read-only permissions and no
+secrets, and every third-party action is pinned to a commit SHA. Dependabot
+proposes the SHA bumps weekly, and each bump is checked by hand. Pushes to
+`main` are never cancelled; a newer pull request run cancels the older one.
+
+## Pre-push hook
+
+The hook is a local gate on the same checks. Enable it once per clone:
 
 ```sh
 git config core.hooksPath .githooks
 ```
 
-The hook runs `./check.sh`, then `cargo deny --locked check` and
-`cargo machete`, and refuses the push if one of them fails. It needs
-`cargo-deny` and `cargo-machete` on the `PATH`; it stops with a message naming
-the first one that is missing. It honours `CARGO_TARGET_DIR` when set.
-
-The hook runs on every push, branch deletions included. It is per clone, so
-run the `git config` line in each clone. `git push --no-verify` skips it.
-`check.sh` runs its build and tests under `systemd-run --user` to cap memory,
-so a host without a user systemd session refuses every push.
+It needs `cargo-deny` and `cargo-machete` on the `PATH`, stops with a message
+naming the first one that is missing, then runs `./check.sh all` and refuses
+the push if it fails. It honours `CARGO_TARGET_DIR` when set. It runs on every
+push, branch deletions included, and it is per clone, so run the `git config`
+line in each clone. `git push --no-verify` skips it.
 
 ## License
 
