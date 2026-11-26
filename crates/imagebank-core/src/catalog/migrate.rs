@@ -138,13 +138,16 @@ fn name_skeleton_keys(rows: &[(i64, i64, String)]) -> Vec<(i64, String)> {
 }
 
 fn ensure_foreign_keys_hold(transaction: &Transaction<'_>) -> Result<(), BankError> {
-    for child in tables_referencing_entry(transaction)? {
-        let quoted = child.replace('"', "\"\"");
+    let mut tables = tables_referencing_entry(transaction)?;
+    tables.push("entry".to_owned());
+    for table in &tables {
+        let quoted = table.replace('"', "\"\"");
         let mut statement = transaction.prepare(&format!("PRAGMA foreign_key_check(\"{quoted}\")"))?;
         let mut violations = statement.query([])?;
-        if violations.next()?.is_some() {
+        if let Some(violation) = violations.next()? {
+            let parent: String = violation.get(2)?;
             return Err(BankError::corrupt(format!(
-                "the {child} table holds a row that points at an entry the rebuild lost"
+                "the {table} table holds a row pointing at a missing {parent} row"
             )));
         }
     }
