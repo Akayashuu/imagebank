@@ -17,6 +17,8 @@ The actor of every write is `agent:declared:` followed by the client's
 (`Claude Code` becomes `agent:declared:claude-code`), and `agent:unknown`
 when the client sends no usable name or the declared name is too long for an
 actor.
+Journal rows written before the `agent:declared:` prefix kept `agent:<name>`;
+filters on the actor must match both forms.
 
 The `clientInfo.name` is a label the client chooses, not an identity: any
 client can claim any name, and the journal records it as declared. The

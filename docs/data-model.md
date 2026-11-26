@@ -135,3 +135,5 @@ free label: `owner` from the CLI by default, `agent:declared:<name>` from MCP
 (`<name>` is the client's self-declared name, a label and not a verified
 identity, `agent:unknown` when it has none usable), the `X-Imagebank-Actor`
 header over HTTP.
+Rows written before the `agent:declared:` prefix keep `agent:<name>`, so a
+filter on the actor must match both forms.
