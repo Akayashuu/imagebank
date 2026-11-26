@@ -16,6 +16,7 @@ use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
 use crate::name::Slug;
+use crate::private_file::create_private_new;
 
 const SOURCES_DIR: &str = "sources";
 const MANIFEST_FILE: &str = "manifest.json";
@@ -95,7 +96,7 @@ impl Bank {
                 fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
             }
             let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
-            fs::write(&destination, bytes).map_err(BankError::io(FileAction::Write, &destination))?;
+            create_private_new(&destination, &bytes)?;
             exported.push(ExportedEntry {
                 name: entry.name.as_str(),
                 source,
@@ -114,7 +115,7 @@ impl Bank {
         };
         let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
-        fs::write(&manifest_path, text).map_err(BankError::io(FileAction::Write, &manifest_path))?;
+        create_private_new(&manifest_path, text.as_bytes())?;
         clear_empty_target(target)?;
         publish(&staging, target)?;
         Ok(ExportReport {

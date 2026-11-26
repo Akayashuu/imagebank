@@ -1,5 +1,5 @@
 use std::fs::{self, File, OpenOptions, Permissions};
-use std::io;
+use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,18 @@ use crate::error::{BankError, FileAction, Refusal};
 const PRIVATE_MODE: u32 = 0o600;
 const PERMISSION_BITS: u32 = 0o777;
 const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
+
+pub(crate) fn create_private_new(path: &Path, bytes: &[u8]) -> Result<(), BankError> {
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(PRIVATE_MODE)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(BankError::io(FileAction::Write, path))?;
+    file.write_all(bytes)
+        .map_err(BankError::io(FileAction::Write, path))
+}
 
 pub(crate) fn open_private(path: &Path, action: FileAction) -> Result<File, BankError> {
     let file = OpenOptions::new()
@@ -83,5 +95,46 @@ pub(crate) fn refused(path: &Path, refusal: Refusal) -> BankError {
     BankError::Refused {
         path: path.to_owned(),
         refusal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    use super::create_private_new;
+    use crate::error::BankError;
+
+    #[test]
+    fn a_new_private_file_is_owner_only() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("exported.png");
+        create_private_new(&path, b"bytes").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"bytes");
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+
+    #[test]
+    fn an_existing_file_is_never_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("exported.png");
+        fs::write(&path, b"kept").unwrap();
+        assert!(matches!(
+            create_private_new(&path, b"replaced"),
+            Err(BankError::Io { .. })
+        ));
+        assert_eq!(fs::read(&path).unwrap(), b"kept");
+    }
+
+    #[test]
+    fn a_link_at_the_path_is_not_written_through() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = directory.path().join("outside.png");
+        fs::write(&outside, b"kept").unwrap();
+        let path = directory.path().join("exported.png");
+        symlink(&outside, &path).unwrap();
+        assert!(create_private_new(&path, b"replaced").is_err());
+        assert_eq!(fs::read(&outside).unwrap(), b"kept");
     }
 }
