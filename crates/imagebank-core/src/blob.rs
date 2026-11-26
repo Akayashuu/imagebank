@@ -43,10 +43,10 @@ impl BlobStore {
     pub(crate) fn put_all<'a>(
         &self,
         images: impl IntoIterator<Item = (&'a ImageInfo, &'a [u8])>,
-    ) -> Result<Vec<ImageInfo>, BankError> {
+        written: &mut Vec<ImageInfo>,
+    ) -> Result<(), BankError> {
         let mut shards = BTreeSet::new();
         let mut created_shard = false;
-        let mut written = Vec::new();
         for (info, bytes) in images {
             if let Some(created) = self.write_new(info, bytes)? {
                 shards.insert(info.hash.shard());
@@ -59,7 +59,7 @@ impl BlobStore {
                 .and_then(|handle| handle.sync_all())
                 .map_err(BankError::io(FileAction::Write, &directory))?;
         }
-        Ok(written)
+        Ok(())
     }
 
     pub(crate) fn remove(&self, info: &ImageInfo) -> Result<(), BankError> {
@@ -193,7 +193,7 @@ mod tests {
     use crate::image::fixture;
 
     fn put(store: &BlobStore, info: &ImageInfo, bytes: &[u8]) -> PathBuf {
-        store.put_all([(info, bytes)]).unwrap();
+        store.put_all([(info, bytes)], &mut Vec::new()).unwrap();
         store.path(&info.hash, info.format)
     }
 

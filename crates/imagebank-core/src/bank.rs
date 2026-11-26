@@ -128,8 +128,11 @@ impl Bank {
         entry.annotation.check_limits()?;
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         self.catalog.check_name_free(entry)?;
-        let written = self.blobs.put_all([(&image, bytes)])?;
-        let outcome = self.catalog.add_entry(entry, &image, actor);
+        let mut written = Vec::new();
+        let outcome = self
+            .blobs
+            .put_all([(&image, bytes)], &mut written)
+            .and_then(|()| self.catalog.add_entry(entry, &image, actor));
         drop(writing);
         match outcome {
             Ok(added) => Ok(added),
@@ -146,16 +149,20 @@ impl Bank {
         actor: &Actor,
     ) -> Result<Vec<Option<Entry>>, BankError> {
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        let written = self.blobs.put_all(
-            chunk
-                .iter()
-                .map(|staged| (&staged.image, staged.bytes.as_slice())),
-        )?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
             .map(|staged| (&staged.entry, &staged.image))
             .collect();
-        let outcomes = self.catalog.add_entries(&items, actor);
+        let mut written = Vec::new();
+        let outcomes = self
+            .blobs
+            .put_all(
+                chunk
+                    .iter()
+                    .map(|staged| (&staged.image, staged.bytes.as_slice())),
+                &mut written,
+            )
+            .and_then(|()| self.catalog.add_entries(&items, actor));
         drop(writing);
         match outcomes {
             Ok(outcomes) => {

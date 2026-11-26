@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
@@ -88,4 +90,27 @@ fn a_lookup_overflow_fails_only_its_image() {
         failure.reason,
         "the index entry points at the reference 3, which the reference table does not hold"
     );
+}
+
+#[test]
+fn a_chunk_that_fails_after_writing_one_blob_leaves_none_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("data");
+    let bank = Bank::open(&data).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let first = staged_image("first", 1);
+    let second = staged_image("second", 2);
+    assert_ne!(first.image.hash.shard(), second.image.hash.shard());
+    let blobs = data.join("blobs");
+    fs::write(blobs.join(second.image.hash.shard()), b"").unwrap();
+    let blob = blobs.join(first.image.hash.shard()).join(format!(
+        "{}.{}",
+        first.image.hash,
+        first.image.format.extension()
+    ));
+    assert!(matches!(
+        bank.add_chunk(&[first, second], &actor),
+        Err(BankError::Io { .. })
+    ));
+    assert!(!blob.exists());
 }
