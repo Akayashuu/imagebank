@@ -67,6 +67,10 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
+The entries are read in one ordered query, not page by page: the export keeps
+the newest-first order of the listing and needs no `OFFSET`, whose cost grew
+with each page.
+
 ## SQLite
 
 - Bundled SQLite through `rusqlite`, so the binary needs no system library.
@@ -78,6 +82,10 @@ umask applies), not `0700`: only the exported folder is private.
   import commits one transaction per chunk, not one per image.
 - The schema version is `PRAGMA user_version`. Migrations are SQL files
   embedded in the binary and applied in order at open, inside a transaction.
+- Migration 0002 adds `entry(collection_id, created_at, id)` and
+  `entry(created_at, id)`, which serve the newest-first order of the listing
+  without a temporary sort, and `generation(generator)` for the generator
+  filter.
 
 ## Concurrency
 

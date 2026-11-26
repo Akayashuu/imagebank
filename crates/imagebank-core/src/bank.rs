@@ -184,6 +184,14 @@ impl Bank {
         self.catalog.search(query)
     }
 
+    pub(crate) fn collection_entries(
+        &self,
+        project: &Slug,
+        collection: &Slug,
+    ) -> Result<Vec<Entry>, BankError> {
+        self.catalog.collection_entries(project, collection)
+    }
+
     /// Changes the annotation of an entry and journals every field that moved.
     ///
     /// # Errors

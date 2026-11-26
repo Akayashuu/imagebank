@@ -12,7 +12,6 @@ use crate::bank::{Bank, PRIVATE_DIR_MODE};
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
-use crate::listing::{MAX_PAGE, SearchQuery};
 use crate::name::Slug;
 
 const SOURCES_DIR: &str = "sources";
@@ -118,22 +117,7 @@ impl Bank {
     }
 
     fn all_entries(&self, project: &Slug, collection: &Slug) -> Result<Vec<Entry>, BankError> {
-        let mut query = SearchQuery {
-            project: Some(project.clone()),
-            collection: Some(collection.clone()),
-            limit: MAX_PAGE,
-            ..SearchQuery::default()
-        };
-        let mut entries = Vec::new();
-        loop {
-            let page = self.search(&query)?;
-            let fetched = u32::try_from(page.entries.len()).unwrap_or(u32::MAX);
-            entries.extend(page.entries);
-            if fetched < MAX_PAGE {
-                return Ok(entries);
-            }
-            query.offset = query.offset.saturating_add(fetched);
-        }
+        self.collection_entries(project, collection)
     }
 }
 

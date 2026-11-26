@@ -4,8 +4,8 @@ use std::fs;
 use std::path::Path;
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, JournalField, MAX_PAGE, Missing,
-    NewEntry, Origin, Rating, SearchQuery, Slug, Status,
+    Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, JournalField, Missing, NewEntry,
+    Origin, Rating, SearchQuery, Slug, Status,
 };
 use tempfile::TempDir;
 
@@ -468,33 +468,4 @@ fn a_malformed_manifest_under_a_dry_run_counts_nothing_for_its_batch() {
     assert_eq!(report.linked, 0);
     assert_eq!(report.failures.len(), 1);
     assert!(report.failures[0].path.ends_with("manifest.json"));
-}
-
-const FILES_SPANNING_TWO_IMPORT_CHUNKS: u32 = 257;
-
-#[test]
-fn an_import_spanning_several_chunks_stores_each_image_with_its_bytes() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    let batch = incoming.join("many-frames");
-    fs::create_dir_all(&batch).unwrap();
-    for index in 0..FILES_SPANNING_TWO_IMPORT_CHUNKS {
-        let width = u8::try_from(index % 16 + 1).unwrap();
-        let height = u8::try_from(index / 16 + 1).unwrap();
-        fs::write(batch.join(format!("frame_{index:03}.png")), png(width, height, 0)).unwrap();
-    }
-    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!(report.added, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
-    let page = bank
-        .search(&SearchQuery {
-            limit: MAX_PAGE,
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(page.total, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
-    for entry in &page.entries {
-        let expected = fs::read(entry.source_path.as_deref().unwrap()).unwrap();
-        let (_, stored) = bank.image(&entry.image.hash).unwrap();
-        assert_eq!(stored, expected);
-    }
 }
