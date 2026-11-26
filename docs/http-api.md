@@ -82,7 +82,7 @@ Every request is checked before its route runs
 | `GET /v1/entries/{id}` | | `Entry` |
 | `PATCH /v1/entries/{id}/annotation` | `AnnotationChange` | `Annotation` |
 | `GET /v1/entries/{id}/history` | | `[JournalRow]`, oldest first |
-| `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; no `Range` support |
+| `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; `Accept-Ranges: bytes` on every response. A single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers 206 with `Content-Range: bytes a-b/length` and only those bytes (`Content-Length` is the part length; `b` past the end is clamped). A start at or past the end, or a suffix of `-0`, answers 416 with `Content-Range: bytes */length` and no body. Several ranges, or a malformed `Range`, are ignored and the whole image answers 200 |
 
 ### Search query
 
