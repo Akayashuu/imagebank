@@ -53,3 +53,23 @@ fn an_mcp_client_that_leaves_before_the_reply_is_a_clean_exit() {
     drop(stdin);
     assert_eq!(child.wait().unwrap().code(), Some(0));
 }
+
+#[test]
+fn a_terminal_escape_in_a_path_reaches_stderr_as_text() {
+    let data = TempDir::new().unwrap();
+    let missing = data.path().join("missing\u{1b}[2J.png");
+    let output = imagebank(
+        &data,
+        &[
+            "add",
+            missing.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains('\u{1b}'), "raw escape on stderr: {stderr}");
+    assert!(stderr.contains("missing\\u{1b}[2J.png"), "{stderr}");
+}

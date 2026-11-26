@@ -5,8 +5,10 @@ imagebank [--data <dir>] [--json] [--actor <name>] <command>
 ```
 
 `--json` prints the same typed values as JSON on stdout, one document per
-command, for scripts and agents. Diagnostics go to stderr. `--actor`
-defaults to `owner`.
+command, for scripts and agents. Diagnostics go to stderr. In the text
+output, control characters in free text and paths (escape sequences, tabs,
+line breaks) are written as `\u{..}` escapes, so a name cannot drive the
+terminal. `--actor` defaults to `owner`.
 
 | Command | Does |
 |---|---|

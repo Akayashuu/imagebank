@@ -23,6 +23,7 @@ mod failure;
 mod output;
 mod serve;
 mod session;
+mod visible;
 
 use std::process::ExitCode;
 
