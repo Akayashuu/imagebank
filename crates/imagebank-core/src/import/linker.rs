@@ -309,7 +309,7 @@ mod tests {
         assert!(!metadata.contains_key("jobs"));
         assert!(metadata.contains_key("api"));
         assert_eq!(batch.purpose(&mut dropped), "pets");
-        assert_eq!(dropped, ["password", "api_key", "token"]);
+        assert_eq!(dropped, ["auth", "api_key", "token"]);
     }
 
     #[test]

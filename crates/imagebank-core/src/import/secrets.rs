@@ -5,38 +5,53 @@ use serde_json::{Map, Value};
 
 const REDACTED: &str = "[redacted]";
 
-const SECRET_NAMES: [&str; 19] = [
+const EXACT_NAMES: &[&str] = &[
     "secret",
     "token",
     "password",
     "passwd",
     "apikey",
-    "api_key",
+    "privatekey",
+    "accesskey",
+    "secretkey",
+    "clientsecret",
+    "accesstoken",
+    "refreshtoken",
+    "authtoken",
+    "bearertoken",
+    "idtoken",
+    "sessiontoken",
+    "apitoken",
     "authorization",
     "cookie",
-    "private_key",
-    "access_key",
-    "secret_key",
-    "client_secret",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "bearer_token",
-    "id_token",
-    "session_token",
-    "api_token",
 ];
 
-const SECRET_SUFFIXES: [&str; 6] = [
-    "_secret",
-    "_password",
-    "_passwd",
-    "_api_key",
-    "_private_key",
-    "_access_key",
+const ALWAYS_STEMS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "secret",
+    "credential",
+    "apikey",
+    "privatekey",
+    "signingkey",
+    "accesskey",
+    "cookie",
 ];
 
-const TOKEN_SUFFIX: &str = "_token";
+const TEXT_STEMS: &[&str] = &["token", "session"];
+
+const HARMLESS_KEYS: &[&str] = &[
+    "tokens",
+    "maxtokens",
+    "tokensused",
+    "tokenscount",
+    "prompttoken",
+    "prompttokens",
+    "stoptoken",
+    "cachetoken",
+    "samplingtoken",
+];
 
 const CREDENTIAL_SHAPES: [(&str, &str); 5] = [
     (r"(?i)(bearer)\s+[A-Za-z0-9._~+/=-]{6,}", "$1 [redacted]"),
@@ -61,10 +76,18 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
 
 /// Whether the key and value of a manifest entry must be dropped.
 pub(super) fn is_secret(key: &str, value: &Value) -> bool {
-    let normalized = normalized_key(key);
-    SECRET_NAMES.contains(&normalized.as_str())
-        || SECRET_SUFFIXES.iter().any(|suffix| normalized.ends_with(suffix))
-        || (normalized.ends_with(TOKEN_SUFFIX) && holds_text(value))
+    let folded = fold(key);
+    if HARMLESS_KEYS.contains(&folded.as_str()) {
+        return false;
+    }
+    if EXACT_NAMES.contains(&folded.as_str())
+        || folded == "pwd"
+        || names_auth(&folded)
+        || ALWAYS_STEMS.iter().any(|stem| folded.contains(*stem))
+    {
+        return true;
+    }
+    TEXT_STEMS.iter().any(|stem| folded.contains(*stem)) && holds_text(value)
 }
 
 /// Removes every secret key at any depth and redacts credential shapes in every string.
@@ -94,39 +117,18 @@ pub(super) fn scrub_text(text: &str, key: &str, dropped: &mut Vec<String>) -> St
     }
 }
 
-fn normalized_key(key: &str) -> String {
-    let characters: Vec<char> = key.chars().collect();
-    let mut normalized = String::with_capacity(key.len().saturating_add(4));
-    for (index, &character) in characters.iter().enumerate() {
-        if !character.is_alphanumeric() {
-            push_separator(&mut normalized);
-            continue;
-        }
-        let previous = index
-            .checked_sub(1)
-            .and_then(|before| characters.get(before))
-            .copied();
-        let next = characters.get(index.saturating_add(1)).copied();
-        if character.is_uppercase() && starts_word(previous, next) {
-            push_separator(&mut normalized);
-        }
-        normalized.extend(character.to_lowercase());
-    }
-    normalized.trim_matches('_').to_owned()
+fn fold(key: &str) -> String {
+    key.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
-fn starts_word(previous: Option<char>, next: Option<char>) -> bool {
-    match previous {
-        Some(before) if before.is_lowercase() || before.is_ascii_digit() => true,
-        Some(before) if before.is_uppercase() => next.is_some_and(char::is_lowercase),
-        Some(_) | None => false,
-    }
-}
-
-fn push_separator(text: &mut String) {
-    if !text.is_empty() && !text.ends_with('_') {
-        text.push('_');
-    }
+fn names_auth(folded: &str) -> bool {
+    folded.match_indices("auth").any(|(index, _)| {
+        let after = folded.get(index.saturating_add(4)..).unwrap_or_default();
+        !after.starts_with("or") || after.starts_with("orization")
+    })
 }
 
 fn holds_text(value: &Value) -> bool {
@@ -182,14 +184,10 @@ mod tests {
     }
 
     #[test]
-    fn camel_case_and_separated_keys_are_split_into_words() {
-        assert_eq!(normalized_key("clientSecret"), "client_secret");
-        assert_eq!(normalized_key("accessToken"), "access_token");
-        assert_eq!(normalized_key("githubToken"), "github_token");
-        assert_eq!(normalized_key("APIKey"), "api_key");
-        assert_eq!(normalized_key("x-api-key"), "x_api_key");
-        assert_eq!(normalized_key("OPENAI_API_KEY"), "openai_api_key");
-        assert_eq!(normalized_key("prompt_token"), "prompt_token");
+    fn keys_are_folded_before_matching() {
+        assert_eq!(fold("clientSecret"), "clientsecret");
+        assert_eq!(fold("x-api-key"), "xapikey");
+        assert_eq!(fold("GitHub_Token"), "githubtoken");
     }
 
     #[test]
@@ -359,5 +357,40 @@ mod tests {
         assert!(!clean.contains("VALUELEAK"));
         assert_eq!(dropped, ["prompt"]);
         assert_eq!(scrub_text("purple dice", "prompt", &mut dropped), "purple dice");
+    }
+
+    #[test]
+    fn compound_keys_without_word_breaks_are_dropped() {
+        for key in [
+            "dbpassword",
+            "githubtoken",
+            "clientsecret",
+            "SECRETKEY",
+            "tokenvalue",
+            "passphrase",
+            "credentials",
+            "pwd",
+            "signing_key",
+            "DBPASSWORD",
+            "GitHubToken",
+            "PWD",
+        ] {
+            assert!(is_secret(key, &json!("LEAK-1")), "{key} should be dropped");
+        }
+    }
+
+    #[test]
+    fn harmless_token_counts_and_authors_survive_the_stems() {
+        for key in [
+            "tokens",
+            "max_tokens",
+            "tokens_used",
+            "tokens_count",
+            "authors",
+            "author_name",
+            "authority",
+        ] {
+            assert!(!is_secret(key, &json!("kept")), "{key} should be kept");
+        }
     }
 }

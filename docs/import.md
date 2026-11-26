@@ -76,22 +76,28 @@ An image with no match is imported without a generation record.
 ## Secrets
 
 Nothing secret is stored, in the metadata or in a generation's `options`.
-Keys are compared after normalization: the name is split into words at
-camelCase boundaries, `-` and `_` separate words, and letter case is ignored,
-so `clientSecret`, `client-secret` and `CLIENT_SECRET` are the same key.
+A key is folded before it is compared: letters are lowercased and every
+separator (`_`, `-`, spaces, camelCase boundaries) is removed, so
+`clientSecret`, `client-secret`, `CLIENT_SECRET` and `clientsecret` are the
+same key, and so are `dbPassword` and `dbpassword`.
 
-A key is dropped, at any depth, with its value, when its normalized name is
-one of `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
-`authorization`, `cookie`, `private_key`, `access_key`, `secret_key`,
-`client_secret`, `access_token`, `refresh_token`, `auth_token`,
-`bearer_token`, `id_token`, `session_token` or `api_token`, or ends with
-`_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`. Whatever
-its value is, so `clientSecret: null` is dropped too.
+A folded key is dropped, at any depth, with its value, whatever the value is,
+when it is one of the exact names `secret`, `token`, `password`, `passwd`,
+`apikey`, `privatekey`, `accesskey`, `secretkey`, `clientsecret`,
+`accesstoken`, `refreshtoken`, `authtoken`, `bearertoken`, `idtoken`,
+`sessiontoken`, `apitoken`, `authorization` or `cookie`, or when it contains
+one of the stems `password`, `passwd`, `passphrase`, `secret`, `credential`,
+`apikey`, `privatekey`, `signingkey`, `accesskey` or `cookie`, or the stem
+`auth` (except inside `author` and `authority`). A key named `pwd` is dropped
+too; `pwd` is only matched as a whole key, so `pwdx` is not a secret stem.
 
-A key ending with `_token` (`github_token`, `gitlabToken`) is dropped when its
-value holds text: a string, or an array with a string in it. The same key is
-kept when its value is a number, a boolean or `null`, so `prompt_token: 5`,
-`max_tokens: 256` and `tokens_used: 3` reach the metadata.
+A key that contains `token` or `session` (`githubtoken`, `tokenvalue`,
+`sessionid`) is dropped when its value holds text: a string, or an array with a
+string in it. The same key is kept when its value is a number, a boolean or
+`null`, so `prompt_token: 5` and `max_tokens: 256` reach the metadata. A few
+counter keys are always kept whatever their value: `tokens`, `max_tokens`,
+`tokens_used`, `tokens_count`, `prompt_token(s)`, `stop_token`,
+`cache_token`, `sampling_token`.
 
 Every string value is also scanned for credential shapes, whatever its key.
 A match is redacted and the key is recorded as holding a credential:
