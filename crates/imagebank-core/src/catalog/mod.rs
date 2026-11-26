@@ -10,13 +10,13 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::migrate::migrate;
 
 use crate::confusables::casefold;
 use crate::error::{BankError, FileAction};
-use crate::private_file::open_private;
+use crate::private_file::{open_private, refuse_link_if_present, sidecars_of};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -28,7 +28,7 @@ pub(crate) struct Catalog {
 
 impl Catalog {
     pub(crate) fn open(path: &Path) -> Result<Self, BankError> {
-        open_private(path).map_err(BankError::io(FileAction::Write, path))?;
+        open_private(path, FileAction::Write)?;
         let catalog = Self {
             path: path.to_owned(),
         };
@@ -38,7 +38,11 @@ impl Catalog {
     }
 
     fn connect(&self) -> Result<Connection, BankError> {
-        let connection = Connection::open(&self.path)?;
+        for sidecar in sidecars_of(&self.path) {
+            refuse_link_if_present(&sidecar)?;
+        }
+        let connection =
+            Connection::open_with_flags(&self.path, OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;

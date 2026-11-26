@@ -69,6 +69,14 @@ pub enum BankError {
         /// What the system reported.
         source: io::Error,
     },
+    /// A path in the data directory the bank refuses to use.
+    #[error("refusing {}: it {refusal}", path.display())]
+    Refused {
+        /// The path refused.
+        path: PathBuf,
+        /// Why the path is refused.
+        refusal: Refusal,
+    },
     /// The index refused a statement.
     #[error("the index failed")]
     Database(#[source] rusqlite::Error),
@@ -102,6 +110,27 @@ impl BankError {
         Self::Corrupt {
             reason: reason.to_string(),
         }
+    }
+}
+
+/// Why the bank refuses a path in its data directory.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    /// The path is a symbolic link, which the bank never follows.
+    Link,
+    /// The path is not a directory.
+    NotADirectory,
+    /// The path belongs to another user than the one running the bank.
+    NotOwned,
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Link => "is a symbolic link",
+            Self::NotADirectory => "is not a directory",
+            Self::NotOwned => "is not owned by the current user",
+        })
     }
 }
 

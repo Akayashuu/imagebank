@@ -1,7 +1,7 @@
 use std::env;
 use std::fs::{self, DirBuilder, TryLockError};
 use std::io;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,12 +10,13 @@ use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
-use crate::error::{BankError, FileAction, InvalidInput, Missing};
+use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::name::{Actor, Slug};
-use crate::private_file::open_private;
+use crate::private_file::{open_private, refused};
+use rustix::process::geteuid;
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -44,8 +45,29 @@ pub struct Bank {
 }
 
 fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
-    let path = root.join(GC_LOCK_FILE);
-    open_private(&path).map_err(BankError::io(FileAction::Lock, path))
+    open_private(&root.join(GC_LOCK_FILE), FileAction::Lock)
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => DirBuilder::new()
+            .recursive(true)
+            .mode(PRIVATE_DIR_MODE)
+            .create(path)
+            .map_err(BankError::io(FileAction::CreateDir, path))?,
+        Err(error) => return Err(BankError::io(FileAction::Read, path)(error)),
+    }
+    let metadata = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
+    if metadata.file_type().is_symlink() {
+        Err(refused(path, Refusal::Link))
+    } else if !metadata.is_dir() {
+        Err(refused(path, Refusal::NotADirectory))
+    } else if metadata.uid() != geteuid().as_raw() {
+        Err(refused(path, Refusal::NotOwned))
+    } else {
+        Ok(())
+    }
 }
 
 fn lock_shared_within(root: &Path, wait: Duration) -> Result<fs::File, BankError> {
@@ -91,11 +113,8 @@ impl Bank {
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, BankError> {
         let root = root.into();
         let blob_root = root.join(BLOB_DIR);
-        DirBuilder::new()
-            .recursive(true)
-            .mode(PRIVATE_DIR_MODE)
-            .create(&blob_root)
-            .map_err(BankError::io(FileAction::CreateDir, &blob_root))?;
+        ensure_private_dir(&root)?;
+        ensure_private_dir(&blob_root)?;
         open_lock_file(&root)?;
         Ok(Self {
             catalog: Catalog::open(&root.join(INDEX_FILE))?,
