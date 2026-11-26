@@ -179,9 +179,14 @@ exported file and the manifest are created owner-only (mode `0600`) with
 `O_EXCL` and `O_NOFOLLOW`: a file that already exists, or a link at its path,
 is refused and never overwritten or written through. Names that differ only
 by case get different files, so a case-insensitive filesystem cannot hold two
-images under one name. The files go first into a staging folder `.imagebank-export-*` beside the target,
-which is renamed to the target only once complete. A failed export removes
-the staging folder and leaves no target behind. Each image is written under
+images under one name. The files go first into a staging folder
+`.imagebank-export-*` beside the target, which is renamed to the target only once complete. The staging folder is
+created and written through a descriptor the bank holds open, and before the
+rename the bank checks that its name still refers to that folder. The rename
+never replaces an existing target. A failed export removes the staging folder
+and leaves no target behind. The parent folder of the target is taken as the
+user named it: links among its components are followed, as for any path the
+user gives. Each image is written under
 `sources/` at the path its name gives, `:` making sub-folders. Two names that
 would give one file get a counter (`_2`), and a file name longer than 255
 bytes is shortened at a character boundary; the manifest's `source` field
