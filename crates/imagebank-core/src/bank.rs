@@ -126,9 +126,18 @@ impl Bank {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
         entry.annotation.check_limits()?;
-        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        self.blobs.put(&image, bytes)?;
-        self.catalog.add_entry(entry, &image, actor)
+        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        self.catalog.check_name_free(entry)?;
+        let written = self.blobs.put_all([(&image, bytes)])?;
+        let outcome = self.catalog.add_entry(entry, &image, actor);
+        drop(writing);
+        match outcome {
+            Ok(added) => Ok(added),
+            Err(error) => {
+                self.discard_unreferenced(&written)?;
+                Err(error)
+            }
+        }
     }
 
     pub(crate) fn add_chunk(
@@ -136,8 +145,8 @@ impl Bank {
         chunk: &[StagedImage],
         actor: &Actor,
     ) -> Result<Vec<Option<Entry>>, BankError> {
-        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        self.blobs.put_all(
+        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        let written = self.blobs.put_all(
             chunk
                 .iter()
                 .map(|staged| (&staged.image, staged.bytes.as_slice())),
@@ -146,7 +155,33 @@ impl Bank {
             .iter()
             .map(|staged| (&staged.entry, &staged.image))
             .collect();
-        self.catalog.add_entries(&items, actor)
+        let outcomes = self.catalog.add_entries(&items, actor);
+        drop(writing);
+        match outcomes {
+            Ok(outcomes) => {
+                if outcomes.iter().any(Option::is_none) {
+                    self.discard_unreferenced(&written)?;
+                }
+                Ok(outcomes)
+            }
+            Err(error) => {
+                self.discard_unreferenced(&written)?;
+                Err(error)
+            }
+        }
+    }
+
+    fn discard_unreferenced(&self, written: &[ImageInfo]) -> Result<(), BankError> {
+        if written.is_empty() {
+            return Ok(());
+        }
+        let _sweeping = lock_exclusive(&self.root)?;
+        for info in written {
+            if !self.catalog.image_stored(&info.hash)? {
+                self.blobs.remove(info)?;
+            }
+        }
+        Ok(())
     }
 
     /// Reads an image file from disk, refusing anything over the size limit before reading it.

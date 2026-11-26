@@ -55,14 +55,14 @@ fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
 }
 
 #[test]
-fn a_failed_add_leaves_its_blob_for_gc_to_collect_only_after_an_hour() {
+fn a_refused_add_leaves_no_blob_behind() {
     let (directory, bank) = bank();
     bank.add(png(16, 16, 5), &new_entry("dice"), &owner()).unwrap();
     let rejected = bank
         .add(png(16, 16, 6), &new_entry("dice"), &owner())
         .unwrap_err();
     assert!(matches!(rejected, BankError::Conflict { .. }));
-    assert_eq!(files_under(&directory.path().join("data").join("blobs")), 2);
+    assert_eq!(files_under(&directory.path().join("data").join("blobs")), 1);
     assert_eq!(bank.collect_garbage().unwrap().blobs_removed, 0);
 }
 

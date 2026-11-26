@@ -8,7 +8,7 @@ use crate::annotation::{Annotation, AnnotationChange, FieldChange};
 use crate::confusables::skeleton_of;
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
-use crate::image::ImageInfo;
+use crate::image::{ImageHash, ImageInfo};
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 
@@ -52,6 +52,16 @@ impl Catalog {
                     }
                 })
                 .collect()
+        })
+    }
+
+    pub(crate) fn check_name_free(&self, entry: &NewEntry) -> Result<(), BankError> {
+        self.read(|connection| name_free_in(connection, entry))
+    }
+
+    pub(crate) fn image_stored(&self, hash: &ImageHash) -> Result<bool, BankError> {
+        self.read(|connection| {
+            Ok(id_of(connection, "SELECT 1 FROM image WHERE hash = ?", [hash.as_str()])?.is_some())
         })
     }
 
@@ -182,12 +192,43 @@ fn is_unique_violation(error: &Error) -> bool {
     )
 }
 
+fn name_free_in(connection: &Connection, entry: &NewEntry) -> Result<(), BankError> {
+    let Some(project_id) = project_id(connection, &entry.project)? else {
+        return Ok(());
+    };
+    let Some(collection_id) = id_of(
+        connection,
+        "SELECT id FROM collection WHERE project_id = ? AND name = ?",
+        params![project_id, entry.collection.as_str()],
+    )?
+    else {
+        return Ok(());
+    };
+    let taken = id_of(
+        connection,
+        "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+        params![collection_id, entry.name.as_str()],
+    )?;
+    if taken.is_some() {
+        return Err(BankError::Conflict {
+            project: entry.project.clone(),
+            collection: entry.collection.clone(),
+            name: entry.name.clone(),
+        });
+    }
+    let key = skeleton_of(entry.name.as_str());
+    match clashing_name(connection, Placement { collection_id }, &key)? {
+        Some(other) => Err(confusable(entry, other)),
+        None => Ok(()),
+    }
+}
+
 fn clashing_name(
-    transaction: &Transaction<'_>,
+    connection: &Connection,
     placement: Placement,
     key: &str,
 ) -> Result<Option<String>, BankError> {
-    Ok(transaction
+    Ok(connection
         .query_row(
             "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
             params![placement.collection_id, key],
