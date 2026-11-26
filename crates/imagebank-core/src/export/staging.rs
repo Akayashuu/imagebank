@@ -52,9 +52,9 @@ impl Staging {
                 }
             }
         }
-        Err(BankError::io(FileAction::CreateDir, parent_path)(io::Error::from(
-            io::ErrorKind::AlreadyExists,
-        )))
+        Err(BankError::io(FileAction::CreateDir, parent_path)(
+            io::Error::from(io::ErrorKind::AlreadyExists),
+        ))
     }
 
     fn open_created(parent: OwnedFd, parent_path: &Path, name: String) -> Result<Self, BankError> {
@@ -165,8 +165,8 @@ fn open_folder(parent: BorrowedFd<'_>, name: &str, path: &Path) -> Result<OwnedF
         Ok(()) | Err(Errno::EXIST) => {}
         Err(errno) => return Err(BankError::io(FileAction::CreateDir, path)(io::Error::from(errno))),
     }
-    let folder = openat(parent, name, directory_flags(), Mode::empty())
-        .map_err(|errno| errno_error(path, errno))?;
+    let folder =
+        openat(parent, name, directory_flags(), Mode::empty()).map_err(|errno| errno_error(path, errno))?;
     let stat = fstat(folder.as_fd()).map_err(|errno| errno_error(path, errno))?;
     ensure_owned(path, stat.st_uid)?;
     Ok(folder)

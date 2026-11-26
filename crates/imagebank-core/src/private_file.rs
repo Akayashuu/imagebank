@@ -21,7 +21,11 @@ pub(crate) fn ensure_free_space(path: &Path, pending: usize) -> Result<(), BankE
     reserve_for(path, &stat, pending)
 }
 
-pub(crate) fn ensure_free_space_on(descriptor: BorrowedFd<'_>, path: &Path, pending: usize) -> Result<(), BankError> {
+pub(crate) fn ensure_free_space_on(
+    descriptor: BorrowedFd<'_>,
+    path: &Path,
+    pending: usize,
+) -> Result<(), BankError> {
     let stat = fstatvfs(descriptor)
         .map_err(|errno| BankError::io(FileAction::Write, path)(io::Error::from(errno)))?;
     reserve_for(path, &stat, pending)
