@@ -56,6 +56,9 @@ budget too, and a write whose body no longer fits answers the same 503.
 A request body must average at least 16 KiB per second (the minimum rate) after
 a 5 second grace period. A body that falls below that rate is cut off, and the
 request answers 408 with a `stalled` JSON body where the server can still reply.
+A body that sends no chunk for 2 seconds (`BODY_STALL_TIMEOUT`) is cut off the
+same way, at once, and its share of the budget is released with it, so a stalled
+upload cannot hold the budget for longer than that.
 Every request has a 60 second limit, the write slot wait included, and a request
 that runs past it answers 408 without a JSON body. The 60 second limit is the
 binding bound for a large body: the largest accepted body, 40 MiB, must arrive at

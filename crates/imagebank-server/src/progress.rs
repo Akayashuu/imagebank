@@ -129,6 +129,8 @@ async fn quiet_for(activity: Activity, limit: Duration) {
 
 pub(crate) const BODY_FLOOR_BYTES_PER_SECOND: u64 = 16 * 1024;
 pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
+/// How long a request body may go without a chunk before it is cut with 408, which frees its budget at once.
+pub(crate) const BODY_STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Request body bytes that may be received at once across the server, charged as they arrive.
 pub(crate) const MAX_IN_FLIGHT_BODY_BYTES: usize = 128 * 1024 * 1024;
@@ -200,7 +202,10 @@ where
         floor_due(pacing.started, pacing.received, pacing.ends),
         pacing.ends,
     );
-    match timeout_at(due.into(), pacing.chunks.next()).await {
+    let next_due = Instant::now()
+        .checked_add(BODY_STALL_TIMEOUT)
+        .map_or(due, |stall_due| min(stall_due, due));
+    match timeout_at(next_due.into(), pacing.chunks.next()).await {
         Ok(Some(Ok(chunk))) => match pacing.bodies.charge(chunk.len()) {
             Ok(permit) => {
                 pacing.received = pacing

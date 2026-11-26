@@ -21,6 +21,7 @@ const PROBE_WAIT: Duration = Duration::from_secs(1);
 const IDLE_BOUND: Duration = Duration::from_secs(15);
 const STALL_BOUND: Duration = Duration::from_secs(45);
 const PROGRESS_BOUND: Duration = Duration::from_secs(20);
+const STALL_CUT_BOUND: Duration = Duration::from_secs(4);
 const WRITE_SLOTS: usize = 4;
 const TRICKLE_STEPS: usize = 20;
 const SLOT_TRICKLE_STEPS: usize = 120;
@@ -406,6 +407,44 @@ async fn four_slow_uploads_do_not_delay_a_normal_add() {
     for trickle in trickles {
         trickle.abort();
     }
+}
+
+#[tokio::test]
+async fn a_body_that_stops_sending_releases_its_budget_within_the_stall_bound() {
+    let (_directory, path) = start().await;
+    let mut holders = Vec::new();
+    for _ in 0..3 {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(&image_upload(HELD_BODY_BYTES + 1024, HELD_BODY_BYTES))
+            .await
+            .unwrap();
+        holders.push(stream);
+    }
+    let stopped = Instant::now();
+    for holder in &mut holders {
+        let answer = timeout(STALL_CUT_BOUND, read_to_end(holder))
+            .await
+            .expect("a body that stops sending is cut within the stall bound");
+        assert!(
+            answer.starts_with(b"HTTP/1.1 408"),
+            "a stalled body is answered 408, got {}",
+            String::from_utf8_lossy(&answer.iter().take(40).copied().collect::<Vec<u8>>())
+        );
+    }
+    assert!(stopped.elapsed() < PROGRESS_BOUND);
+    let mut added = UnixStream::connect(&path).await.unwrap();
+    added
+        .write_all(&image_upload(OVERFLOW_BODY_BYTES, OVERFLOW_BODY_BYTES))
+        .await
+        .unwrap();
+    let answer = timeout(PROGRESS_BOUND, read_to_end(&mut added))
+        .await
+        .expect("a following add is answered once the stalled budget is released");
+    assert!(
+        !answer.starts_with(b"HTTP/1.1 503"),
+        "the budget of the stalled bodies must be released before the following add"
+    );
 }
 
 #[tokio::test]
