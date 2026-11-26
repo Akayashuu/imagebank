@@ -1,5 +1,6 @@
 use std::cmp::{Ordering, Reverse};
 use std::iter;
+use std::mem;
 
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -41,6 +42,8 @@ pub(in crate::import) enum IndexOverflow {
     Widen { value: u32 },
     #[error("the index holds the slot {value}, past the slots it can address")]
     Slot { value: usize },
+    #[error("the index entry points at the reference {value}, which the reference table does not hold")]
+    Dangling { value: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,21 +152,61 @@ impl Table {
     }
 
     fn settle(&mut self, references: &[Box<str>]) -> Result<(), IndexOverflow> {
-        let trimmed = self.trimmed;
-        self.entries.sort_unstable_by(|left, right| {
-            key_of(references, trimmed, left)
-                .bytes()
-                .rev()
-                .cmp(key_of(references, trimmed, right).bytes().rev())
-        });
-        self.entries.dedup_by(|later, kept| {
-            let same_key = key_of(references, trimmed, later) == key_of(references, trimmed, kept);
+        let mut keyed = Vec::with_capacity(self.entries.len());
+        for entry in mem::take(&mut self.entries) {
+            let key = self.key_text(references, entry.reference)?;
+            keyed.push((key, entry));
+        }
+        keyed.sort_unstable_by(|left, right| left.0.bytes().rev().cmp(right.0.bytes().rev()));
+        keyed.dedup_by(|later, kept| {
+            let same_key = later.0 == kept.0;
             if same_key {
-                kept.best = kept.best.max(later.best);
+                kept.1.best = kept.1.best.max(later.1.best);
             }
             same_key
         });
+        self.entries = keyed.into_iter().map(|(_, entry)| entry).collect();
         self.build_tree()
+    }
+
+    fn key_text<'a>(&self, references: &'a [Box<str>], reference: u32) -> Result<&'a str, IndexOverflow> {
+        let index = wide(reference)?;
+        let text: &str = references
+            .get(index)
+            .ok_or(IndexOverflow::Dangling { value: reference })?;
+        Ok(if self.trimmed {
+            text.trim_end_matches('/')
+        } else {
+            text
+        })
+    }
+
+    fn key_at<'a>(&self, references: &'a [Box<str>], position: usize) -> Result<&'a str, IndexOverflow> {
+        let entry = self
+            .entries
+            .get(position)
+            .ok_or(IndexOverflow::Slot { value: position })?;
+        self.key_text(references, entry.reference)
+    }
+
+    fn partition_point(
+        &self,
+        references: &[Box<str>],
+        mut before: impl FnMut(&str) -> bool,
+    ) -> Result<usize, IndexOverflow> {
+        let mut low = 0;
+        let mut high = self.entries.len();
+        while low < high {
+            let middle = low.midpoint(high);
+            if before(self.key_at(references, middle)?) {
+                low = middle
+                    .checked_add(1)
+                    .ok_or(IndexOverflow::Slot { value: middle })?;
+            } else {
+                high = middle;
+            }
+        }
+        Ok(low)
     }
 
     fn build_tree(&mut self) -> Result<(), IndexOverflow> {
@@ -192,35 +235,35 @@ impl Table {
     }
 
     fn exact(&self, references: &[Box<str>], key: &str) -> Result<Option<Best>, IndexOverflow> {
-        let trimmed = self.trimmed;
-        let Ok(position) = self.entries.binary_search_by(|entry| {
-            key_of(references, trimmed, entry)
-                .bytes()
-                .rev()
-                .cmp(key.bytes().rev())
-        }) else {
+        let position = self.partition_point(references, |candidate| {
+            candidate.bytes().rev().cmp(key.bytes().rev()) == Ordering::Less
+        })?;
+        let Some(entry) = self.entries.get(position) else {
             return Ok(None);
         };
-        let entry = self
-            .entries
-            .get(position)
-            .ok_or(IndexOverflow::Slot { value: position })?;
-        Ok(Some(entry.best))
+        let found = self
+            .key_at(references, position)?
+            .bytes()
+            .rev()
+            .eq(key.bytes().rev());
+        Ok(found.then_some(entry.best))
     }
 
     fn boundary(&self, references: &[Box<str>], key: &str) -> Result<Option<Best>, IndexOverflow> {
-        let trimmed = self.trimmed;
         let exact = self.exact(references, key)?;
         let mut prefix: Vec<u8> = key.bytes().rev().collect();
         prefix.push(b'/');
-        let reversed = |entry: &Entry| key_of(references, trimmed, entry).bytes().rev();
-        let low = self
-            .entries
-            .partition_point(|entry| reversed(entry).cmp(prefix.iter().copied()) == Ordering::Less);
-        let high = self.entries.partition_point(|entry| {
-            reversed(entry).cmp(prefix.iter().copied()) == Ordering::Less
-                || reversed(entry).take(prefix.len()).eq(prefix.iter().copied())
-        });
+        let low = self.partition_point(references, |candidate| {
+            candidate.bytes().rev().cmp(prefix.iter().copied()) == Ordering::Less
+        })?;
+        let high = self.partition_point(references, |candidate| {
+            candidate.bytes().rev().cmp(prefix.iter().copied()) == Ordering::Less
+                || candidate
+                    .bytes()
+                    .rev()
+                    .take(prefix.len())
+                    .eq(prefix.iter().copied())
+        })?;
         Ok(exact.max(self.range_best(low, high)?))
     }
 
@@ -261,14 +304,6 @@ fn slot_mut(tree: &mut [Option<Best>], node: usize) -> Result<&mut Option<Best>,
     tree.get_mut(node).ok_or(IndexOverflow::Slot { value: node })
 }
 
-fn key_of<'a>(references: &'a [Box<str>], trimmed: bool, entry: &Entry) -> &'a str {
-    let text = wide(entry.reference)
-        .ok()
-        .and_then(|id| references.get(id))
-        .map_or("", |text| &**text);
-    if trimmed { text.trim_end_matches('/') } else { text }
-}
-
 fn narrow(value: usize) -> Result<u32, IndexOverflow> {
     u32::try_from(value).map_err(|_source| IndexOverflow::Narrow { value })
 }
@@ -306,7 +341,9 @@ fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod size_tests {
-    use super::{Best, Entry, IndexOverflow, narrow, slot_count};
+    use std::cmp::Reverse;
+
+    use super::{Best, Entry, IndexOverflow, Table, narrow, slot_count};
 
     #[test]
     fn an_index_entry_is_twelve_bytes() {
@@ -321,6 +358,24 @@ mod size_tests {
             IndexOverflow::Narrow { value: usize::MAX }
         );
         assert_eq!(narrow(7).ok(), Some(7));
+    }
+
+    #[test]
+    fn an_entry_past_the_reference_table_is_refused() {
+        let mut table = Table {
+            entries: vec![Entry {
+                reference: 3,
+                best: Best {
+                    length: 1,
+                    job: Reverse(0),
+                },
+            }],
+            ..Table::default()
+        };
+        assert_eq!(
+            table.settle(&[Box::from("a.png")]),
+            Err(IndexOverflow::Dangling { value: 3 })
+        );
     }
 
     #[test]
