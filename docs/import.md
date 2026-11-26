@@ -155,8 +155,11 @@ An image with no match is imported without a generation record.
 ## Secrets
 
 Every add path scrubs the generation before it is stored: an import, the CLI
-`add`, `POST /v1/entries` and the MCP tools. Nothing secret is stored, in the
-metadata or in a generation's `options`.
+`add`, `POST /v1/entries` and the MCP tools. In the metadata and in a
+generation's `options`, credential-shaped values are redacted and unknown keys
+are dropped at every depth. This is not a guarantee: a plain-text password
+under an allowed key (`description`, `prompt`, `name`) is stored unless it
+matches a credential shape, and free text under `prompt` is kept as written.
 The manifest is an allowlist, not a denylist: only the keys below are kept.
 Every other key is dropped at any depth, together with its whole value, so a
 secret never has to be guessed by its name. The keys are:

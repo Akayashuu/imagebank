@@ -96,9 +96,11 @@ Only `generator` is required. `prompt`, `negative`, `seed`, `size` and
 generator received or produced (grid, kept candidate, style flags,
 post-processing, the job as written in a manifest) goes into `options`, a
 JSON object kept verbatim, at most 16 KiB serialized and nested at most 8 levels
-deep, the object itself included. Nothing secret is kept there: every add path (import,
-the CLI `add`, `POST /v1/entries` and MCP) drops the keys that look like a
-secret and redacts credential-shaped values ([import.md](import.md)).
+deep, the object itself included. Every add path (import,
+the CLI `add`, `POST /v1/entries` and MCP) drops keys outside the allowlist at
+every depth and redacts credential-shaped values. A plain-text password under an
+allowed key such as `description` or `prompt` is still stored
+([import.md](import.md)).
 
 ## Annotation
 
