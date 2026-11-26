@@ -112,9 +112,8 @@ impl Index {
         let by_path = self.whole.boundary(&self.references, relative_path)?;
         let by_file_name =
             best_of(suffixes(relative_path).map(|suffix| self.whole.exact(&self.references, suffix)))?;
-        let by_folder = best_of(
-            ancestors(relative_path).map(|ancestor| self.folders.boundary(&self.references, ancestor)),
-        )?;
+        let by_folder =
+            best_of(ancestors(relative_path).map(|ancestor| self.folders.exact(&self.references, ancestor)))?;
         by_path
             .or(by_file_name)
             .or(by_folder)

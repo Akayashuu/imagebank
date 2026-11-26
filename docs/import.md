@@ -114,8 +114,11 @@ inside the manifest and keeps the best match, the highest rank first:
    arrays) is that relative path, or ends with `/<relative path>`;
 2. **file name**: a string field is the file name, or a path ending the
    relative path, such as `north/frame_0.png`;
-3. **folder**: a string field is a folder that contains the image, the
-   longest such folder winning (animation frames under one job);
+3. **folder**: a string field is the path of a folder that contains the
+   image, relative to the batch, so `sources/anim` for
+   `sources/anim/north/frame_0.png`; a longer prefix such as `x/sources/anim`
+   is not that path. The longest such folder wins (animation frames under one
+   job);
 4. **name**: the object's `name` equals the file stem, and only when no
    string field of the object matches the image.
 

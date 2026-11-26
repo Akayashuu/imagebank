@@ -207,21 +207,10 @@ fn linear_score(job: &Job, relative_path: &str, file_name: &str, stem: &str) -> 
 
 fn linear_contains_folder(relative_path: &str, reference: &str) -> bool {
     let folder = reference.trim_end_matches('/');
-    let Some((mut ancestor, _)) = relative_path.rsplit_once('/') else {
-        return false;
-    };
-    if folder.is_empty() {
-        return false;
-    }
-    loop {
-        if folder == ancestor || folder.ends_with(&format!("/{ancestor}")) {
-            return true;
-        }
-        match ancestor.rsplit_once('/') {
-            Some((parent, _)) => ancestor = parent,
-            None => return false,
-        }
-    }
+    !folder.is_empty()
+        && relative_path
+            .match_indices('/')
+            .any(|(at, _)| relative_path.get(..at) == Some(folder))
 }
 
 #[test]

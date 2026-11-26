@@ -264,6 +264,25 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_reference_must_be_an_ancestor_of_the_image() {
+        let wrong =
+            manifest(r#"{"jobs":[{"name":"walk","description":"wrong folder","output":"x/sources/anim"}]}"#);
+        assert!(
+            wrong
+                .generation("sources/anim/f.png", &pixellab(), &mut Findings::default(),)
+                .unwrap()
+                .is_none()
+        );
+        let right =
+            manifest(r#"{"jobs":[{"name":"walk","description":"right folder","output":"./sources/anim/"}]}"#);
+        let generation = right
+            .generation("sources/anim/north/f.png", &pixellab(), &mut Findings::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(generation.prompt.as_deref(), Some("right folder"));
+    }
+
+    #[test]
     fn an_animation_job_gives_its_action_as_prompt() {
         let batch = manifest(
             r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
