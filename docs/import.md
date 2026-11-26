@@ -35,13 +35,18 @@ entry's `source_path` is the absolute path of the file it was read from.
 
 A manifest is free-form JSON: the importer does not require a schema. For
 each image, at its path relative to the batch, it looks at every JSON object
-inside the manifest and keeps the best match:
+inside the manifest and keeps the best match, the highest rank first:
 
-1. **exact**: a string field of the object (or a string in one of its
+1. **path**: a string field of the object (or a string in one of its
    arrays) is that relative path, or ends with `/<relative path>`;
-2. **folder**: a string field is a folder that contains the image, the
+2. **file name**: a string field is the file name, or a path ending the
+   relative path, such as `north/frame_0.png`;
+3. **folder**: a string field is a folder that contains the image, the
    longest such folder winning (animation frames under one job);
-3. **name**: the object's `name` equals the file stem.
+4. **name**: the object's `name` equals the file stem, and only when no
+   string field of the object matches the image.
+
+Between two objects of the same rank, the longer matching string wins.
 
 From the matched job it fills the generation columns with the first field
 present among:
