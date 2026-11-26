@@ -91,7 +91,7 @@ impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = self.status();
         let message = if status.is_server_error() {
-            tracing::error!(error = %Report(&self), "request failed");
+            tracing::error!(error = %Report(&self), detail = ?self, "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
             Report(&self).to_string()

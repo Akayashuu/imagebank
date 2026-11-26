@@ -133,7 +133,7 @@ fn ensure_names_a_folder(target: &Path) -> Result<(), BankError> {
     let last = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     if matches!(last, "" | "." | "..") {
         return Err(InvalidInput::ExportTargetUnnamed {
-            path: target.to_owned(),
+            path: target.to_owned().into(),
         }
         .into());
     }
@@ -147,7 +147,7 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
     let mut listing = fs::read_dir(target).map_err(BankError::io(FileAction::List, target))?;
     if listing.next().is_some() {
         return Err(InvalidInput::ExportTarget {
-            path: target.to_owned(),
+            path: target.to_owned().into(),
         }
         .into());
     }

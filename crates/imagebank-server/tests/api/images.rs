@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::support::*;
 
 #[tokio::test]
@@ -156,4 +158,16 @@ async fn an_upload_confusable_with_a_stored_name_answers_conflict() {
         error_of(&app, upload(&png(10), "сор.png", &entry)).await,
         (StatusCode::CONFLICT, "conflict".to_owned())
     );
+}
+
+#[tokio::test]
+async fn an_io_failure_in_the_bank_answers_without_a_path() {
+    let (directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let (_, added) = json_of(&app, upload(&png(11), "gone.png", &entry)).await;
+    let hash = added["image"]["hash"].as_str().unwrap().to_owned();
+    fs::remove_dir_all(directory.path().join("blobs")).unwrap();
+    let (status, body) = json_of(&app, get(&format!("/v1/images/{hash}"))).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!body.to_string().contains(&*directory.path().to_string_lossy()));
 }

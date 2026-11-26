@@ -131,10 +131,20 @@ impl Bank {
         let base = root
             .canonicalize()
             .map_err(BankError::io(FileAction::List, root))?;
-        let discovery = discover(&base)?;
+        self.import_under(&base, options, actor)
+            .map_err(|error| error.rebased(&base))
+    }
+
+    fn import_under(
+        &self,
+        base: &Path,
+        options: &ImportOptions,
+        actor: &Actor,
+    ) -> Result<ImportReport, BankError> {
+        let discovery = discover(base)?;
         if discovery.batches.is_empty() && discovery.failures.is_empty() {
             return Err(InvalidInput::NothingToImport {
-                path: root.to_owned(),
+                path: base.to_owned().into(),
             }
             .into());
         }
@@ -144,14 +154,14 @@ impl Bank {
             ..ImportReport::default()
         };
         for batch in discovery.batches {
-            self.import_batch(&batch, options, actor, &base, &mut report)?;
+            self.import_batch(&batch, options, actor, base, &mut report)?;
             report.collections = report.collections.saturating_add(1);
         }
         for failure in &mut report.failures {
-            failure.path = relative_to(&failure.path, &base);
+            failure.path = relative_to(&failure.path, base);
         }
         for dropped in &mut report.dropped_keys {
-            dropped.path = relative_to(&dropped.path, &base);
+            dropped.path = relative_to(&dropped.path, base);
         }
         Ok(report)
     }
@@ -173,7 +183,7 @@ impl Bank {
             Err(error) => {
                 report.failures.push(ImportFailure {
                     path: manifest_path,
-                    reason: Report(&error).to_string(),
+                    reason: Report(&error.rebased(base)).to_string(),
                 });
                 return Ok(());
             }

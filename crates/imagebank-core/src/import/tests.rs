@@ -153,3 +153,33 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     assert_eq!(page.total, 2);
     assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
 }
+
+#[test]
+fn an_oversize_manifest_is_reported_by_its_path_relative_to_the_import_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("batch");
+    fs::create_dir(&root).unwrap();
+    fs::File::create(root.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
+    assert_eq!(
+        report.failures[0].reason,
+        "manifest.json is larger than the 16777216 byte limit"
+    );
+    assert!(
+        !report.failures[0]
+            .reason
+            .contains(&*directory.path().to_string_lossy())
+    );
+}

@@ -215,7 +215,10 @@ impl McpServer {
             .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
         match outcome {
             Ok(answer) => answer,
-            Err(error) => Answer::Json(call::failure(&error)),
+            Err(error) => {
+                _ = writeln!(io::stderr().lock(), "imagebank-mcp: `{name}` failed: {error:?}");
+                Answer::Json(call::failure(&error))
+            }
         }
     }
 

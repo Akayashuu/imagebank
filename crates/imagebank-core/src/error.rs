@@ -1,6 +1,6 @@
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::ErrorCode;
@@ -60,12 +60,12 @@ pub enum BankError {
         waited: Duration,
     },
     /// A file could not be read or written.
-    #[error("cannot {action} {}", path.display())]
+    #[error("cannot {action} {path}")]
     Io {
         /// What was being done.
         action: FileAction,
         /// The file or directory.
-        path: PathBuf,
+        path: ErrorPath,
         /// What the system reported.
         source: io::Error,
     },
@@ -94,8 +94,29 @@ impl From<rusqlite::Error> for BankError {
 
 impl BankError {
     pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
-        let path = path.into();
+        let path = ErrorPath::from(path.into());
         move |source| Self::Io { action, path, source }
+    }
+
+    pub(crate) fn rebased(self, base: &Path) -> Self {
+        match self {
+            Self::Io { action, path, source } => Self::Io {
+                action,
+                path: path.rebased(base),
+                source,
+            },
+            Self::Input(input) => Self::Input(input.rebased(base)),
+            other @ (Self::Name(_)
+            | Self::Hash(_)
+            | Self::Image(_)
+            | Self::NotFound(_)
+            | Self::Conflict { .. }
+            | Self::Confusable { .. }
+            | Self::Busy(_)
+            | Self::Held { .. }
+            | Self::Database(_)
+            | Self::Corrupt { .. }) => other,
+        }
     }
 
     pub(crate) fn corrupt(reason: impl fmt::Display) -> Self {
@@ -209,16 +230,16 @@ pub enum InvalidInput {
         file: String,
     },
     /// An export target that already holds files.
-    #[error("{} is not empty, export into a new directory", path.display())]
+    #[error("{path} is not empty, export into a new directory")]
     ExportTarget {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// An export target that names no folder of its own, so it cannot be replaced.
-    #[error("{} names no folder of its own, give the new directory's name", path.display())]
+    #[error("{path} names no folder of its own, give the new directory's name")]
     ExportTargetUnnamed {
         /// The target as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A change that adds and removes more tags than one call may move.
     #[error("a change moves at most {max} tags, not {count}")]
@@ -245,23 +266,100 @@ pub enum InvalidInput {
         max: usize,
     },
     /// A directory to import that holds no image.
-    #[error("{} holds no image to import", path.display())]
+    #[error("{path} holds no image to import")]
     NothingToImport {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is not a regular file, such as a device, a pipe or a folder.
-    #[error("{} is not a regular file", path.display())]
+    #[error("{path} is not a regular file")]
     NotARegularFile {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is larger than the bank reads for its kind.
-    #[error("{} is larger than the {limit} byte limit", path.display())]
+    #[error("{path} is larger than the {limit} byte limit")]
     FileTooLarge {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
         /// The largest size read, in bytes.
         limit: u64,
     },
+}
+
+impl InvalidInput {
+    pub(crate) fn rebased(self, base: &Path) -> Self {
+        match self {
+            Self::ExportTarget { path } => Self::ExportTarget {
+                path: path.rebased(base),
+            },
+            Self::ExportTargetUnnamed { path } => Self::ExportTargetUnnamed {
+                path: path.rebased(base),
+            },
+            Self::NothingToImport { path } => Self::NothingToImport {
+                path: path.rebased(base),
+            },
+            Self::NotARegularFile { path } => Self::NotARegularFile {
+                path: path.rebased(base),
+            },
+            Self::FileTooLarge { path, limit } => Self::FileTooLarge {
+                path: path.rebased(base),
+                limit,
+            },
+            other @ (Self::Rating { .. }
+            | Self::RatingText { .. }
+            | Self::Status { .. }
+            | Self::Limit { .. }
+            | Self::CollectionWithoutProject
+            | Self::NotAnObject { .. }
+            | Self::NoName { .. }
+            | Self::TooManyTags { .. }
+            | Self::TooManyTagsOnEntry { .. }
+            | Self::NoteTooLong { .. }) => other,
+        }
+    }
+}
+
+/// A path an error names: the full path for a log, and the path a client may read.
+///
+/// A new value shows only the file name, so an error that is not rebased
+/// cannot name a directory. [`BankError::rebased`] shows the path relative to
+/// the root the operation works in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ErrorPath {
+    full: PathBuf,
+    shown: PathBuf,
+}
+
+impl ErrorPath {
+    /// The path as the system knows it, for the server's or a tool's own log.
+    #[must_use]
+    pub fn full(&self) -> &Path {
+        &self.full
+    }
+
+    fn rebased(self, base: &Path) -> Self {
+        let shown = match self.full.strip_prefix(base) {
+            Ok(relative) if relative.as_os_str().is_empty() => self.shown,
+            Ok(relative) => relative.to_path_buf(),
+            Err(_) => self.shown,
+        };
+        Self {
+            full: self.full,
+            shown,
+        }
+    }
+}
+
+impl From<PathBuf> for ErrorPath {
+    fn from(full: PathBuf) -> Self {
+        let shown = full.file_name().map_or_else(|| PathBuf::from("."), PathBuf::from);
+        Self { full, shown }
+    }
+}
+
+impl fmt::Display for ErrorPath {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.shown.display())
+    }
 }

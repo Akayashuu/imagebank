@@ -252,3 +252,26 @@ fn file_name_of(path: &Path) -> String {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use imagebank_core::FileAction;
+
+    use super::*;
+
+    #[test]
+    fn a_bank_io_failure_names_the_file_without_its_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let blob = directory.path().join("blobs").join("ab").join("hash.png");
+        let error = ToolError::Bank(BankError::Io {
+            action: FileAction::Write,
+            path: blob.into(),
+            source: io::Error::other("denied"),
+        });
+        let text = failure(&error)["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(text, "cannot write hash.png: denied");
+        assert!(!text.contains(&*directory.path().to_string_lossy()));
+    }
+}
