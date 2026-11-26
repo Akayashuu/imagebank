@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
-capped() { systemd-run --user --scope -p MemoryMax=6G -q "$@"; }
+capped() { systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 -q "$@"; }
 
 cargo fmt --all --check
 capped cargo clippy --locked --workspace --all-targets -- -D warnings
