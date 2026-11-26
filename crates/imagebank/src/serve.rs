@@ -13,6 +13,7 @@ use tracing_subscriber::filter::LevelFilter;
 use crate::failure::Failure;
 
 const BLOCKING_SHUTDOWN_BOUND: Duration = Duration::from_secs(15);
+const MAX_BLOCKING_THREADS: usize = 32;
 
 /// What stopped the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +67,7 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         .init();
     let runtime = Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
         .build()
         .map_err(Failure::Runtime)?;
     let outcome = runtime.block_on(async {

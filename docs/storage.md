@@ -124,18 +124,19 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
-
 ## Concurrency
 
 Every door opens its own connection per call. Any number of processes can
 read; writers queue on the SQLite lock for up to five seconds, after which
 the call fails with a `busy` error the caller may retry.
 
-The server runs at most 4 uploads at once; further uploads wait up to 10
-seconds for a slot and then answer 503 `busy`. On SIGTERM the server stops
-accepting and drains open requests, each bounded by the 60-second request
-timeout; blocking work still running after that is abandoned 15 seconds
-later, so a parked lock wait cannot keep the process alive.
+The server runs its blocking work, which is every catalog read and write, on at
+most 32 threads (`MAX_BLOCKING_THREADS` in `crates/imagebank/src/serve.rs`), so
+at most 32 connections are open at once. Under 1,000 text searches at 256
+concurrent clients on the 200,000-entry fixture, the default pool of 512 threads
+grew to 289 threads and a peak resident size of 656 to 678 MB, with p95 at 4.0 to
+5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
+the same throughput (8.1 s wall against 8.9 to 10.4 s).
 
 ## Backup
 
