@@ -283,6 +283,21 @@ mod tests {
     }
 
     #[test]
+    fn a_secret_shaped_key_at_the_cut_is_not_printed_in_the_reason() {
+        let secret = "sk_live_SECRETKEY1234567890";
+        let mut text = String::from("{}");
+        for level in (1..=17).rev() {
+            let key = if level == 17 { secret } else { "k" };
+            text = format!("{{\"{key}\":{text}}}");
+        }
+        let reasons = manifest(&text).unlinkable();
+        assert_eq!(reasons.len(), 1);
+        assert!(reasons[0].contains("is nested deeper than 16 levels"));
+        assert!(!reasons[0].contains("SECRET"), "{}", reasons[0]);
+        assert!(reasons[0].contains(&"/#0".repeat(17)), "{}", reasons[0]);
+    }
+
+    #[test]
     fn an_animation_job_gives_its_action_as_prompt() {
         let batch = manifest(
             r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
