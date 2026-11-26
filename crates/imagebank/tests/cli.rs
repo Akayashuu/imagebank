@@ -81,3 +81,16 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(78));
 }
+
+#[test]
+fn a_search_page_over_the_maximum_exits_65() {
+    let data = TempDir::new().unwrap();
+    assert_eq!(
+        imagebank(&data, &["search", "--limit", "500"]).status.code(),
+        Some(0)
+    );
+    assert_eq!(
+        imagebank(&data, &["search", "--limit", "501"]).status.code(),
+        Some(65)
+    );
+}

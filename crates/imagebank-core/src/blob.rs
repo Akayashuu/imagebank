@@ -12,7 +12,6 @@ use crate::image::{ImageFormat, ImageHash, ImageInfo};
 
 const TEMP_PREFIX: &str = ".tmp";
 
-/// Immutable image files named by their SHA-256, under `<data>/blobs`.
 #[derive(Debug, Clone)]
 pub(crate) struct BlobStore {
     root: PathBuf,

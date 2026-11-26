@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand};
-use imagebank_core::{Actor, EntryId, EntryName, Rating, Slug, Status};
+use imagebank_core::{Actor, DEFAULT_PAGE, EntryId, EntryName, Rating, Slug, Status};
 
 /// Stores generated images with how they were made and what you think of them.
 #[derive(Debug, Parser)]
@@ -179,7 +179,7 @@ pub(crate) struct SearchArgs {
     #[arg(long)]
     pub(crate) text: Option<String>,
     /// Entries per page.
-    #[arg(long, default_value_t = 100)]
+    #[arg(long, default_value_t = DEFAULT_PAGE)]
     pub(crate) limit: u32,
     /// Entries to skip.
     #[arg(long, default_value_t = 0)]

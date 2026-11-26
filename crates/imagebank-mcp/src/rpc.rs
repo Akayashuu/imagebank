@@ -13,7 +13,6 @@ pub(crate) const INVALID_REQUEST: i64 = -32_600;
 pub(crate) const METHOD_NOT_FOUND: i64 = -32_601;
 pub(crate) const INVALID_PARAMS: i64 = -32_602;
 
-/// A JSON-RPC request, or a notification when it has no id.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Request {
     pub(crate) jsonrpc: String,
@@ -31,7 +30,6 @@ where
     Value::deserialize(deserializer).map(Some)
 }
 
-/// A JSON-RPC failure answered instead of a result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct RpcError {
     pub(crate) code: i64,
@@ -47,14 +45,12 @@ impl RpcError {
     }
 }
 
-/// What a request answers with: a JSON result, or a tool result that carries an image.
 #[derive(Debug)]
 pub(crate) enum Answer {
     Json(Value),
     Image(ImageReply),
 }
 
-/// A tool result: its JSON content items, then one image written as base64 while the reply is streamed.
 #[derive(Debug)]
 pub(crate) struct ImageReply {
     pub(crate) content: Vec<Value>,
@@ -62,7 +58,6 @@ pub(crate) struct ImageReply {
     pub(crate) file: File,
 }
 
-/// What goes back on stdout for one request.
 #[derive(Debug, Serialize)]
 pub(crate) struct Reply {
     jsonrpc: &'static str,
