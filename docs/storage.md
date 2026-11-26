@@ -137,18 +137,35 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   that runs before each page always keeps the planner's free join order, so a
   status page is not slowed by its count. Other filters keep the earlier join
   order.
-- Measured on the 200,000-entry fixture, release CLI, `search --limit 100`,
-  head and this branch run back to back on the same bank:
-  - 100 reject annotations (1 in 2,000): 134 ms on head, 9.3 ms now.
-  - 100,000 keep annotations: 51 to 53 ms on head and 55 ms now. This query is
-    dominated by the total count, which scans every match.
-  - Mid densities with the 2,000 threshold: 2,100 matches 8.6 ms, 8,100 matches
-    12.3 ms. The threshold was set against these two banks only, and the
-    crossover was not swept finely.
-  - Dense keep with a seed matching at most one entry (median of 5): 0.098 s on
-    head and 0.002 s now for seed 999999, and 0.100 s and 0.002 s for seed 7.
-    Generator gen-3, project and collection queries on the same bank were
-    unchanged within noise.
+- Measured on a 200,000-entry bank built by direct SQL inserts on the migrated
+  schema: every entry shares one image hash and has origin uploaded, 199,900
+  entries are keep annotations and 100 are reject annotations (1 in 2,000).
+  Project pets and collection cats hold 1,500 entries each, generator gen-3
+  holds 20,000 entries, and seed 999999 and seed 7 each sit on one keep entry.
+  The release CLI ran `search --limit 100` for each query, median of 5 runs.
+  The before tree is b03cf8e, the commit before the dense-status driver, and
+  the after tree is 605323e, the branch head at measurement. Output was
+  byte-identical between the two trees on every query.
+
+  | Query | Before (b03cf8e) | After (605323e) |
+  |---|---|---|
+  | Dense keep, seed 999999 | 76 ms | 2 ms |
+  | Dense keep, seed 7 | 73 ms | 2 ms |
+  | Project pets | 43 ms | 19 ms |
+  | Project pets and collection cats | 39 ms | 16 ms |
+  | Generator gen-3 | 16 ms | 14 ms |
+  | Keep, limit 100 | 36 ms | 25 ms |
+  | Reject, 100 matches | 4 ms | 4 ms |
+  | Reject, seed 999999 | 3 ms | 3 ms |
+
+  Against main (c661b49) on the same bank: project pets 66 to 22 ms, generator
+  gen-3 48 to 16 ms, collection cats 19 to 18 ms.
+- Mid densities with the 2,000 threshold: 2,105 reject matches take 10 ms and
+  8,000 take 12 ms, on both trees. The threshold was set on these counts only,
+  and the crossover was not swept finely.
+- The earlier figure of 134 ms to 9.3 ms for 100 reject matches is not
+  reproduced: on a second fixture both trees took 3.5 to 4.5 ms, so that
+  figure depends on the fixture and is not stated here.
 - Core search can continue from a keyset cursor: `SearchQuery::after` takes the
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text
