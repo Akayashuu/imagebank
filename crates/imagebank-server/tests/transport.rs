@@ -27,7 +27,6 @@ const SLOT_TRICKLE_STEPS: usize = 120;
 const SLOT_TRICKLE_CHUNK: usize = 2 * 1024;
 const IMAGE_STREAM_CAP: usize = 128;
 const LARGE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
-const ADD_BOUND: Duration = Duration::from_secs(30);
 const TIGHT_ADD_BOUND: Duration = Duration::from_secs(3);
 const HELD_BODY_BYTES: usize = 30 * 1024 * 1024;
 const OVERFLOW_BODY_BYTES: usize = 39 * 1024 * 1024;
@@ -363,7 +362,7 @@ async fn four_trickling_uploads_do_not_keep_a_normal_add_out() {
     sleep(Duration::from_millis(500)).await;
     let mut added = UnixStream::connect(&path).await.unwrap();
     added.write_all(&normal_add_request()).await.unwrap();
-    let answer = timeout(ADD_BOUND, read_to_end(&mut added))
+    let answer = timeout(TIGHT_ADD_BOUND, read_to_end(&mut added))
         .await
         .expect("a normal add is answered while the trickles hold the slots");
     assert!(
