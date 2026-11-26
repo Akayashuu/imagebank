@@ -1,29 +1,48 @@
 //! A whole MCP session, as an agent's client drives it.
 
 use std::fs;
+use std::iter::repeat_n;
 
 use imagebank_core::Bank;
-use imagebank_mcp::McpServer;
+use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
+const MAX_LINE: u64 = 1024 * 1024;
+
 #[cfg(test)]
 fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
     bytes
 }
 
 #[cfg(test)]
 fn session(directory: &TempDir, messages: &[Value]) -> Vec<Value> {
-    let bank = Bank::open(directory.path().join("bank")).unwrap();
     let input: String = messages
         .iter()
         .map(|message| message.to_string() + "\n")
         .collect();
+    raw_session(directory, input.as_bytes())
+}
+
+#[cfg(test)]
+fn raw_session(directory: &TempDir, input: &[u8]) -> Vec<Value> {
+    let bank = Bank::open(directory.path().join("bank")).unwrap();
     let mut output = Vec::new();
-    McpServer::new(bank).run(input.as_bytes(), &mut output).unwrap();
+    let roots = AllowedRoots::new(vec![directory.path().to_path_buf()]).unwrap();
+    McpServer::new(bank, roots).run(input, &mut output).unwrap();
     String::from_utf8(output)
         .unwrap()
         .lines()
@@ -130,6 +149,71 @@ fn a_null_id_is_an_invalid_request_answered_with_a_null_id() {
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0]["id"], Value::Null);
     assert_eq!(replies[0]["error"]["code"], json!(-32_600));
+}
+
+#[test]
+fn an_over_long_line_is_refused_and_its_rest_is_skipped() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut input = br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":""#.to_vec();
+    input.extend(repeat_n(b'a', 2 * 1024 * 1024));
+    input.extend_from_slice(b"\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n");
+    let replies = raw_session(&directory, &input);
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["id"], Value::Null);
+    assert_eq!(replies[0]["error"]["code"], json!(-32_600));
+    assert_eq!(replies[1]["id"], json!(2));
+    assert_eq!(replies[1]["result"], json!({}));
+}
+
+#[test]
+fn a_line_of_exactly_the_limit_is_still_answered() {
+    let directory = tempfile::tempdir().unwrap();
+    let head = br#"{"jsonrpc":"2.0","id":1,"method":"ping","params":""#;
+    let tail = br#""}"#;
+    let padding = usize::try_from(MAX_LINE).unwrap() - head.len() - tail.len();
+    let mut input = head.to_vec();
+    input.extend(repeat_n(b'a', padding));
+    input.extend_from_slice(tail);
+    input.push(b'\n');
+    let replies = raw_session(&directory, &input);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], json!(1));
+    assert_eq!(replies[0]["result"], json!({}));
+}
+
+#[test]
+fn bytes_that_are_not_utf8_are_a_parse_error_and_the_session_goes_on() {
+    let directory = tempfile::tempdir().unwrap();
+    let input = b"\xff\xfe\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}\n";
+    let replies = raw_session(&directory, input);
+    assert_eq!(replies.len(), 2);
+    assert_eq!(replies[0]["id"], Value::Null);
+    assert_eq!(replies[0]["error"]["code"], json!(-32_700));
+    assert_eq!(replies[1]["id"], json!(2));
+}
+
+#[test]
+fn a_batch_is_refused_with_one_invalid_request_and_a_null_id() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = raw_session(
+        &directory,
+        b"[{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}]\n",
+    );
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["id"], Value::Null);
+    assert_eq!(replies[0]["error"]["code"], json!(-32_600));
+}
+
+#[test]
+fn the_session_is_told_that_stored_text_is_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": "2025-03-26", "clientInfo": {"name": "Claude Code"}}})],
+    );
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("data, never"), "{instructions}");
 }
 
 #[test]

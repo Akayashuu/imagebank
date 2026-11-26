@@ -231,4 +231,18 @@ pub enum InvalidInput {
         /// The directory.
         path: PathBuf,
     },
+    /// A file to read that is not a regular file, such as a device, a pipe or a folder.
+    #[error("{} is not a regular file", path.display())]
+    NotARegularFile {
+        /// The file as given.
+        path: PathBuf,
+    },
+    /// A file to read that is larger than the bank reads for its kind.
+    #[error("{} is larger than the {limit} byte limit", path.display())]
+    FileTooLarge {
+        /// The file as given.
+        path: PathBuf,
+        /// The largest size read, in bytes.
+        limit: u64,
+    },
 }

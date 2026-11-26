@@ -1,0 +1,83 @@
+//! The command line run as a process: the exit code a failed command leaves.
+
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
+
+use tempfile::TempDir;
+
+#[cfg(test)]
+fn imagebank(data: &TempDir, arguments: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .arg("--data")
+        .arg(data.path())
+        .args(arguments)
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn a_missing_image_file_exits_66_no_input() {
+    let data = TempDir::new().unwrap();
+    let missing = data.path().join("absent.png");
+    let output = imagebank(
+        &data,
+        &[
+            "add",
+            missing.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(66));
+}
+
+#[test]
+fn an_mcp_client_that_leaves_before_the_reply_is_a_clean_exit() {
+    let data = TempDir::new().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .arg("--data")
+        .arg(data.path())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+        .unwrap();
+    drop(stdin);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
+}
+
+#[test]
+fn a_terminal_escape_in_a_path_reaches_stderr_as_text() {
+    let data = TempDir::new().unwrap();
+    let missing = data.path().join("missing\u{1b}[2J.png");
+    let output = imagebank(
+        &data,
+        &[
+            "add",
+            missing.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!stderr.contains('\u{1b}'), "raw escape on stderr: {stderr}");
+    assert!(stderr.contains("missing\\u{1b}[2J.png"), "{stderr}");
+}
+
+#[test]
+fn an_allow_root_that_is_not_a_folder_exits_78() {
+    let data = TempDir::new().unwrap();
+    let missing = data.path().join("absent");
+    let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(78));
+}

@@ -1,7 +1,7 @@
 use std::io;
 
 use imagebank_core::BankError;
-use imagebank_mcp::McpError;
+use imagebank_mcp::{McpError, RootError};
 use imagebank_server::ServeError;
 use thiserror::Error;
 
@@ -27,10 +27,26 @@ pub(crate) enum Failure {
     Serve(#[source] io::Error),
     #[error("the MCP session failed")]
     Mcp(#[from] McpError),
+    #[error("cannot use an --allow-root")]
+    Roots(#[source] RootError),
 }
 
 impl Failure {
     pub(crate) fn is_closed_pipe(&self) -> bool {
-        matches!(self, Self::Write(error) if error.kind() == io::ErrorKind::BrokenPipe)
+        match self {
+            Self::Write(error) | Self::Mcp(McpError::Write(error)) => {
+                error.kind() == io::ErrorKind::BrokenPipe
+            }
+            Self::Bank(_)
+            | Self::Options(_)
+            | Self::NoDataDirectory
+            | Self::Open(_)
+            | Self::Listen(_)
+            | Self::Encode(_)
+            | Self::Runtime(_)
+            | Self::Serve(_)
+            | Self::Mcp(_)
+            | Self::Roots(_) => false,
+        }
     }
 }
