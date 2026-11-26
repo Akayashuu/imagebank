@@ -82,15 +82,17 @@ impl Drop for Work {
     }
 }
 
-pub(crate) struct Watched<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> {
+pub(crate) struct Watched<S: AsyncRead + AsyncWrite + Unpin + Send + 'static, H: Unpin + Send + 'static> {
     inner: Option<S>,
+    hold: Option<H>,
     activity: Activity,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Watched<S> {
-    pub(crate) fn new(inner: S, activity: Activity) -> Self {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static, H: Unpin + Send + 'static> Watched<S, H> {
+    pub(crate) fn new(inner: S, activity: Activity, hold: H) -> Self {
         Self {
             inner: Some(inner),
+            hold: Some(hold),
             activity,
         }
     }
@@ -103,21 +105,21 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Watched<S> {
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Drop for Watched<S> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static, H: Unpin + Send + 'static> Drop for Watched<S, H> {
     fn drop(&mut self) {
         if !self.activity.has_unread() {
             return;
         }
-        let Some(inner) = self.inner.take() else {
+        let (Some(inner), Some(hold)) = (self.inner.take(), self.hold.take()) else {
             return;
         };
         if let Ok(runtime) = Handle::try_current() {
-            runtime.spawn(drain(inner));
+            runtime.spawn(drain(inner, hold));
         }
     }
 }
 
-async fn drain<S: AsyncRead + Unpin>(mut inner: S) {
+async fn drain<S: AsyncRead + Unpin, H: Send + 'static>(mut inner: S, _hold: H) {
     timeout(DRAIN_BOUND, discard(&mut inner))
         .await
         .unwrap_or_default();
@@ -134,7 +136,9 @@ async fn discard<S: AsyncRead + Unpin>(inner: &mut S) {
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncRead for Watched<S> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static, H: Unpin + Send + 'static> AsyncRead
+    for Watched<S, H>
+{
     fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         let before = buf.filled().len();
@@ -149,7 +153,9 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncRead for Watched<S
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncWrite for Watched<S> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static, H: Unpin + Send + 'static> AsyncWrite
+    for Watched<S, H>
+{
     fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
         let this = self.get_mut();
         let polled = match this.pinned() {

@@ -74,3 +74,71 @@ async fn a_client_sending_past_the_budget_reads_busy_and_is_not_reset() {
     );
     drop(holders);
 }
+
+const PINNED_CONNECTIONS: usize = 4;
+const PINNED_BODY_BYTES: usize = 32 * 1024 * 1024 - 4 * 1024;
+const PINNED_TRICKLE: Duration = Duration::from_millis(500);
+const REFUSAL_BURST: usize = 300;
+const REFUSED_CHUNK_BYTES: usize = 64 * 1024;
+const REFUSAL_PROBE: Duration = Duration::from_secs(1);
+const OPEN_PROBE: Duration = Duration::from_millis(300);
+
+async fn reads_more_bytes(stream: &mut UnixStream) -> bool {
+    let first = stream.write_all(b"a").await.is_ok();
+    sleep(OPEN_PROBE).await;
+    first && stream.write_all(b"a").await.is_ok()
+}
+
+#[tokio::test]
+async fn refusals_and_their_drains_stay_within_the_connection_cap() {
+    let (_directory, path) = start().await;
+    let mut pinned = Vec::new();
+    for _ in 0..PINNED_CONNECTIONS {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(&image_upload(PINNED_BODY_BYTES + 1024, PINNED_BODY_BYTES))
+            .await
+            .unwrap();
+        pinned.push(tokio::spawn(async move {
+            loop {
+                sleep(PINNED_TRICKLE).await;
+                if stream.write_all(b"a").await.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    let mut probes = Vec::with_capacity(REFUSAL_BURST);
+    for _ in 0..REFUSAL_BURST {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(&image_upload(OVERFLOW_BODY_BYTES, REFUSED_CHUNK_BYTES))
+            .await
+            .unwrap();
+        probes.push(tokio::spawn(async move {
+            let mut status = [0_u8; 12];
+            let answered = matches!(
+                timeout(REFUSAL_PROBE, stream.read_exact(&mut status)).await,
+                Ok(Ok(_))
+            );
+            let still_open = answered && reads_more_bytes(&mut stream).await;
+            (still_open, stream)
+        }));
+    }
+    let mut kept_open = Vec::with_capacity(REFUSAL_BURST);
+    let mut open = 0_usize;
+    for probe in probes {
+        let (still_open, stream) = probe.await.unwrap();
+        if still_open {
+            open += 1;
+        }
+        kept_open.push(stream);
+    }
+    for holder in pinned {
+        holder.abort();
+    }
+    assert!(
+        open <= CONNECTION_CAP - PINNED_CONNECTIONS,
+        "{open} refused connections stayed open at once, the drains must hold the connection cap"
+    );
+}

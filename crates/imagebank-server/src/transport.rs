@@ -68,7 +68,8 @@ pub(crate) async fn run(
         };
         let (stream, _address) = accepted;
         let activity = Activity::new();
-        let service = if slot.is_reserved() {
+        let bounded = slot.is_reserved();
+        let service = if bounded {
             reserved.clone()
         } else {
             router.clone().layer(Extension(activity.clone()))
@@ -76,14 +77,12 @@ pub(crate) async fn run(
         let connection = builder
             .clone()
             .serve_connection_with_upgrades(
-                TokioIo::new(Watched::new(stream, activity.clone())),
+                TokioIo::new(Watched::new(stream, activity.clone(), slot)),
                 TowerToHyperService::new(service),
             )
             .into_owned();
         let watcher = graceful.watcher();
-        let bounded = slot.is_reserved();
         tokio::spawn(async move {
-            let _slot = slot;
             tokio::select! {
                 result = watcher.watch(connection) => {
                     if let Err(error) = result {
