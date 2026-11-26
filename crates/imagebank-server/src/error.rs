@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind};
 
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
+use axum::http::{HeaderValue, StatusCode, header::CONNECTION, header::RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
 use imagebank_core::{BankError, Report, UnsupportedImage};
 use serde::Serialize;
@@ -36,6 +36,8 @@ pub(crate) enum ApiError {
     Worker(#[from] JoinError),
     #[error("the server is at capacity, retry in 10 seconds")]
     Saturated,
+    #[error("the server is at capacity, retry in 10 seconds")]
+    BodyBudget,
     #[error("the upload stopped arriving, send it again")]
     Stalled,
 }
@@ -57,7 +59,7 @@ impl ApiError {
             Self::CrossSite => (StatusCode::FORBIDDEN, "cross_site"),
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
-            Self::Saturated => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+            Self::Saturated | Self::BodyBudget => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
             Self::Stalled => (StatusCode::REQUEST_TIMEOUT, "stalled"),
         }
     }
@@ -98,7 +100,7 @@ struct ErrorDetail {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = self.status();
-        let retry = matches!(self, Self::Saturated);
+        let retry = matches!(self, Self::Saturated | Self::BodyBudget);
         let message = if status.is_server_error() && !retry {
             tracing::error!(error = %Report(&self), "request failed");
             "the server failed, its log has the cause".to_owned()
@@ -114,6 +116,11 @@ impl IntoResponse for ApiError {
                 .headers_mut()
                 .insert(RETRY_AFTER, HeaderValue::from_static("10"));
         }
+        if matches!(self, Self::BodyBudget) {
+            response
+                .headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+        }
         response
     }
 }
@@ -123,7 +130,7 @@ impl From<MultipartError> for ApiError {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
         } else if over_budget(&error) {
-            Self::Saturated
+            Self::BodyBudget
         } else if timed_out(&error) {
             Self::Stalled
         } else {
@@ -143,7 +150,7 @@ impl From<JsonRejection> for ApiError {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
         } else if over_budget(&rejection) {
-            Self::Saturated
+            Self::BodyBudget
         } else if timed_out(&rejection) {
             Self::Stalled
         } else {

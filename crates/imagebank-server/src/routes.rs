@@ -230,7 +230,8 @@ async fn search(
 
 async fn deadline(State(limits): State<Limits>, request: Request, next: Next) -> Response {
     let _working = request.extensions().get::<Activity>().map(Activity::work);
-    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone()));
+    let activity = request.extensions().get::<Activity>().cloned();
+    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone(), activity));
     match timeout(limits.limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),

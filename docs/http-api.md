@@ -49,7 +49,10 @@ The request bodies being received at once are bounded across the server by a
 budget of 128 MiB (`MAX_IN_FLIGHT_BODY_BYTES`). Each chunk is charged against
 the budget as it arrives and released when the body is read; nothing is
 reserved from `Content-Length`. A body whose next bytes do not fit answers
-503 `busy` with `Retry-After: 10`. A write keeps the size of its body charged
+503 `busy` with `Retry-After: 10` and `Connection: close`. The server then
+reads and discards what the client still sends, for at most 40 MiB and 5 seconds,
+without charging the budget, so the client receives the 503 instead of a reset.
+A write keeps the size of its body charged
 until the write finishes, so bodies waiting for a write slot count against the
 budget too, and a write whose body no longer fits answers the same 503.
 

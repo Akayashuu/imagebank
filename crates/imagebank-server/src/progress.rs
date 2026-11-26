@@ -3,25 +3,32 @@ use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use futures_util::stream::{self, Stream, StreamExt};
 use thiserror::Error;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
+use tokio::runtime::Handle;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio::time::{sleep, timeout_at};
+use tokio::time::{sleep, timeout, timeout_at};
+
+use crate::routes::MAX_BODY_BYTES;
 
 /// How long a connection may move no bytes in either direction before it is closed.
 pub(crate) const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+pub(crate) const DRAIN_BOUND: Duration = Duration::from_secs(5);
+const DRAIN_BYTES: usize = MAX_BODY_BYTES;
+const DRAIN_CHUNK_BYTES: usize = 64 * 1024;
 
 #[derive(Clone)]
 pub(crate) struct Activity {
     started: Instant,
     last_millis: Arc<AtomicU64>,
     working: Arc<AtomicUsize>,
+    unread: Arc<AtomicBool>,
 }
 
 impl Activity {
@@ -30,7 +37,16 @@ impl Activity {
             started: Instant::now(),
             last_millis: Arc::new(AtomicU64::new(0)),
             working: Arc::new(AtomicUsize::new(0)),
+            unread: Arc::new(AtomicBool::new(false)),
         }
+    }
+
+    pub(crate) fn leave_unread(&self) {
+        self.unread.store(true, Ordering::Relaxed);
+    }
+
+    fn has_unread(&self) -> bool {
+        self.unread.load(Ordering::Relaxed)
     }
 
     pub(crate) fn work(&self) -> Work {
@@ -66,47 +82,98 @@ impl Drop for Work {
     }
 }
 
-pub(crate) struct Watched<S> {
-    inner: S,
+pub(crate) struct Watched<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> {
+    inner: Option<S>,
     activity: Activity,
 }
 
-impl<S> Watched<S> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Watched<S> {
     pub(crate) fn new(inner: S, activity: Activity) -> Self {
-        Self { inner, activity }
+        Self {
+            inner: Some(inner),
+            activity,
+        }
+    }
+
+    fn pinned(&mut self) -> io::Result<Pin<&mut S>> {
+        self.inner
+            .as_mut()
+            .map(Pin::new)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotConnected))
     }
 }
 
-impl<S: AsyncRead + Unpin> AsyncRead for Watched<S> {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> Drop for Watched<S> {
+    fn drop(&mut self) {
+        if !self.activity.has_unread() {
+            return;
+        }
+        let Some(inner) = self.inner.take() else {
+            return;
+        };
+        if let Ok(runtime) = Handle::try_current() {
+            runtime.spawn(drain(inner));
+        }
+    }
+}
+
+async fn drain<S: AsyncRead + Unpin>(mut inner: S) {
+    timeout(DRAIN_BOUND, discard(&mut inner))
+        .await
+        .unwrap_or_default();
+}
+
+async fn discard<S: AsyncRead + Unpin>(inner: &mut S) {
+    let mut buffer = vec![0_u8; DRAIN_CHUNK_BYTES];
+    let mut remaining = DRAIN_BYTES;
+    while remaining > 0 {
+        match inner.read(&mut buffer).await {
+            Ok(0) | Err(_) => return,
+            Ok(read) => remaining = remaining.saturating_sub(read),
+        }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncRead for Watched<S> {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
         let before = buf.filled().len();
-        let polled = Pin::new(&mut self.inner).poll_read(cx, buf);
+        let polled = match this.pinned() {
+            Ok(inner) => inner.poll_read(cx, buf),
+            Err(error) => Poll::Ready(Err(error)),
+        };
         if matches!(polled, Poll::Ready(Ok(()))) && buf.filled().len() > before {
-            self.activity.touch();
+            this.activity.touch();
         }
         polled
     }
 }
 
-impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
-    fn poll_write(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
-        let polled = Pin::new(&mut self.inner).poll_write(cx, buf);
+impl<S: AsyncRead + AsyncWrite + Unpin + Send + 'static> AsyncWrite for Watched<S> {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let polled = match this.pinned() {
+            Ok(inner) => inner.poll_write(cx, buf),
+            Err(error) => Poll::Ready(Err(error)),
+        };
         if matches!(polled, Poll::Ready(Ok(written)) if written > 0) {
-            self.activity.touch();
+            this.activity.touch();
         }
         polled
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut().pinned() {
+            Ok(inner) => inner.poll_flush(cx),
+            Err(error) => Poll::Ready(Err(error)),
+        }
     }
 
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_shutdown(cx)
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut().pinned() {
+            Ok(inner) => inner.poll_shutdown(cx),
+            Err(error) => Poll::Ready(Err(error)),
+        }
     }
 }
 
@@ -162,10 +229,16 @@ impl BodyBudget {
 #[error("the request bodies in flight exceed the server budget")]
 pub(crate) struct BodyBudgetExceeded;
 
-pub(crate) fn paced(body: Body, budget: Duration, bodies: BodyBudget) -> Body {
+pub(crate) fn paced(body: Body, budget: Duration, bodies: BodyBudget, activity: Option<Activity>) -> Body {
     let started = Instant::now();
     let ends = started.checked_add(budget).unwrap_or(started);
-    Body::from_stream(paced_chunks(body.into_data_stream(), started, ends, bodies))
+    Body::from_stream(paced_chunks(
+        body.into_data_stream(),
+        started,
+        ends,
+        bodies,
+        activity,
+    ))
 }
 
 struct Pacing<S> {
@@ -175,6 +248,7 @@ struct Pacing<S> {
     arrivals: VecDeque<(u64, u64)>,
     quiet_since: Option<Instant>,
     bodies: BodyBudget,
+    activity: Option<Activity>,
     charged: Option<OwnedSemaphorePermit>,
 }
 
@@ -183,6 +257,7 @@ fn paced_chunks<S>(
     started: Instant,
     ends: Instant,
     bodies: BodyBudget,
+    activity: Option<Activity>,
 ) -> impl Stream<Item = Result<Bytes, axum::Error>>
 where
     S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
@@ -194,6 +269,7 @@ where
         arrivals: VecDeque::new(),
         quiet_since: None,
         bodies,
+        activity,
         charged: None,
     };
     stream::unfold(pacing, next_paced)
@@ -257,7 +333,12 @@ where
                         }
                         Some((Ok(chunk), pacing))
                     }
-                    Err(exceeded) => Some((Err(axum::Error::new(exceeded)), pacing)),
+                    Err(exceeded) => {
+                        if let Some(activity) = &pacing.activity {
+                            activity.leave_unread();
+                        }
+                        Some((Err(axum::Error::new(exceeded)), pacing))
+                    }
                 };
             }
             Ok(Some(Err(error))) => return Some((Err(error), pacing)),
