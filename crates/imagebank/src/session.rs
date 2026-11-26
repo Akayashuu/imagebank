@@ -87,7 +87,7 @@ impl<Sink: Write> Session<Sink> {
             collection: args.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: Some(source_label(&args.file)),
+            source_path: source_label(&args.file),
             generation: generation(args.generation)?,
             annotation: annotation_change(args.annotation),
         };

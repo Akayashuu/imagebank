@@ -102,6 +102,11 @@ upload), only the file name is kept, so two different files can show the same
 `source_path`. The MCP door never drops the folder: it refuses a path outside
 its roots.
 
+A trailing slash is dropped. A label with nothing left to name (`.`, `..`, `/`,
+or an empty path) is not stored: the entry has no `source_path`, never an empty
+one. A name that is not UTF-8 is converted lossily, each invalid byte becoming
+U+FFFD.
+
 ## Names
 
 Project and collection names are slugs: 1 to 64 characters, lowercase ASCII

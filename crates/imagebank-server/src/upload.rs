@@ -63,7 +63,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             collection: form.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: form.source_path.map(|path| source_label(Path::new(&path))),
+            source_path: form.source_path.and_then(|path| source_label(Path::new(&path))),
             generation: form.generation,
             annotation: form.annotation,
         },
