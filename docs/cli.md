@@ -5,8 +5,10 @@ imagebank [--data <dir>] [--json] [--actor <name>] <command>
 ```
 
 `--json` prints the same typed values as JSON on stdout, one document per
-command, for scripts and agents. Diagnostics go to stderr. `--actor`
-defaults to `owner`.
+command, for scripts and agents. Diagnostics go to stderr. In the text
+output, control characters in free text and paths (escape sequences, tabs,
+line breaks) are written as `\u{..}` escapes, so a name cannot drive the
+terminal. `--actor` defaults to `owner`.
 
 | Command | Does |
 |---|---|
@@ -21,7 +23,7 @@ defaults to `owner`.
 | `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
 | `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
-| `mcp` | runs the MCP server on stdio |
+| `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.

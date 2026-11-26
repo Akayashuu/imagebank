@@ -108,8 +108,8 @@ UTF-8 is listed in `failures` the same way.
 
 The import root path itself is resolved, because the caller named it, so a
 link given as the root is followed. Every symbolic link found under the root,
-to a file or to a folder, is never followed. Each one is listed in `failures` with the reason "a link is
-not followed", and the rest of the import goes on. A batch folder that is a
+to a file or to a folder, is never followed. Each one is listed in `failures`
+with the reason "a link is not followed", and the rest of the import goes on. A batch folder that is a
 link is listed and not imported, even when it points inside the root or
 outside it. A batch whose `manifest.json` is a link is left out, and the link
 is listed. Dry run lists them too.
@@ -122,6 +122,10 @@ and may hold up to one file more (at most 32 MiB). A file that is not
 a readable image is listed in `failures` and is in no chunk, so it never
 stops a chunk. A chunk that fails to commit stops the import with that error;
 the chunks before it stay, and importing again skips them.
+
+A manifest must be a regular file of at most 16 MiB (16777216 bytes) holding
+UTF-8 text. A pipe, a device or a larger file is refused with its path and the
+reason, the importer never waits on it and never reads it whole.
 
 ## Report
 

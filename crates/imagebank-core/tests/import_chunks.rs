@@ -10,10 +10,23 @@ const FILES_SPANNING_TWO_IMPORT_CHUNKS: u32 = 257;
 
 #[cfg(test)]
 fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    png_chunk(
+        &mut bytes,
+        *b"IHDR",
+        &[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0],
+    );
+    png_chunk(&mut bytes, *b"tEXt", &[b's', b'a', b'l', b't', 0, salt]);
+    png_chunk(&mut bytes, *b"IEND", &[]);
     bytes
+}
+
+#[cfg(test)]
+fn png_chunk(bytes: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
+    bytes.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
 }
 
 #[cfg(test)]

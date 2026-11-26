@@ -9,7 +9,8 @@ use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
-use crate::error::BankError;
+use crate::error::{BankError, FileAction};
+use crate::private_file::open_private;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MIGRATIONS: [&str; 2] = [
@@ -25,6 +26,7 @@ pub(crate) struct Catalog {
 
 impl Catalog {
     pub(crate) fn open(path: &Path) -> Result<Self, BankError> {
+        open_private(path).map_err(BankError::io(FileAction::Write, path))?;
         let catalog = Self {
             path: path.to_owned(),
         };
