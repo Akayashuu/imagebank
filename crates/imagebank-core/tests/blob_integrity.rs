@@ -5,7 +5,7 @@ mod entries;
 mod support;
 
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
@@ -30,7 +30,7 @@ fn stored_blob(data: &Path, hash: &str) -> PathBuf {
 }
 
 #[test]
-fn a_stored_file_over_the_image_limit_is_refused_as_integrity() {
+fn a_stored_file_over_the_image_limit_is_refused_as_too_large() {
     let (directory, bank) = bank();
     let data = directory.path().join("data");
     let added = bank.add(png(32, 32, 1), &new_entry("octopus"), &owner()).unwrap();
@@ -38,7 +38,11 @@ fn a_stored_file_over_the_image_limit_is_refused_as_integrity() {
     fs::write(&blob, vec![0_u8; MAX_IMAGE_BYTES + 1]).unwrap();
     assert!(matches!(
         bank.image(&added.image.hash),
-        Err(BankError::Integrity { .. })
+        Err(BankError::Io { ref source, .. }) if source.kind() == io::ErrorKind::InvalidData
+    ));
+    assert!(matches!(
+        bank.open_image(&added.image.hash),
+        Err(BankError::Io { ref source, .. }) if source.kind() == io::ErrorKind::InvalidData
     ));
 }
 

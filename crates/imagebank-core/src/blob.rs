@@ -115,15 +115,8 @@ impl BlobStore {
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
         let file = open_blob(&path)?;
-        let mut bytes = Vec::new();
-        file.take(
-            u64::try_from(MAX_IMAGE_BYTES)
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
-        )
-        .read_to_end(&mut bytes)
-        .map_err(BankError::io(FileAction::Read, &path))?;
-        if bytes.len() <= MAX_IMAGE_BYTES && ImageHash::of(&bytes) == *hash {
+        let bytes = read_capped(file, &path)?;
+        if ImageHash::of(&bytes) == *hash {
             Ok(bytes)
         } else {
             Err(integrity(&path))
@@ -138,10 +131,7 @@ impl BlobStore {
             .map_err(BankError::io(FileAction::Read, &path))?
             .len();
         if length > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
-            return Err(BankError::io(FileAction::Read, &path)(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the stored image is larger than the bank's limit",
-            )));
+            return Err(too_large(&path));
         }
         let actual = ImageHash::of_reader(&mut file).map_err(BankError::io(FileAction::Read, &path))?;
         if actual != *hash {
@@ -218,6 +208,29 @@ fn integrity(path: &Path) -> BankError {
     }
 }
 
+fn too_large(path: &Path) -> BankError {
+    BankError::io(FileAction::Read, path)(io::Error::new(
+        io::ErrorKind::InvalidData,
+        "the stored image is larger than the bank's limit",
+    ))
+}
+
+fn read_capped(reader: impl Read, path: &Path) -> Result<Vec<u8>, BankError> {
+    let mut bytes = Vec::new();
+    reader
+        .take(
+            u64::try_from(MAX_IMAGE_BYTES)
+                .unwrap_or(u64::MAX)
+                .saturating_add(1),
+        )
+        .read_to_end(&mut bytes)
+        .map_err(BankError::io(FileAction::Read, path))?;
+    if bytes.len() > MAX_IMAGE_BYTES {
+        return Err(too_large(path));
+    }
+    Ok(bytes)
+}
+
 fn write_synced(temp: &mut NamedTempFile, bytes: &[u8]) -> io::Result<()> {
     temp.write_all(bytes)?;
     temp.as_file().sync_all()
@@ -257,6 +270,33 @@ mod tests {
         let second = put(&store, &info, &bytes);
         assert_eq!(first, second);
         assert_eq!(store.read(&info.hash, info.format).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_read_takes_at_most_one_byte_past_the_limit() {
+        let mut reader = io::repeat(0).take(u64::try_from(4 * MAX_IMAGE_BYTES).unwrap());
+        let error = read_capped(&mut reader, Path::new("blob")).unwrap_err();
+        let consumed = u64::try_from(4 * MAX_IMAGE_BYTES)
+            .unwrap()
+            .saturating_sub(reader.limit());
+        assert_eq!(consumed, u64::try_from(MAX_IMAGE_BYTES + 1).unwrap());
+        assert!(
+            matches!(error, BankError::Io { ref source, .. } if source.kind() == io::ErrorKind::InvalidData)
+        );
+    }
+
+    #[test]
+    fn a_stored_file_over_the_limit_is_refused_as_too_large_not_as_integrity() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = BlobStore::new(directory.path().join("blobs"));
+        let bytes = fixture::png(8, 8, 1);
+        let info = ImageInfo::read(&bytes).unwrap();
+        let path = put(&store, &info, &bytes);
+        fs::write(&path, vec![0_u8; MAX_IMAGE_BYTES + 1]).unwrap();
+        assert!(matches!(
+            store.read(&info.hash, info.format),
+            Err(BankError::Io { ref source, .. }) if source.kind() == io::ErrorKind::InvalidData
+        ));
     }
 
     #[test]
