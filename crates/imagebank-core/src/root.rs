@@ -90,8 +90,7 @@ fn refuse_link_named(parent: &OwnedFd, name: &str, display: &Path) -> Result<(),
         Ok(listed) if FileType::from_raw_mode(listed.st_mode) == FileType::Symlink => {
             Err(refused(display, Refusal::Link))
         }
-        Ok(_) => Ok(()),
-        Err(Errno::NOENT) => Ok(()),
+        Ok(_) | Err(Errno::NOENT) => Ok(()),
         Err(errno) => Err(errno_error(display, errno)),
     }
 }
