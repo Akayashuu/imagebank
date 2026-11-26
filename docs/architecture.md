@@ -14,7 +14,7 @@ C4Context
 
     Rel(owner, bank, "browses, tags, rates", "CLI")
     Rel(agent, bank, "searches, adds, annotates, views", "MCP over stdio")
-    Rel(herrscher, bank, "captures, lists, shows", "HTTP JSON on loopback")
+    Rel(herrscher, bank, "captures, lists, shows", "HTTP JSON on a Unix socket")
     Rel(generator, herrscher, "returns images")
 ```
 
@@ -35,7 +35,7 @@ C4Container
 
     Container_Boundary(binary, "imagebank binary") {
         Container(cli, "CLI", "clap", "one command per use case, text or --json")
-        Container(server, "HTTP server", "axum on tokio", "imagebank serve, loopback only")
+        Container(server, "HTTP server", "axum on tokio", "imagebank serve, owner-only Unix socket")
         Container(mcp, "MCP server", "JSON-RPC over stdio", "imagebank mcp")
         Container(core, "Bank service", "imagebank-core", "use cases, validation, journal")
     }
@@ -124,4 +124,4 @@ sequenceDiagram
 - A web viewer. The GUI is Herrscher's plugin; the API is what it calls.
 - Image editing, resizing, thumbnails. Clients render pixel art with
   nearest-neighbour scaling themselves.
-- Remote access and accounts ([ADR 0004](adr/0004-loopback-without-authentication.md)).
+- Remote access and accounts ([ADR 0008](adr/0008-owner-only-unix-socket.md)).

@@ -42,7 +42,10 @@ impl Catalog {
         self.write(|transaction| {
             items
                 .iter()
-                .map(|(entry, image)| add_in(transaction, entry, image, actor))
+                .map(|(entry, image)| {
+                    entry.annotation.check_limits()?;
+                    add_in(transaction, entry, image, actor)
+                })
                 .collect()
         })
     }
@@ -53,12 +56,15 @@ impl Catalog {
         change: &AnnotationChange,
         actor: &Actor,
     ) -> Result<Annotation, BankError> {
+        change.check_limits()?;
         self.write(|transaction| {
             let mut annotation = entry_in(transaction, id)?.annotation;
             let at = now();
             let moved = annotation.apply(change, at);
+            annotation.check_tag_total()?;
             if !moved.is_empty() {
                 save_annotation(transaction, id, &annotation)?;
+                save_tag_changes(transaction, id, &moved)?;
                 journal(transaction, id, actor, at, &moved)?;
             }
             Ok(annotation)
@@ -130,6 +136,7 @@ fn add_in(
     let mut annotation = Annotation::fresh(at);
     let moved = annotation.apply(&entry.annotation, at);
     save_annotation(transaction, id, &annotation)?;
+    save_tag_changes(transaction, id, &moved)?;
     let added = FieldChange {
         field: JournalField::Added,
         before: None,
@@ -221,12 +228,30 @@ fn save_annotation(
             to_millis(annotation.updated_at)
         ],
     )?;
-    transaction.execute("DELETE FROM tag WHERE entry_id = ?", [id.get()])?;
-    for tag in &annotation.tags {
-        transaction.execute(
-            "INSERT INTO tag (entry_id, tag) VALUES (?, ?)",
-            params![id.get(), tag.as_str()],
-        )?;
+    Ok(())
+}
+
+fn save_tag_changes(
+    transaction: &Transaction<'_>,
+    id: EntryId,
+    moved: &[FieldChange],
+) -> Result<(), BankError> {
+    for change in moved
+        .iter()
+        .filter(|change| matches!(change.field, JournalField::Tag))
+    {
+        if let Some(removed) = &change.before {
+            transaction.execute(
+                "DELETE FROM tag WHERE entry_id = ? AND tag = ?",
+                params![id.get(), removed],
+            )?;
+        }
+        if let Some(added) = &change.after {
+            transaction.execute(
+                "INSERT INTO tag (entry_id, tag) VALUES (?, ?)",
+                params![id.get(), added],
+            )?;
+        }
     }
     Ok(())
 }
@@ -238,18 +263,18 @@ fn journal(
     at: Timestamp,
     changes: &[FieldChange],
 ) -> Result<(), BankError> {
+    let mut statement = transaction.prepare_cached(
+        "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
+    )?;
     for change in changes {
-        transaction.execute(
-            "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
-            params![
-                id.get(),
-                to_millis(at),
-                actor.as_str(),
-                change.field.as_str(),
-                change.before,
-                change.after
-            ],
-        )?;
+        statement.execute(params![
+            id.get(),
+            to_millis(at),
+            actor.as_str(),
+            change.field.as_str(),
+            change.before,
+            change.after
+        ])?;
     }
     Ok(())
 }

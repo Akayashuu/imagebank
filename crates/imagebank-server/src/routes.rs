@@ -36,8 +36,8 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 
 type Shared = State<Arc<Bank>>;
 
-/// The whole API, over a shared bank, answering only to the loopback addresses on `port`.
-pub fn router(bank: Arc<Bank>, port: u16) -> Router {
+/// The whole API, over a shared bank, answering only to the `localhost` name.
+pub fn router(bank: Arc<Bank>) -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .route("/v1/projects", get(list_projects).post(create_project))
@@ -54,7 +54,7 @@ pub fn router(bank: Arc<Bank>, port: u16) -> Router {
         ))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
-            Arc::new(Guard::loopback(port)),
+            Arc::new(Guard::localhost()),
             enforce,
         ))
         .with_state(bank)
