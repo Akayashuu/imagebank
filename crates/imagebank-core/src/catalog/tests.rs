@@ -286,5 +286,6 @@ fn a_database_swapped_for_a_link_after_the_check_is_not_opened() {
     let path = directory.path().join("catalog.sqlite");
     let mut catalog = Catalog::open(&path).unwrap();
     catalog.after_check = Some(swap_database_for_link_to_outside);
-    assert!(catalog.connect().is_err());
+    let opened = catalog.connect().err();
+    assert!(opened.is_some());
 }
