@@ -1,14 +1,23 @@
 //! The bank's use cases, end to end against a real directory.
 
+#[path = "support/entries.rs"]
+mod entries;
+#[path = "support/imports.rs"]
+mod imports;
 mod support;
 
 use std::fs;
 use std::path::Path;
 
+use walkdir::WalkDir;
+
 use imagebank_core::{
     AnnotationChange, BankError, ImportOptions, JournalField, Missing, Rating, SearchQuery, Status,
 };
-use support::{bank, new_entry, owner, png, slug};
+
+use entries::new_entry;
+use imports::{import_options, write_batch};
+use support::{bank, owner, png, slug};
 
 #[test]
 fn an_added_image_comes_back_with_its_bytes_and_story() {
@@ -24,15 +33,24 @@ fn an_added_image_comes_back_with_its_bytes_and_story() {
     assert_eq!(history.first().unwrap().field, JournalField::Added);
 }
 
+#[cfg(test)]
+fn blob_files(blobs: &Path) -> usize {
+    WalkDir::new(blobs)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .count()
+}
+
 #[test]
 fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
-    let (_directory, bank) = bank();
+    let (directory, bank) = bank();
     let bytes = png(16, 16, 2);
     bank.add(&bytes, &new_entry("dice"), &owner()).unwrap();
     let again = bank.add(&bytes, &new_entry("dice"), &owner()).unwrap_err();
     assert!(matches!(again, BankError::Conflict { .. }));
     let copy = bank.add(&bytes, &new_entry("dice-copy"), &owner()).unwrap();
-    assert_eq!(bank.collect_garbage().unwrap().blobs_removed, 0);
+    assert_eq!(blob_files(&directory.path().join("data/blobs")), 1);
     assert_eq!(copy.image.bytes, u64::try_from(bytes.len()).unwrap());
 }
 
@@ -115,71 +133,6 @@ fn projects_and_collections_count_their_entries() {
     ));
 }
 
-#[cfg(test)]
-fn write_batch(root: &Path) {
-    let batch = root.join("2026-11-21-octopus-pet");
-    fs::create_dir_all(batch.join("sources/anim/north")).unwrap();
-    fs::write(batch.join("sources/concept.png"), png(64, 64, 10)).unwrap();
-    fs::write(batch.join("sources/anim/north/frame_0.png"), png(32, 32, 11)).unwrap();
-    fs::write(batch.join("sources/anim/frame_0.png"), png(32, 32, 12)).unwrap();
-    fs::write(batch.join("sources/broken.png"), b"not a png").unwrap();
-    fs::write(
-        batch.join("manifest.json"),
-        r#"{"purpose":"octopus pet","api_key":"hidden","jobs":[
-            {"name":"concept","description":"purple octopus","seed":11,"output":"sources/concept.png"},
-            {"name":"walk","description":"north walk","output":"sources/anim/north"}]}"#,
-    )
-    .unwrap();
-}
-
-#[test]
-fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    write_batch(&incoming);
-    let options = ImportOptions {
-        project: slug("enderbot"),
-        generator: slug("pixellab"),
-        dry_run: false,
-    };
-    let report = bank.import(&incoming, &options, &owner()).unwrap();
-    assert_eq!((report.collections, report.added, report.linked), (1, 3, 2));
-    assert_eq!(report.failures.len(), 1);
-    assert_eq!(report.dropped_secrets, ["api_key", "output"]);
-    let collection = slug("2026-11-21-octopus-pet");
-    let summary = bank.collections(&slug("enderbot")).unwrap();
-    assert_eq!(summary.first().unwrap().purpose, "octopus pet");
-    let query = SearchQuery {
-        project: Some(slug("enderbot")),
-        collection: Some(collection),
-        text: Some("north walk".to_owned()),
-        ..SearchQuery::default()
-    };
-    let linked = bank.search(&query).unwrap();
-    assert_eq!(linked.total, 1);
-    assert_eq!(
-        linked.entries.first().unwrap().name.as_str(),
-        "sources:anim:north:frame_0"
-    );
-    let again = bank.import(&incoming, &options, &owner()).unwrap();
-    assert_eq!((again.added, again.skipped), (0, 3));
-}
-
-#[test]
-fn a_dry_run_writes_nothing() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    write_batch(&incoming);
-    let options = ImportOptions {
-        project: slug("enderbot"),
-        generator: slug("pixellab"),
-        dry_run: true,
-    };
-    let report = bank.import(&incoming, &options, &owner()).unwrap();
-    assert_eq!(report.added, 4);
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
-}
-
 #[test]
 fn an_export_writes_the_manifest_and_folders_back() {
     let (directory, bank) = bank();
@@ -206,93 +159,6 @@ fn an_export_writes_the_manifest_and_folders_back() {
         bank.export(&slug("enderbot"), &slug("2026-11-21-octopus-pet"), &target),
         Err(BankError::Input(_))
     ));
-}
-
-#[cfg(test)]
-fn import_options(dry_run: bool) -> ImportOptions {
-    ImportOptions {
-        project: slug("enderbot"),
-        generator: slug("pixellab"),
-        dry_run,
-    }
-}
-
-#[test]
-fn a_file_name_too_long_is_a_failure_and_the_import_goes_on() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    let batch = incoming.join("long-names");
-    fs::create_dir_all(&batch).unwrap();
-    fs::write(batch.join(format!("{}.png", "a".repeat(201))), png(8, 8, 20)).unwrap();
-    fs::write(batch.join("short.png"), png(8, 8, 21)).unwrap();
-    let dry = bank.import(&incoming, &import_options(true), &owner()).unwrap();
-    assert_eq!((dry.added, dry.failures.len()), (1, 1));
-    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (1, 1));
-    assert!(
-        report
-            .failures
-            .first()
-            .unwrap()
-            .path
-            .ends_with(format!("{}.png", "a".repeat(201)))
-    );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
-}
-
-#[test]
-fn a_malformed_manifest_fails_its_batch_until_it_is_fixed() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    let batch = incoming.join("broken-batch");
-    fs::create_dir_all(&batch).unwrap();
-    fs::write(batch.join("hero.png"), png(8, 8, 22)).unwrap();
-    fs::write(batch.join("manifest.json"), r#"{"jobs":[{"name":"hero",}"#).unwrap();
-    let dry = bank.import(&incoming, &import_options(true), &owner()).unwrap();
-    assert_eq!((dry.added, dry.linked), (0, 0));
-    assert_eq!(dry.failures.len(), 1);
-    assert!(dry.failures.first().unwrap().path.ends_with("manifest.json"));
-    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
-    fs::write(
-        batch.join("manifest.json"),
-        r#"{"jobs":[{"name":"hero","description":"a knight","seed":3}]}"#,
-    )
-    .unwrap();
-    let fixed = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!((fixed.added, fixed.linked, fixed.failures.len()), (1, 1, 0));
-}
-
-#[test]
-fn a_manifest_that_is_not_an_object_fails_its_batch() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    let batch = incoming.join("list-batch");
-    fs::create_dir_all(&batch).unwrap();
-    fs::write(batch.join("hero.png"), png(8, 8, 26)).unwrap();
-    fs::write(batch.join("manifest.json"), "[]").unwrap();
-    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
-}
-
-#[test]
-fn each_dropped_secret_is_listed_once() {
-    let (directory, bank) = bank();
-    let incoming = directory.path().join("incoming");
-    let batch = incoming.join("secrets");
-    fs::create_dir_all(&batch).unwrap();
-    fs::write(batch.join("a.png"), png(8, 8, 23)).unwrap();
-    fs::write(batch.join("b.png"), png(8, 8, 24)).unwrap();
-    fs::write(
-        batch.join("manifest.json"),
-        r#"{"api_key":"k","jobs":[{"name":"a","token":"t"},{"name":"b","token":"u"}]}"#,
-    )
-    .unwrap();
-    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!(report.added, 2);
-    assert_eq!(report.dropped_secrets, ["api_key", "token"]);
 }
 
 #[test]
@@ -413,18 +279,37 @@ fn a_target_that_names_no_folder_is_refused_before_any_write() {
     assert_eq!(leftovers, 0);
 }
 
+#[cfg(test)]
+fn exported_files(sources: &Path) -> Vec<String> {
+    WalkDir::new(sources)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_file())
+        .map(|entry| entry.file_name().to_string_lossy().into_owned())
+        .collect()
+}
+
 #[test]
-fn a_malformed_manifest_under_a_dry_run_counts_nothing_for_its_batch() {
+fn entries_whose_names_map_to_one_file_each_keep_their_own_image() {
     let (directory, bank) = bank();
-    let root = directory.path().join("batches");
-    let batch = root.join("2026-11-21-broken");
-    fs::create_dir_all(batch.join("sources")).unwrap();
-    fs::write(batch.join("sources/concept.png"), png(8, 8, 1)).unwrap();
-    fs::write(batch.join("manifest.json"), "{ not json").unwrap();
-    let report = bank.import(&root, &import_options(true), &owner()).unwrap();
-    assert!(report.dry_run);
-    assert_eq!(report.added, 0);
-    assert_eq!(report.linked, 0);
-    assert_eq!(report.failures.len(), 1);
-    assert!(report.failures[0].path.ends_with("manifest.json"));
+    bank.add(&png(8, 8, 1), &new_entry("a:"), &owner()).unwrap();
+    bank.add(&png(8, 8, 2), &new_entry("a:_"), &owner()).unwrap();
+    let target = directory.path().join("out");
+    bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
+    assert_eq!(exported_files(&target.join("sources")).len(), 2);
+}
+
+#[test]
+fn a_long_entry_name_is_exported_under_file_names_that_fit() {
+    let (directory, bank) = bank();
+    let folder = "é".repeat(150);
+    bank.add(&png(8, 8, 1), &new_entry(&"é".repeat(200)), &owner())
+        .unwrap();
+    bank.add(&png(8, 8, 2), &new_entry(&format!("{folder}:x")), &owner())
+        .unwrap();
+    let target = directory.path().join("out");
+    bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
+    let files = exported_files(&target.join("sources"));
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|file| file.len() <= 255), "{files:?}");
 }

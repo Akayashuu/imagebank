@@ -9,9 +9,11 @@ use crate::blob::{BlobStore, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
-use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES, UnsupportedImage};
+use crate::file::read_regular_file;
+use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::name::{Actor, Slug};
+use crate::private_file::open_private;
 
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
@@ -38,12 +40,7 @@ enum LockKind {
 
 fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
     let path = root.join(GC_LOCK_FILE);
-    fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(BankError::io(FileAction::Lock, path))
+    open_private(&path).map_err(BankError::io(FileAction::Lock, path))
 }
 
 fn lock_file(root: &Path, kind: LockKind) -> Result<fs::File, BankError> {
@@ -115,14 +112,19 @@ impl Bank {
     /// Returns [`BankError::Io`] when the file cannot be read and
     /// [`BankError::Image`] when it is too large.
     pub fn read_image_file(path: &Path) -> Result<Vec<u8>, BankError> {
-        let length = fs::metadata(path)
-            .map_err(BankError::io(FileAction::Read, path))?
-            .len();
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        if length > MAX_IMAGE_BYTES {
-            return Err(UnsupportedImage::TooLarge { bytes: length }.into());
-        }
-        fs::read(path).map_err(BankError::io(FileAction::Read, path))
+        read_regular_file(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
+    }
+
+    /// Checks that an image file would be accepted, without storing anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when the file cannot be read and
+    /// [`BankError::Image`] when its bytes are not an accepted image.
+    pub fn check_image_file(path: &Path) -> Result<(), BankError> {
+        let bytes = Self::read_image_file(path)?;
+        ImageInfo::read(&bytes)?;
+        Ok(())
     }
 
     /// One entry in full.

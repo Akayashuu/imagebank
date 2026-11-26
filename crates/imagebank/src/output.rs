@@ -7,6 +7,7 @@ use imagebank_core::{
 use serde::Serialize;
 
 use crate::failure::Failure;
+use crate::visible::Visible;
 
 const NONE: &str = "-";
 
@@ -43,7 +44,11 @@ impl<Sink: Write> Output<Sink> {
 }
 
 pub(crate) fn report(failure: &Failure) -> io::Result<()> {
-    writeln!(io::stderr().lock(), "imagebank: {}", Report(failure))
+    writeln!(
+        io::stderr().lock(),
+        "imagebank: {}",
+        Visible(&Report(failure).to_string())
+    )
 }
 
 impl Printable for Vec<ProjectSummary> {
@@ -100,12 +105,24 @@ impl Printable for Entry {
             self.image.format, self.image.width, self.image.height, self.image.bytes
         )?;
         writeln!(sink, "hash\t{}", self.image.hash)?;
-        writeln!(sink, "source\t{}", self.source_path.as_deref().unwrap_or(NONE))?;
+        writeln!(
+            sink,
+            "source\t{}",
+            Visible(self.source_path.as_deref().unwrap_or(NONE))
+        )?;
         writeln!(sink, "added\t{}", self.created_at)?;
         if let Some(generation) = &self.generation {
             writeln!(sink, "generator\t{}", generation.generator)?;
-            writeln!(sink, "model\t{}", generation.model.as_deref().unwrap_or(NONE))?;
-            writeln!(sink, "prompt\t{}", generation.prompt.as_deref().unwrap_or(NONE))?;
+            writeln!(
+                sink,
+                "model\t{}",
+                Visible(generation.model.as_deref().unwrap_or(NONE))
+            )?;
+            writeln!(
+                sink,
+                "prompt\t{}",
+                Visible(generation.prompt.as_deref().unwrap_or(NONE))
+            )?;
             writeln!(
                 sink,
                 "seed\t{}",
@@ -124,7 +141,7 @@ impl Printable for Annotation {
         writeln!(sink, "status\t{}", self.status)?;
         writeln!(sink, "rating\t{}", self.rating)?;
         writeln!(sink, "tags\t{}", tags.join(" "))?;
-        writeln!(sink, "note\t{}", self.note)
+        writeln!(sink, "note\t{}", Visible(&self.note))
     }
 }
 
@@ -135,10 +152,10 @@ impl Printable for Vec<JournalRow> {
                 sink,
                 "{}\t{}\t{}\t{} -> {}",
                 row.at,
-                row.actor,
+                Visible(row.actor.as_ref()),
                 row.field,
-                row.before.as_deref().unwrap_or(NONE),
-                row.after.as_deref().unwrap_or(NONE)
+                Visible(row.before.as_deref().unwrap_or(NONE)),
+                Visible(row.after.as_deref().unwrap_or(NONE))
             )
         })
     }
@@ -153,10 +170,19 @@ impl Printable for ImportReport {
             self.collections, self.added, self.linked, self.skipped
         )?;
         for failure in &self.failures {
-            writeln!(sink, "refused\t{}\t{}", failure.path.display(), failure.reason)?;
+            writeln!(
+                sink,
+                "refused\t{}\t{}",
+                Visible(&failure.path.display().to_string()),
+                Visible(&failure.reason)
+            )?;
         }
         if !self.dropped_secrets.is_empty() {
-            writeln!(sink, "dropped secret keys\t{}", self.dropped_secrets.join(" "))?;
+            writeln!(
+                sink,
+                "dropped secret keys\t{}",
+                Visible(&self.dropped_secrets.join(" "))
+            )?;
         }
         for dropped in &self.dropped_keys {
             writeln!(
@@ -205,6 +231,23 @@ mod tests {
         assert_eq!(
             output.sink,
             b"{\"blobs_removed\":0,\"temp_files_removed\":0,\"bytes_freed\":0}\n"
+        );
+    }
+
+    #[test]
+    fn a_terminal_escape_in_a_printed_key_is_written_visibly() {
+        let mut output = Output {
+            sink: Vec::new(),
+            json: false,
+        };
+        let report = ImportReport {
+            dropped_secrets: vec!["token\u{1b}[2J".to_owned()],
+            ..ImportReport::default()
+        };
+        output.show(&report).unwrap();
+        assert_eq!(
+            String::from_utf8(output.sink).unwrap(),
+            "0 collections, added 0 images (0 linked to their job), skipped 0\ndropped secret keys\ttoken\\u{1b}[2J\n"
         );
     }
 

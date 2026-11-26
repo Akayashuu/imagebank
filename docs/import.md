@@ -33,10 +33,14 @@ because it is the path the operator typed; nothing inside it is resolved.
 An entry is named after its file stem (`casino_a` for
 `sources/concepts/casino_a.png`). When two images of one batch share a
 stem, both are named after their path inside the batch without its
-extension, `/` written as `:` (`sources:anim:north:frame_0`). The entry's
-`source_path` is the path of the file relative to the folder that was
-imported, for example `2026-11-21-octopus-pet/sources/concepts/casino_a.png`.
-It never contains the machine's absolute path.
+extension, `/` written as `:` (`sources:anim:north:frame_0`). When two
+images still share that name, which happens for `casino.png` and
+`casino.jpg` in one folder, both get their extension after a colon
+(`casino:png`, `casino:jpg`). If a name is still taken, the later image gets
+a counter (`casino:jpg:2`). Images are visited in sorted path order, so the
+names are the same on every run. An image is left out for its name only when
+that name cannot be used, as described below. The entry's `source_path` is the
+absolute path of the file it was read from.
 
 An image whose name would contain a Unicode format character (zero-width
 spaces, bidirectional marks and overrides, the invisible operators,
@@ -54,13 +58,18 @@ character, it is refused too.
 
 A manifest is free-form JSON: the importer does not require a schema. For
 each image, at its path relative to the batch, it looks at every JSON object
-inside the manifest and keeps the best match:
+inside the manifest and keeps the best match, the highest rank first:
 
-1. **exact**: a string field of the object (or a string in one of its
+1. **path**: a string field of the object (or a string in one of its
    arrays) is that relative path, or ends with `/<relative path>`;
-2. **folder**: a string field is a folder that contains the image, the
+2. **file name**: a string field is the file name, or a path ending the
+   relative path, such as `north/frame_0.png`;
+3. **folder**: a string field is a folder that contains the image, the
    longest such folder winning (animation frames under one job);
-3. **name**: the object's `name` equals the file stem.
+4. **name**: the object's `name` equals the file stem, and only when no
+   string field of the object matches the image.
+
+Between two objects of the same rank, the longer matching string wins.
 
 From the matched job it fills the generation columns with the first field
 present among:
@@ -73,8 +82,10 @@ present among:
 | `size` | `size`, `image_size`, `output_size` |
 | `model` | `model`, `model_name`, then the batch's `api.model_name`, `model` |
 
-The whole job object goes into `options`. The manifest minus its arrays of
-jobs becomes the collection's `metadata`, and `purpose` or `subject` its
+The whole job object goes into `options`. The collection's `metadata` is the
+manifest's top-level keys, minus each top-level array that holds a JSON
+object (the job lists). An object that contains a job list, such as
+`api: {jobs: [...]}`, stays in `metadata`. `purpose` or `subject` becomes its
 `purpose`. The generator is `--generator`, default `pixellab`.
 
 An image with no match is imported without a generation record.
@@ -171,9 +182,28 @@ link, a named pipe, a device or any other non-regular file counts as unreadable
 under the same rule: exactly one failure names the manifest, and nothing is
 added from that batch.
 
+A batch folder whose name normalizes to nothing (`!!!`) is listed in
+`failures` with its path and left out; the other batches go on.
+
+An image sitting directly in `<dir>` while its sub-folders hold batches is
+listed in `failures` and left out: move it into a batch folder.
+
 An image whose name is longer than 200 characters, holds a character a
-name cannot hold, or holds a Unicode format character, is listed in
-`failures` and left out; the rest of its batch goes on.
+name cannot hold, holds a Unicode format character, or is not valid UTF-8 is
+listed in `failures` and left out; the rest of its batch goes on. A batch folder whose name is not valid
+UTF-8 is listed in `failures` the same way.
+
+The import root path itself is resolved, because the caller named it, so a
+link given as the root is followed. Every symbolic link found under the root,
+to a file or to a folder, is never followed. Each one is listed in `failures`
+with the reason "a link is not followed", and the rest of the import goes on. A batch folder that is a
+link is listed and not imported, even when it points inside the root or
+outside it. A batch whose `manifest.json` is a link is left out, and the link
+is listed. Dry run lists them too.
+
+A manifest must be a regular file of at most 16 MiB (16777216 bytes) holding
+UTF-8 text. A pipe, a device or a larger file is refused with its path and the
+reason, the importer never waits on it and never reads it whole.
 
 An image whose header declares more than 16384 pixels on a side, or more
 than 64 Mpx in all, is refused with `unsupported_image` before its pixels
@@ -195,4 +225,5 @@ key, once each.
 
 An image already present under the same name in the same collection is
 skipped, so running the import again after a new batch only adds the new
-images. `--dry-run` prints what would be added and changes nothing.
+images. `--dry-run` runs the same checks as a real import (manifest, secrets, image
+validation) and reports the same counts and failures, but changes nothing.

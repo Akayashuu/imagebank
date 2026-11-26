@@ -61,7 +61,8 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
             | UnsupportedImage::Header { .. }
             | UnsupportedImage::Dimensions(_)
             | UnsupportedImage::ZeroSize { .. }
-            | UnsupportedImage::TooManyPixels { .. },
+            | UnsupportedImage::TooManyPixels { .. }
+            | UnsupportedImage::Structure { .. },
         ) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
         BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         BankError::Conflict { .. } => (StatusCode::CONFLICT, "conflict"),

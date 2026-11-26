@@ -26,7 +26,7 @@ and `cargo machete` after `./check.sh`:
 2. `cargo clippy --locked --workspace --all-targets -- -D warnings`
 3. `cargo test --locked --workspace`
 4. `RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps`
-5. no file over 500 lines, no `//` comment, no `#[allow]`, no en or em dash
+5. no file over 500 lines, no plain `//` comment (`scripts/plain-comments.pl`, which does not track multi-line strings or block comments), no `#[allow]`, no en or em dash
 
 The hook runs on every push, branch deletions included, and is per clone.
 `git push --no-verify` skips it. `check.sh` runs its build and tests under

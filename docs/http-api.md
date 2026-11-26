@@ -25,7 +25,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 408 | (no JSON body) | the request took longer than 60 s, usually a write waiting behind `imagebank gc`; the write may still commit, see below |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
-| 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, or the image has no width or no height |
+| 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
 | 421 | `misdirected` | a `Host` header that is not `localhost`, or an absolute-form request URI whose authority is not `localhost` |
 | 503 | `busy` | the index stayed locked by another writer for five seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |

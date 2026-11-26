@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+mod structure;
+
+pub use structure::StructureFault;
+
 /// The largest image the bank accepts, in bytes.
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
@@ -31,12 +35,11 @@ pub struct ImageHash(String);
 impl ImageHash {
     /// Hashes the given bytes.
     pub fn of(bytes: &[u8]) -> Self {
-        let digest = Sha256::digest(bytes);
-        let mut hex = String::with_capacity(HASH_HEX_CHARS);
-        for byte in digest {
-            hex.push(hex_digit(byte >> 4));
-            hex.push(hex_digit(byte & 0x0f));
-        }
+        let hex = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .concat();
         Self(hex)
     }
 
@@ -46,13 +49,9 @@ impl ImageHash {
     }
 
     /// The first two hex digits, the name of the blob's directory.
-    pub fn shard(&self) -> &str {
-        self.0.get(..2).unwrap_or_default()
+    pub fn shard(&self) -> String {
+        self.0.chars().take(2).collect()
     }
-}
-
-fn hex_digit(nibble: u8) -> char {
-    char::from_digit(u32::from(nibble), 16).unwrap_or('0')
 }
 
 /// Why a piece of text is not an [`ImageHash`].
@@ -205,6 +204,7 @@ impl ImageInfo {
             return Err(UnsupportedImage::TooLarge { bytes: bytes.len() });
         }
         let format = ImageFormat::sniff(bytes).ok_or(UnsupportedImage::Format)?;
+        structure::verify(format, bytes).map_err(|reason| UnsupportedImage::Structure { format, reason })?;
         let size = imagesize::blob_size(bytes).map_err(|error| UnsupportedImage::Header {
             reason: error.to_string(),
         })?;
@@ -252,6 +252,14 @@ pub enum UnsupportedImage {
         /// What the header reader reported.
         reason: String,
     },
+    /// The layout of the file breaks its format.
+    #[error("the {format} file is malformed: {reason}")]
+    Structure {
+        /// The format the header declares.
+        format: ImageFormat,
+        /// What is wrong with the layout.
+        reason: StructureFault,
+    },
     /// The dimensions do not fit the bank's types.
     #[error("the image dimensions are out of range")]
     Dimensions(#[from] TryFromIntError),
@@ -278,9 +286,49 @@ pub enum UnsupportedImage {
 #[cfg(test)]
 pub(crate) mod fixture {
     pub(crate) fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-        bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
-        bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(chunk(*b"IHDR", &[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]));
+        bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+        bytes.extend(chunk(*b"IEND", &[]));
+        bytes
+    }
+
+    fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+        let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+        bytes.extend_from_slice(&kind);
+        bytes.extend_from_slice(data);
+        bytes.extend_from_slice(&[0; 4]);
+        bytes
+    }
+
+    pub(crate) fn gif(width: u8, height: u8, salt: u8) -> Vec<u8> {
+        let mut bytes = b"GIF89a".to_vec();
+        bytes.extend_from_slice(&[width, 0, height, 0, 0, 0, 0]);
+        bytes.extend_from_slice(&[0x21, 0xfe, 1, salt, 0]);
+        bytes.extend_from_slice(&[0x2c, 0, 0, 0, 0, width, 0, height, 0, 0]);
+        bytes.extend_from_slice(&[2, 1, 0x44, 0, 0x3b]);
+        bytes
+    }
+
+    pub(crate) fn jpeg(width: u8, height: u8, salt: u8) -> Vec<u8> {
+        let mut bytes = vec![0xff, 0xd8];
+        bytes.extend_from_slice(&[0xff, 0xc0, 0, 11, 8, 0, height, 0, width, 1, 1, 0x11, 0]);
+        bytes.extend_from_slice(&[0xff, 0xfe, 0, 3, salt]);
+        bytes.extend_from_slice(&[0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0]);
+        bytes.extend_from_slice(&[0x12, 0x34, 0xff, 0xd9]);
+        bytes
+    }
+
+    pub(crate) fn webp(width: u8, height: u8, salt: u8) -> Vec<u8> {
+        let mut payload = b"WEBP".to_vec();
+        payload.extend_from_slice(b"VP8X");
+        payload.extend_from_slice(&[10, 0, 0, 0, 0, 0, 0, 0]);
+        payload.extend_from_slice(&[width.saturating_sub(1), 0, 0, height.saturating_sub(1), 0, 0]);
+        payload.extend_from_slice(b"SALT");
+        payload.extend_from_slice(&[2, 0, 0, 0, salt, 0]);
+        let mut bytes = b"RIFF".to_vec();
+        bytes.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+        bytes.extend(payload);
         bytes
     }
 }
@@ -295,6 +343,14 @@ mod tests {
         assert_eq!((info.format, info.width, info.height), (ImageFormat::Png, 32, 16));
         assert_eq!(info.hash.as_str().len(), 64);
         assert_eq!(info.hash.shard().len(), 2);
+    }
+
+    #[test]
+    fn the_hash_of_known_bytes_is_the_published_sha256() {
+        assert_eq!(
+            ImageHash::of(b"abc").as_str(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
@@ -317,7 +373,8 @@ mod tests {
         let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
         bytes.extend_from_slice(&width.to_be_bytes());
         bytes.extend_from_slice(&height.to_be_bytes());
-        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0, 1]);
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
         bytes
     }
 

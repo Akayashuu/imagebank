@@ -10,9 +10,10 @@ use imagebank_core::{Actor, Bank, ImportOptions, ImportReport, SearchQuery, Slug
 #[cfg(test)]
 fn png(width: u32, height: u32, salt: u8) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&width.to_be_bytes());
-    bytes.extend_from_slice(&height.to_be_bytes());
-    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0, salt]);
+    bytes.extend_from_slice(&[width.to_be_bytes(), height.to_be_bytes()].concat());
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    bytes.extend_from_slice(&[0, 0, 0, 3, b't', b'E', b'X', b't', b's', 0, salt, 0, 0, 0, 0]);
+    bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
     bytes
 }
 
@@ -473,7 +474,7 @@ fn a_manifest_symlinked_to_dev_zero_is_refused() {
     assert_eq!(report.added, 0);
     assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
     assert!(
-        report.failures[0].reason.contains("symbolic link"),
+        report.failures[0].reason.contains("a link is not followed"),
         "{:?}",
         report.failures
     );

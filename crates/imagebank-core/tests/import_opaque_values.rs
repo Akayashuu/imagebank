@@ -9,7 +9,8 @@ fn png(salt: u8) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
     bytes.extend_from_slice(&4u32.to_be_bytes());
     bytes.extend_from_slice(&4u32.to_be_bytes());
-    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0, salt]);
+    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, salt]);
+    bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
     bytes
 }
 

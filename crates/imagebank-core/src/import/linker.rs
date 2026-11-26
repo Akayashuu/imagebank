@@ -1,22 +1,30 @@
+use std::io;
 use std::path::Path;
+use std::string::FromUtf8Error;
 
 use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::secrets::{self, Findings};
-use super::source::{self, SourceError};
 use crate::entry::Generation;
+use crate::error::BankError;
+use crate::file::read_regular_file;
 use crate::image::ImageFormat;
 use crate::name::Slug;
+
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 type Job = Map<String, Value>;
 
 /// Why a manifest could not be read as a JSON object.
 #[derive(Debug, Error)]
 pub(super) enum ManifestError {
-    /// The file exists but cannot be taken from the import folder.
-    #[error("cannot read the manifest")]
-    Source(#[from] SourceError),
+    /// The file exists but cannot be read as a bounded regular file.
+    #[error(transparent)]
+    File(#[from] BankError),
+    /// The bytes are not UTF-8 text.
+    #[error("the manifest is not UTF-8 text")]
+    Encoding(#[source] FromUtf8Error),
     /// The text is not JSON.
     #[error("the manifest is not valid JSON")]
     Json(#[source] serde_json::Error),
@@ -43,10 +51,15 @@ pub(super) struct Manifest {
 
 impl Manifest {
     pub(super) fn load(path: &Path) -> Result<Option<Self>, ManifestError> {
-        match source::read_regular_text(path)? {
-            Some(text) => Self::parse(&text).map(Some),
-            None => Ok(None),
-        }
+        let bytes = match read_regular_file(path, MAX_MANIFEST_BYTES) {
+            Ok(bytes) => bytes,
+            Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
+                return Ok(None);
+            }
+            Err(error) => return Err(ManifestError::File(error)),
+        };
+        let text = String::from_utf8(bytes).map_err(ManifestError::Encoding)?;
+        Self::parse(&text).map(Some)
     }
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
