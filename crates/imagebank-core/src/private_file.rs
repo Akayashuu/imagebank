@@ -3,13 +3,30 @@ use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::statvfs;
 use rustix::io::Errno;
 
 use crate::error::{BankError, FileAction, Refusal};
 
 const PRIVATE_MODE: u32 = 0o600;
+pub(crate) const FREE_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
 const PERMISSION_BITS: u32 = 0o777;
 const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
+
+pub(crate) fn ensure_free_space(path: &Path) -> Result<(), BankError> {
+    let stat =
+        statvfs(path).map_err(|errno| BankError::io(FileAction::Write, path)(io::Error::from(errno)))?;
+    check_reserve(path, stat.f_bavail.saturating_mul(stat.f_frsize))
+}
+
+fn check_reserve(path: &Path, available: u64) -> Result<(), BankError> {
+    if available < FREE_SPACE_RESERVE {
+        return Err(BankError::io(FileAction::Write, path)(io::Error::from(
+            io::ErrorKind::StorageFull,
+        )));
+    }
+    Ok(())
+}
 
 pub(crate) fn create_private_new(path: &Path, bytes: &[u8]) -> Result<(), BankError> {
     let mut file = OpenOptions::new()
@@ -103,8 +120,24 @@ mod tests {
     use std::fs;
     use std::os::unix::fs::{PermissionsExt, symlink};
 
-    use super::create_private_new;
+    use std::io;
+    use std::path::Path;
+
+    use super::{FREE_SPACE_RESERVE, check_reserve, create_private_new};
     use crate::error::BankError;
+
+    #[test]
+    fn a_disk_below_the_reserve_is_refused_as_storage_full() {
+        assert!(matches!(
+            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE - 1),
+            Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::StorageFull
+        ));
+    }
+
+    #[test]
+    fn a_disk_at_the_reserve_is_accepted() {
+        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE).unwrap();
+    }
 
     #[test]
     fn a_new_private_file_is_owner_only() {

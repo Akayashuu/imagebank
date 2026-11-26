@@ -9,7 +9,7 @@ use tempfile::NamedTempFile;
 
 use crate::error::{BankError, FileAction, Refusal};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
-use crate::private_file::{open_no_follow, refused};
+use crate::private_file::{ensure_free_space, open_no_follow, refused};
 
 mod gc;
 
@@ -98,6 +98,7 @@ impl BlobStore {
         if stored_intact(&path, &info.hash)? {
             return Ok(None);
         }
+        ensure_free_space(&self.root)?;
         let mut temp = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
             .tempfile_in(&shard)

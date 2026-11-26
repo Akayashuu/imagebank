@@ -66,6 +66,10 @@ The directory is created with mode `0700` on first use.
   and replaces it when it is damaged.
 - A blob path that is a symlink is refused on read. On write it is replaced by
   the new file, never written through, so the link's target is left alone.
+- Before a new blob is written, and before each file of an export, the bank
+  checks that at least 512 MiB is free on the filesystem. Below that the write
+  is refused with an I/O error of kind storage-full, and no partial file is
+  left behind.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed.
 - A file `gc.lock` in the data directory, created when the bank opens,

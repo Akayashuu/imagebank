@@ -17,7 +17,7 @@ use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
 use crate::name::Slug;
-use crate::private_file::create_private_new;
+use crate::private_file::{create_private_new, ensure_free_space};
 
 const SOURCES_DIR: &str = "sources";
 const MANIFEST_FILE: &str = "manifest.json";
@@ -97,6 +97,7 @@ impl Bank {
                 fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
             }
             let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
+            ensure_free_space(staging.path())?;
             create_private_new(&destination, &bytes)?;
             exported.push(ExportedEntry {
                 name: entry.name.as_str(),
