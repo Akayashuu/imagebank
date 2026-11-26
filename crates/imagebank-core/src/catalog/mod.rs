@@ -6,6 +6,7 @@ mod tests;
 mod write;
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -19,11 +20,13 @@ use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+const IDLE_CONNECTIONS: usize = 4;
 
-/// The SQLite index: one connection per operation, opened on demand.
+/// The SQLite index, with a small bounded pool of connections kept open between calls.
 #[derive(Debug, Clone)]
 pub(crate) struct Catalog {
     path: PathBuf,
+    idle: Arc<Mutex<Vec<Connection>>>,
 }
 
 impl Catalog {
@@ -31,10 +34,38 @@ impl Catalog {
         open_private(path).map_err(BankError::io(FileAction::Write, path))?;
         let catalog = Self {
             path: path.to_owned(),
+            idle: Arc::default(),
         };
         let mut connection = catalog.connect()?;
         migrate(&mut connection)?;
+        catalog.check_in(connection);
         Ok(catalog)
+    }
+
+    fn with_connection<T>(
+        &self,
+        work: impl FnOnce(&mut Connection) -> Result<T, BankError>,
+    ) -> Result<T, BankError> {
+        let mut connection = self.check_out()?;
+        let outcome = work(&mut connection);
+        self.check_in(connection);
+        outcome
+    }
+
+    fn check_out(&self) -> Result<Connection, BankError> {
+        let idle = self.idle.lock().ok().and_then(|mut idle| idle.pop());
+        match idle {
+            Some(connection) => Ok(connection),
+            None => self.connect(),
+        }
+    }
+
+    fn check_in(&self, connection: Connection) {
+        if let Ok(mut idle) = self.idle.lock() {
+            if idle.len() < IDLE_CONNECTIONS {
+                idle.push(connection);
+            }
+        }
     }
 
     fn connect(&self) -> Result<Connection, BankError> {
@@ -59,19 +90,19 @@ impl Catalog {
         &self,
         work: impl FnOnce(&Connection) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
-        let connection = self.connect()?;
-        work(&connection)
+        self.with_connection(|connection| work(connection))
     }
 
     pub(crate) fn write<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
-        let mut connection = self.connect()?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let value = work(&transaction)?;
-        transaction.commit()?;
-        Ok(value)
+        self.with_connection(|connection| {
+            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let value = work(&transaction)?;
+            transaction.commit()?;
+            Ok(value)
+        })
     }
 }
 
@@ -93,4 +124,24 @@ pub(crate) fn id_of(
     params: impl rusqlite::Params,
 ) -> Result<Option<i64>, BankError> {
     Ok(connection.query_row(sql, params, |row| row.get(0)).optional()?)
+}
+
+#[cfg(test)]
+mod pool {
+    use tempfile::TempDir;
+
+    use super::Catalog;
+    use crate::error::BankError;
+
+    #[test]
+    fn calls_reuse_the_connection_the_previous_call_left() {
+        let directory = TempDir::new().unwrap();
+        let catalog = Catalog::open(&directory.path().join("imagebank.db")).unwrap();
+        for _ in 0..5 {
+            catalog
+                .read(|connection| Ok::<_, BankError>(connection.query_row("SELECT 1", [], |_| Ok(()))?))
+                .unwrap();
+        }
+        assert_eq!(catalog.idle.lock().unwrap().len(), 1);
+    }
 }
