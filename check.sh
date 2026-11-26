@@ -17,7 +17,7 @@ while IFS= read -r file; do
         status=1
     fi
 done < <(find crates -name '*.rs')
-if grep -rnP '(?<![:/])//(?![/!])' crates --include='*.rs'; then
+if grep -rnP '(^|[\s;{}(,])//(?:/{2}|[^/!]|$)' crates --include='*.rs'; then
     echo "plain // comments are not allowed, rustdoc only" >&2
     status=1
 fi
