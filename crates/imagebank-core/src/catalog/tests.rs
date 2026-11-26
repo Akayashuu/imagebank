@@ -1,11 +1,13 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE;
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
 use super::Catalog;
 use crate::annotation::AnnotationChange;
+use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin};
 use crate::error::BankError;
 use crate::image::ImageInfo;
@@ -169,6 +171,43 @@ fn an_entry_without_a_name_skeleton_is_refused_by_the_database() {
         [],
     );
     assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn the_unique_index_maps_a_skeleton_clash_to_confusable_when_the_precheck_is_bypassed() {
+    let (_directory, catalog) = catalog();
+    add(&catalog, "cats", "cop").unwrap();
+    let connection = catalog.connect().unwrap();
+    let collection_id: i64 = connection
+        .query_row("SELECT collection_id FROM entry WHERE name = 'cop'", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let raw = connection.execute(
+        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
+         SELECT collection_id, image_hash, 'сор', origin, source_path, created_at, name_skeleton \
+         FROM entry WHERE name = 'cop'",
+        [],
+    );
+    let Err(error @ rusqlite::Error::SqliteFailure(failure, _)) = raw else {
+        panic!("the UNIQUE index must refuse a second row with the same skeleton: {raw:?}");
+    };
+    assert_eq!(failure.extended_code, SQLITE_CONSTRAINT_UNIQUE);
+    let entry = NewEntry {
+        project: "pets".parse().unwrap(),
+        collection: "cats".parse().unwrap(),
+        name: "сор".parse().unwrap(),
+        origin: Origin::Uploaded,
+        source_path: None,
+        generation: None,
+        annotation: AnnotationChange::default(),
+    };
+    let key = skeleton_of("cop");
+    let mapped = super::write::unique_clash(&connection, &entry, collection_id, &key, error);
+    assert!(
+        matches!(mapped, BankError::Confusable { ref other, .. } if other == "cop"),
+        "{mapped:?}"
+    );
 }
 
 #[test]

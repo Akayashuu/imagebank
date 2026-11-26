@@ -177,11 +177,27 @@ fn insert_entry(
     );
     match inserted {
         Ok(_) => Ok(EntryId::from_row(transaction.last_insert_rowid())),
-        Err(error) if is_unique_violation(&error) => match clashing_name(transaction, placement, key)? {
-            Some(other) => Err(confusable(entry, other)),
-            None => Err(error.into()),
-        },
+        Err(error) if is_unique_violation(&error) => Err(unique_clash(
+            transaction,
+            entry,
+            placement.collection_id,
+            key,
+            error,
+        )),
         Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn unique_clash(
+    connection: &Connection,
+    entry: &NewEntry,
+    collection_id: i64,
+    key: &str,
+    error: Error,
+) -> BankError {
+    match clashing_name(connection, Placement { collection_id }, key) {
+        Ok(Some(other)) => confusable(entry, other),
+        _ => error.into(),
     }
 }
 
