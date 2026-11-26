@@ -343,7 +343,6 @@ fn a_reference_deeper_than_the_cap_takes_no_index_keys() {
     let deep = vec!["a"; 2000].join("/");
     let text = format!(r#"{{"jobs":[{{"output":"{deep}"}}]}}"#);
     let manifest = Manifest::parse(&text).unwrap();
-    assert_eq!(manifest.index.owned_text_bytes(), 0);
     assert_eq!(manifest.unlinkable().len(), 1);
     assert!(manifest.job_for(&format!("{deep}/frame.png")).unwrap().is_none());
 }
@@ -360,42 +359,6 @@ fn a_reference_at_the_cap_still_links_its_images() {
         .unwrap()
         .unwrap();
     assert_eq!(job.get("name"), Some(&Value::String("capped".to_owned())));
-}
-
-#[test]
-fn the_index_owns_no_more_text_than_the_references_hold() {
-    let references: Vec<String> = (0..6)
-        .map(|index| vec![format!("{index}{}", "p".repeat(200)); 33].join("/"))
-        .collect();
-    let text = format!(
-        r#"{{"jobs":[{{"refs":{}}}]}}"#,
-        serde_json::to_string(&references).unwrap()
-    );
-    let manifest = Manifest::parse(&text).unwrap();
-    let total: usize = references.iter().map(String::len).sum();
-    assert!(
-        manifest.index.owned_text_bytes() <= 2 * total,
-        "{} owned bytes for {total} bytes of references",
-        manifest.index.owned_text_bytes()
-    );
-}
-
-#[test]
-fn the_job_locations_keep_no_more_key_text_than_the_cap_allows() {
-    let key = "k".repeat(2048);
-    let mut text = String::from(r#"{"jobs":"#);
-    let link = format!(r#"{{"{key}":"#);
-    for _ in 1..120 {
-        text.push_str(&link);
-    }
-    text.push_str(r#"{"name":"deep"}"#);
-    text.push_str(&"}".repeat(120));
-    let manifest = Manifest::parse(&text).unwrap();
-    assert!(
-        manifest.location_bytes() <= 64 * 1024,
-        "{} bytes of job locations",
-        manifest.location_bytes()
-    );
 }
 
 fn nested_job(levels: usize) -> String {

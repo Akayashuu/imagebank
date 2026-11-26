@@ -1,11 +1,11 @@
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE;
 use rusqlite::{Connection, params};
 use tempfile::TempDir;
 
 use super::Catalog;
+use super::write::{CLASHING_SKELETON, TAKEN_NAME};
 use crate::annotation::AnnotationChange;
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
@@ -263,23 +263,19 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
 }
 
 #[test]
-fn adds_into_a_crowded_collection_stay_near_the_empty_one() {
+fn both_uniqueness_lookups_are_index_searches() {
     let (_directory, catalog) = catalog();
-    let empty = timed_adds(&catalog, "empty", "fresh");
-    for index in 0..10_000 {
-        add(&catalog, "crowded", &format!("item-{index:05}")).unwrap();
-    }
-    let crowded = timed_adds(&catalog, "crowded", "late");
-    assert!(
-        crowded <= empty * 3 + Duration::from_millis(200),
-        "empty {empty:?}, crowded {crowded:?}"
-    );
+    let connection = catalog.connect().unwrap();
+    assert!(plan_of(&connection, TAKEN_NAME).contains("(collection_id=? AND name=?)"));
+    assert!(plan_of(&connection, CLASHING_SKELETON).contains("(collection_id=? AND name_skeleton=?)"));
 }
 
-fn timed_adds(catalog: &Catalog, collection: &str, prefix: &str) -> Duration {
-    let started = Instant::now();
-    for index in 0..2_000 {
-        add(catalog, collection, &format!("{prefix}-{index:05}")).unwrap();
-    }
-    started.elapsed()
+fn plan_of(connection: &Connection, sql: &str) -> String {
+    let mut statement = connection.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let details: Vec<String> = statement
+        .query_map(params![1, "x"], |row| row.get(3))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    details.join("\n")
 }

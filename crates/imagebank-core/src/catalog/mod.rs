@@ -22,7 +22,6 @@ use crate::private_file::open_private;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_CONNECTIONS: usize = 4;
 
-/// The SQLite index, with a small bounded pool of connections kept open between calls.
 #[derive(Debug, Clone)]
 pub(crate) struct Catalog {
     path: PathBuf,

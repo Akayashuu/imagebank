@@ -12,7 +12,6 @@ use crate::image::{ImageHash, ImageInfo};
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 
-/// Where a collection sits, once project and collection exist.
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     collection_id: i64,
@@ -115,6 +114,10 @@ impl Catalog {
     }
 }
 
+pub(super) const TAKEN_NAME: &str = "SELECT id FROM entry WHERE collection_id = ? AND name = ?";
+pub(super) const CLASHING_SKELETON: &str =
+    "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?";
+
 fn add_in(
     transaction: &Transaction<'_>,
     entry: &NewEntry,
@@ -125,7 +128,7 @@ fn add_in(
     let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
     let taken = id_of(
         transaction,
-        "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+        TAKEN_NAME,
         params![placement.collection_id, entry.name.as_str()],
     )?;
     if taken.is_some() {
@@ -223,7 +226,7 @@ fn name_free_in(connection: &Connection, entry: &NewEntry) -> Result<(), BankErr
     };
     let taken = id_of(
         connection,
-        "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+        TAKEN_NAME,
         params![collection_id, entry.name.as_str()],
     )?;
     if taken.is_some() {
@@ -246,11 +249,9 @@ fn clashing_name(
     key: &str,
 ) -> Result<Option<String>, BankError> {
     Ok(connection
-        .query_row(
-            "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
-            params![placement.collection_id, key],
-            |row| row.get(0),
-        )
+        .query_row(CLASHING_SKELETON, params![placement.collection_id, key], |row| {
+            row.get(0)
+        })
         .optional()?)
 }
 
