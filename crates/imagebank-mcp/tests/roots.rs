@@ -187,3 +187,28 @@ fn an_allowed_path_that_is_a_file_is_an_error() {
     let error = AllowedRoots::new(vec![file]).unwrap_err();
     assert!(matches!(error, RootError::NotAFolder { .. }));
 }
+
+#[test]
+fn a_linked_batch_folder_pointing_outside_is_not_imported_under_an_allowed_root() {
+    let (base, allowed, outside) = layout();
+    let batch = outside.join("pets");
+    fs::create_dir(&batch).unwrap();
+    fs::write(batch.join("casino_a.png"), png(1)).unwrap();
+    symlink(&batch, allowed.join("pets")).unwrap();
+    let result = tool_call(
+        base.path(),
+        roots_of(&allowed),
+        "bank_import",
+        &json!({"path": allowed, "project": "enderbot", "dry_run": true}),
+    );
+    assert_admitted(&result);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let report: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(report["added"], json!(0), "{report}");
+    assert_eq!(report["collections"], json!(0), "{report}");
+    let listed = report["failures"].as_array().unwrap().iter().any(|failure| {
+        failure["path"].as_str().unwrap().ends_with("pets")
+            && failure["reason"].as_str().unwrap().contains("not followed")
+    });
+    assert!(listed, "the link should be listed as not followed: {report}");
+}

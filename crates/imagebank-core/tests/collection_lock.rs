@@ -7,9 +7,12 @@ use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
 
+#[path = "support/entries.rs"]
+mod entries;
 mod support;
 
-use support::{bank, new_entry, owner, png};
+use entries::new_entry;
+use support::{bank, owner, png};
 
 const WINDOW: Duration = Duration::from_secs(1);
 const RELEASE_LIMIT: Duration = Duration::from_secs(10);
