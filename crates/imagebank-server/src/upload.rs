@@ -35,7 +35,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             }
             Some("entry") => {
                 let text = field.text().await?;
-                form = Some(serde_json::from_str::<EntryForm>(&text).map_err(ApiError::invalid)?);
+                form = Some(serde_json::from_str::<EntryForm>(&text).map_err(ApiError::malformed)?);
             }
             Some(_) | None => {
                 return Err(ApiError::invalid(

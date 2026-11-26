@@ -1,5 +1,6 @@
 //! The API through its router, request by request.
 
+mod echo;
 mod images;
 mod support;
 
