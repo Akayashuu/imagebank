@@ -176,9 +176,10 @@ async fn a_client_still_writing_after_a_stall_cut_reads_408() {
         .await
         .expect("the cut connection closes")
         .unwrap_or_default();
+    let text = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    assert!(text.starts_with("http/1.1 408"), "got {text}");
     assert!(
-        answer.starts_with(b"HTTP/1.1 408"),
-        "got {:?}",
-        String::from_utf8_lossy(&answer)
+        text.contains("\r\nconnection: close\r\n"),
+        "the 408 closes the connection: {text}"
     );
 }
