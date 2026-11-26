@@ -1,3 +1,4 @@
+//! A job whose options are too large is refused as a whole, and a job within the cap imports all its images.
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
