@@ -194,6 +194,23 @@ impl Catalog {
         })
     }
 
+    pub(crate) fn stored_among(&self, hashes: &[&ImageHash]) -> Result<HashSet<String>, BankError> {
+        if hashes.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let placeholders = vec!["?"; hashes.len()].join(", ");
+        let sql = format!("SELECT hash FROM image WHERE hash IN ({placeholders})");
+        self.read(|connection| {
+            let mut statement = connection.prepare(&sql)?;
+            let stored = statement
+                .query_map(params_from_iter(hashes.iter().map(|hash| hash.as_str())), |row| {
+                    row.get(0)
+                })?
+                .collect::<Result<_, _>>()?;
+            Ok(stored)
+        })
+    }
+
     pub(crate) fn image_hashes(&self) -> Result<HashSet<String>, BankError> {
         self.read(|connection| {
             let mut statement = connection.prepare("SELECT hash FROM image")?;

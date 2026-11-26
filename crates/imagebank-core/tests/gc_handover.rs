@@ -115,3 +115,20 @@ fn measure_writes_behind_a_200k_sweep() {
     )
     .unwrap();
 }
+
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn measure_a_200k_sweep_alone() {
+    let (directory, bank) = bank();
+    let data = directory.path().join("data");
+    plant_orphans(&data, 200_000);
+    let started = Instant::now();
+    let report = bank.collect_garbage().unwrap();
+    writeln!(
+        io::stdout().lock(),
+        "alone removed {} sweep {:?}",
+        report.blobs_removed,
+        started.elapsed(),
+    )
+    .unwrap();
+}

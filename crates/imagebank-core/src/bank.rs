@@ -420,24 +420,25 @@ impl Bank {
     }
 
     fn sweep_batch(&self, batch: &[Garbage], report: &mut GcReport) -> Result<(), BankError> {
+        let hashes: Vec<Option<ImageHash>> = batch.iter().map(kept_hash).collect();
         let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
-        for garbage in batch {
-            if self.still_garbage(garbage)? {
+        let candidates: Vec<&ImageHash> = hashes.iter().flatten().collect();
+        let stored = self.catalog.stored_among(&candidates)?;
+        for (garbage, hash) in batch.iter().zip(&hashes) {
+            let kept = hash.as_ref().is_some_and(|hash| stored.contains(hash.as_str()));
+            if !kept {
                 garbage.remove(report)?;
             }
         }
         Ok(())
     }
+}
 
-    fn still_garbage(&self, garbage: &Garbage) -> Result<bool, BankError> {
-        if garbage.is_temp() {
-            return Ok(true);
-        }
-        Ok(match garbage.stem().parse::<ImageHash>() {
-            Ok(hash) => !self.catalog.image_stored(&hash)?,
-            Err(_) => true,
-        })
+fn kept_hash(garbage: &Garbage) -> Option<ImageHash> {
+    if garbage.is_temp() {
+        return None;
     }
+    garbage.stem().parse().ok()
 }
 
 #[cfg(test)]
