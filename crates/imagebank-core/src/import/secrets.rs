@@ -54,10 +54,17 @@ const HARMLESS_KEYS: &[&str] = &[
 ];
 
 const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
-    (r"(?i)(bearer)\s+[A-Za-z0-9._~+/=-]{6,}", "$1 [redacted]"),
+    (
+        r"(?i)(authorization\s*:\s*bearer)\s+[A-Za-z0-9._~+/=-]{6,}",
+        "$1 [redacted]",
+    ),
+    (
+        r"(?i)(\bbearer)\s+[A-Za-z0-9._~+/=-]{4,}[0-9][A-Za-z0-9._~+/=-]{4,}",
+        "$1 [redacted]",
+    ),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
-        r"(?i)([a-z0-9_.-]*(?:secret|token|password|passwd|authorization|api[_-]?key|private[_-]?key|access[_-]?key))\s*[=:]\s*[^,;&'\x22\n]+",
+        r"(?i)([a-z0-9_.-]*(?:secret|token|password|passwd|authorization|api[_-]?key|private[_-]?key|access[_-]?key))\s*[=:]\s*[A-Za-z0-9._~+/=-]{16,}",
         "$1=[redacted]",
     ),
     (
@@ -417,5 +424,26 @@ mod tests {
             assert!(!clean.to_string().contains(leaked), "{text} should be redacted");
             assert_eq!(dropped, ["note"]);
         }
+    }
+
+    #[test]
+    fn english_prose_with_secret_words_is_left_intact() {
+        for text in [
+            "a token: a gold coin on a table",
+            "a bearer carrying a sword across the hall",
+            "my db password is hunter2",
+            "the cookie: a chocolate chip on a plate",
+        ] {
+            let (clean, dropped) = stripped(&json!({"prompt": text}));
+            assert_eq!(clean["prompt"], text);
+            assert!(dropped.is_empty(), "{text} should not be recorded");
+        }
+    }
+
+    #[test]
+    fn a_bearer_header_with_a_token_shaped_value_is_still_redacted() {
+        let (clean, dropped) = stripped(&json!({"prompt": "Authorization: Bearer abc123def456ghi789"}));
+        assert!(!clean.to_string().contains("abc123def456"));
+        assert_eq!(dropped, ["prompt"]);
     }
 }

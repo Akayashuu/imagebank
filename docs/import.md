@@ -102,12 +102,16 @@ counter keys are always kept whatever their value: `tokens`, `max_tokens`,
 Every string value is also scanned for credential shapes, whatever its key.
 A match is redacted and the key is recorded as holding a credential:
 
-- a bearer token (`Bearer ghp_...`) keeps its word and loses its value;
+- a bearer token keeps its word and loses its value: an `Authorization:
+  Bearer` header always, and a bare `Bearer` only when the value is at least
+  nine characters long and holds a digit, so prose such as "a bearer carrying
+  a sword" is left alone;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
-- a `NAME=value` or `name: value` pair whose name ends in a secret word
-  (`OPENAI_API_KEY=sk-...`, `password: ...`) keeps the name and loses the
-  value;
+- a `NAME=value` or `name: value` pair whose name holds a secret word and
+  whose value is a single token of at least 16 characters with no space
+  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value; prose such as
+  "a token: a gold coin" is left alone;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
@@ -116,8 +120,9 @@ A match is redacted and the key is recorded as holding a credential:
   `rk_live_`, `rk_test_`) is replaced;
 - a `Cookie:` header keeps its word and loses its `name=value` pairs.
 
-Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`
-and `a red fox` stay as they are.
+Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
+`a red fox`, "my db password is hunter2" and "a token: a gold coin" stay as
+they are. Only structured shapes are redacted, never a word in a sentence.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
