@@ -31,12 +31,16 @@ struct Entry {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
-#[error(
-    "the manifest holds {value}, past the {} that the index can address, so it cannot be indexed",
-    u32::MAX
-)]
-pub(in crate::import) struct IndexOverflow {
-    value: usize,
+pub(in crate::import) enum IndexOverflow {
+    #[error(
+        "the manifest holds {value}, past the {} that the index can address, so it cannot be indexed",
+        u32::MAX
+    )]
+    Narrow { value: usize },
+    #[error("the index holds the position {value}, which this platform cannot address")]
+    Widen { value: u32 },
+    #[error("the index holds the slot {value}, past the slots it can address")]
+    Slot { value: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,35 +93,37 @@ impl Index {
                 }
             }
         }
-        index.whole.settle(&index.references);
-        index.folders.settle(&index.references);
-        index.names.settle(&index.references);
+        index.whole.settle(&index.references)?;
+        index.folders.settle(&index.references)?;
+        index.names.settle(&index.references)?;
         Ok(index)
     }
 
     fn intern(&mut self, text: &str) -> Result<u32, IndexOverflow> {
+        let id = narrow(self.references.len())?;
         self.references.push(Box::from(text));
-        narrow(self.references.len().saturating_sub(1))
+        Ok(id)
     }
 
-    pub(super) fn best_reference(&self, relative_path: &str) -> Option<usize> {
-        let by_path = self.whole.boundary(&self.references, relative_path);
-        let by_file_name = suffixes(relative_path)
-            .filter_map(|suffix| self.whole.exact(&self.references, suffix))
-            .max();
-        let by_folder = ancestors(relative_path)
-            .filter_map(|ancestor| self.folders.boundary(&self.references, ancestor))
-            .max();
+    pub(super) fn best_reference(&self, relative_path: &str) -> Result<Option<usize>, IndexOverflow> {
+        let by_path = self.whole.boundary(&self.references, relative_path)?;
+        let by_file_name =
+            best_of(suffixes(relative_path).map(|suffix| self.whole.exact(&self.references, suffix)))?;
+        let by_folder = best_of(
+            ancestors(relative_path).map(|ancestor| self.folders.boundary(&self.references, ancestor)),
+        )?;
         by_path
             .or(by_file_name)
             .or(by_folder)
             .map(|best| wide(best.job.0))
+            .transpose()
     }
 
-    pub(super) fn named(&self, stem: &str) -> Option<usize> {
+    pub(super) fn named(&self, stem: &str) -> Result<Option<usize>, IndexOverflow> {
         self.names
-            .exact(&self.references, stem)
+            .exact(&self.references, stem)?
             .map(|best| wide(best.job.0))
+            .transpose()
     }
 
     pub(super) fn too_deep(&self) -> &[TooDeep] {
@@ -142,7 +148,7 @@ impl Table {
         self.entries.push(Entry { reference, best });
     }
 
-    fn settle(&mut self, references: &[Box<str>]) {
+    fn settle(&mut self, references: &[Box<str>]) -> Result<(), IndexOverflow> {
         let trimmed = self.trimmed;
         self.entries.sort_unstable_by(|left, right| {
             key_of(references, trimmed, left)
@@ -157,48 +163,54 @@ impl Table {
             }
             same_key
         });
-        self.build_tree();
+        self.build_tree()
     }
 
-    fn build_tree(&mut self) {
+    fn build_tree(&mut self) -> Result<(), IndexOverflow> {
         let size = self.entries.len();
-        self.tree = vec![None; size.saturating_mul(2)];
+        self.tree = vec![None; slot_count(size)?];
         for (offset, entry) in self.entries.iter().enumerate() {
-            if let Some(leaf) = self.tree.get_mut(size.saturating_add(offset)) {
-                *leaf = Some(entry.best);
-            }
+            let leaf = size
+                .checked_add(offset)
+                .ok_or(IndexOverflow::Slot { value: size })?;
+            *slot_mut(&mut self.tree, leaf)? = Some(entry.best);
         }
         for node in (1..size).rev() {
-            let merged = self
-                .tree_at(node.saturating_mul(2))
-                .max(self.tree_at(node.saturating_mul(2).saturating_add(1)));
-            if let Some(slot) = self.tree.get_mut(node) {
-                *slot = merged;
-            }
+            let left = node.checked_mul(2).ok_or(IndexOverflow::Slot { value: node })?;
+            let right = left.checked_add(1).ok_or(IndexOverflow::Slot { value: left })?;
+            let merged = self.tree_at(left)?.max(self.tree_at(right)?);
+            *slot_mut(&mut self.tree, node)? = merged;
         }
+        Ok(())
     }
 
-    fn tree_at(&self, node: usize) -> Option<Best> {
-        self.tree.get(node).copied().flatten()
+    fn tree_at(&self, node: usize) -> Result<Option<Best>, IndexOverflow> {
+        self.tree
+            .get(node)
+            .copied()
+            .ok_or(IndexOverflow::Slot { value: node })
     }
 
-    fn exact(&self, references: &[Box<str>], key: &str) -> Option<Best> {
+    fn exact(&self, references: &[Box<str>], key: &str) -> Result<Option<Best>, IndexOverflow> {
         let trimmed = self.trimmed;
-        let position = self
+        let Ok(position) = self.entries.binary_search_by(|entry| {
+            key_of(references, trimmed, entry)
+                .bytes()
+                .rev()
+                .cmp(key.bytes().rev())
+        }) else {
+            return Ok(None);
+        };
+        let entry = self
             .entries
-            .binary_search_by(|entry| {
-                key_of(references, trimmed, entry)
-                    .bytes()
-                    .rev()
-                    .cmp(key.bytes().rev())
-            })
-            .ok()?;
-        self.entries.get(position).map(|entry| entry.best)
+            .get(position)
+            .ok_or(IndexOverflow::Slot { value: position })?;
+        Ok(Some(entry.best))
     }
 
-    fn boundary(&self, references: &[Box<str>], key: &str) -> Option<Best> {
+    fn boundary(&self, references: &[Box<str>], key: &str) -> Result<Option<Best>, IndexOverflow> {
         let trimmed = self.trimmed;
-        let exact = self.exact(references, key);
+        let exact = self.exact(references, key)?;
         let mut prefix: Vec<u8> = key.bytes().rev().collect();
         prefix.push(b'/');
         let reversed = |entry: &Entry| key_of(references, trimmed, entry).bytes().rev();
@@ -209,41 +221,60 @@ impl Table {
             reversed(entry).cmp(prefix.iter().copied()) == Ordering::Less
                 || reversed(entry).take(prefix.len()).eq(prefix.iter().copied())
         });
-        exact.max(self.range_best(low, high))
+        Ok(exact.max(self.range_best(low, high)?))
     }
 
-    fn range_best(&self, low: usize, high: usize) -> Option<Best> {
+    fn range_best(&self, low: usize, high: usize) -> Result<Option<Best>, IndexOverflow> {
         let size = self.entries.len();
-        let mut left = low.saturating_add(size);
-        let mut right = high.saturating_add(size);
+        let mut left = low.checked_add(size).ok_or(IndexOverflow::Slot { value: low })?;
+        let mut right = high
+            .checked_add(size)
+            .ok_or(IndexOverflow::Slot { value: high })?;
         let mut best = None;
         while left < right {
             if left & 1 == 1 {
-                best = best.max(self.tree_at(left));
-                left = left.saturating_add(1);
+                best = best.max(self.tree_at(left)?);
+                left = left.checked_add(1).ok_or(IndexOverflow::Slot { value: left })?;
             }
             if right & 1 == 1 {
-                right = right.saturating_sub(1);
-                best = best.max(self.tree_at(right));
+                right = right.checked_sub(1).ok_or(IndexOverflow::Slot { value: right })?;
+                best = best.max(self.tree_at(right)?);
             }
             left >>= 1;
             right >>= 1;
         }
-        best
+        Ok(best)
     }
 }
 
+fn best_of(
+    mut candidates: impl Iterator<Item = Result<Option<Best>, IndexOverflow>>,
+) -> Result<Option<Best>, IndexOverflow> {
+    candidates.try_fold(None, |best, candidate| candidate.map(|found| best.max(found)))
+}
+
+fn slot_count(size: usize) -> Result<usize, IndexOverflow> {
+    size.checked_mul(2).ok_or(IndexOverflow::Slot { value: size })
+}
+
+fn slot_mut(tree: &mut [Option<Best>], node: usize) -> Result<&mut Option<Best>, IndexOverflow> {
+    tree.get_mut(node).ok_or(IndexOverflow::Slot { value: node })
+}
+
 fn key_of<'a>(references: &'a [Box<str>], trimmed: bool, entry: &Entry) -> &'a str {
-    let text = references.get(wide(entry.reference)).map_or("", |text| &**text);
+    let text = wide(entry.reference)
+        .ok()
+        .and_then(|id| references.get(id))
+        .map_or("", |text| &**text);
     if trimmed { text.trim_end_matches('/') } else { text }
 }
 
 fn narrow(value: usize) -> Result<u32, IndexOverflow> {
-    u32::try_from(value).map_err(|_source| IndexOverflow { value })
+    u32::try_from(value).map_err(|_source| IndexOverflow::Narrow { value })
 }
 
-fn wide(value: u32) -> usize {
-    usize::try_from(value).unwrap_or(usize::MAX)
+fn wide(value: u32) -> Result<usize, IndexOverflow> {
+    usize::try_from(value).map_err(|_source| IndexOverflow::Widen { value })
 }
 
 fn references(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -261,11 +292,7 @@ fn direct_strings(value: &Value) -> Vec<&str> {
 }
 
 fn suffixes(text: &str) -> impl Iterator<Item = &str> {
-    once_start(text).filter_map(move |start| text.get(start..))
-}
-
-fn once_start(text: &str) -> impl Iterator<Item = usize> + '_ {
-    iter::once(0).chain(text.match_indices('/').map(|(index, _)| index.saturating_add(1)))
+    iter::successors(Some(text), |rest| rest.split_once('/').map(|(_, after)| after))
 }
 
 fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
@@ -279,7 +306,7 @@ fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod size_tests {
-    use super::{Best, Entry, IndexOverflow, narrow};
+    use super::{Best, Entry, IndexOverflow, narrow, slot_count};
 
     #[test]
     fn an_index_entry_is_twelve_bytes() {
@@ -291,8 +318,17 @@ mod size_tests {
     fn a_value_past_the_index_width_is_not_narrowed() {
         assert_eq!(
             narrow(usize::MAX).unwrap_err(),
-            IndexOverflow { value: usize::MAX }
+            IndexOverflow::Narrow { value: usize::MAX }
         );
         assert_eq!(narrow(7).ok(), Some(7));
+    }
+
+    #[test]
+    fn a_tree_whose_slot_count_overflows_is_refused() {
+        assert_eq!(slot_count(7), Ok(14));
+        assert_eq!(
+            slot_count(usize::MAX),
+            Err(IndexOverflow::Slot { value: usize::MAX })
+        );
     }
 }

@@ -161,9 +161,19 @@ impl Bank {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
-            let generation = manifest.as_ref().and_then(|manifest| {
+            let linked = manifest.as_ref().map_or(Ok(None), |manifest| {
                 manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
             });
+            let generation = match linked {
+                Ok(generation) => generation,
+                Err(error) => {
+                    report.failures.push(ImportFailure {
+                        path,
+                        reason: error.to_string(),
+                    });
+                    continue;
+                }
+            };
             let entry = NewEntry {
                 project: options.project.clone(),
                 collection: batch.collection.clone(),

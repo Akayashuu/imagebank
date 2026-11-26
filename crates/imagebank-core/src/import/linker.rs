@@ -133,11 +133,13 @@ impl Manifest {
         relative_path: &str,
         generator: &Slug,
         dropped: &mut Vec<String>,
-    ) -> Option<Generation> {
-        let job = self.job_for(relative_path)?;
+    ) -> Result<Option<Generation>, IndexOverflow> {
+        let Some(job) = self.job_for(relative_path)? else {
+            return Ok(None);
+        };
         let mut options = job.clone();
         strip_secrets(&mut options, dropped);
-        Some(Generation {
+        Ok(Some(Generation {
             generator: generator.clone(),
             model: first_text(job, &["model", "model_name"]).or_else(|| self.batch_model()),
             prompt: first_text(job, &["description", "prompt", "action"]),
@@ -147,7 +149,7 @@ impl Manifest {
                 .iter()
                 .find_map(|key| job.get(*key).and_then(pixel_size)),
             options,
-        })
+        }))
     }
 
     fn batch_model(&self) -> Option<String> {
@@ -179,12 +181,12 @@ impl Manifest {
         references.chain(nested).collect()
     }
 
-    fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {
-        let position = self
-            .index
-            .best_reference(relative_path)
-            .or_else(|| self.index.named(file_stem(relative_path)))?;
-        self.job(position)
+    fn job_for(&self, relative_path: &str) -> Result<Option<&Map<String, Value>>, IndexOverflow> {
+        let position = match self.index.best_reference(relative_path)? {
+            Some(position) => Some(position),
+            None => self.index.named(file_stem(relative_path))?,
+        };
+        Ok(position.and_then(|position| self.job(position)))
     }
 
     fn job(&self, position: usize) -> Option<&Map<String, Value>> {
@@ -285,6 +287,7 @@ mod tests {
         );
         let generation = batch
             .generation("sources/concepts/casino_a.png", &pixellab(), &mut Vec::new())
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
         assert_eq!(generation.seed, Some(11));
@@ -301,6 +304,7 @@ mod tests {
         );
         let generation = batch
             .generation("sources/anim/north/frame_0.png", &pixellab(), &mut Vec::new())
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("north walk"));
     }
@@ -312,6 +316,7 @@ mod tests {
         );
         let generation = batch
             .generation("sources/animations/eating/f000.png", &pixellab(), &mut Vec::new())
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
     }
@@ -321,11 +326,13 @@ mod tests {
         let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
         let generation = batch
             .generation("out/hero.png", &pixellab(), &mut Vec::new())
+            .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a knight"));
         assert!(
             batch
                 .generation("out/villain.png", &pixellab(), &mut Vec::new())
+                .unwrap()
                 .is_none()
         );
     }
@@ -337,7 +344,10 @@ mod tests {
                 "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
         );
         let mut dropped = Vec::new();
-        let generation = batch.generation("hero.png", &pixellab(), &mut dropped).unwrap();
+        let generation = batch
+            .generation("hero.png", &pixellab(), &mut dropped)
+            .unwrap()
+            .unwrap();
         let metadata = batch.metadata(&mut dropped);
         assert!(!Value::Object(generation.options).to_string().contains("password"));
         assert!(!Value::Object(metadata.clone()).to_string().contains("api_key"));
@@ -352,7 +362,9 @@ mod tests {
         let batch = manifest(r#"{"jobs":[{"name":"a","api_key":"k"},{"name":"b","api_key":"k"}]}"#);
         let mut dropped = Vec::new();
         for stem in ["a", "b"] {
-            batch.generation(&format!("{stem}.png"), &pixellab(), &mut dropped);
+            batch
+                .generation(&format!("{stem}.png"), &pixellab(), &mut dropped)
+                .unwrap();
         }
         assert_eq!(dropped, ["api_key"]);
     }
