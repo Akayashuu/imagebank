@@ -172,7 +172,7 @@ fn notes_job(count: usize) -> String {
 }
 
 #[test]
-fn a_job_with_a_large_notes_array_stays_fast_across_its_images() {
+fn five_hundred_images_of_one_large_job_resolve_within_an_absolute_120_ms_bound() {
     let batch = manifest(&notes_job(100_000));
     let started = Instant::now();
     let mut findings = Findings::default();
