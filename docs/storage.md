@@ -124,6 +124,13 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
+- Core search can continue from a keyset cursor: `SearchQuery::after` takes the
+  `SearchPage::next` of the previous page, and the page query then reads from
+  that position instead of skipping rows. On the 200,000-entry fixture, a text
+  page at offset 40,000 took 0.17 to 0.19 s and the same page from its cursor
+  took under 1 ms. The total is still a full count, which costs the same scan
+  on every page. The HTTP API and the CLI still paginate by offset.
+
 ## Concurrency
 
 Every door opens its own connection per call. Any number of processes can
@@ -137,6 +144,21 @@ concurrent clients on the 200,000-entry fixture, the default pool of 512 threads
 grew to 289 threads and a peak resident size of 656 to 678 MB, with p95 at 4.0 to
 5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
 the same throughput (8.1 s wall against 8.9 to 10.4 s).
+
+A single add costs about 13 ms on the SSD that holds the bank, against 2.2 ms on
+tmpfs over the same 300 adds, so about 11 ms of each add is the durable write of
+its blob: the blob is synced before it is renamed into place, and its shard
+directory is synced after. The catalog row commits only after the blob is
+durable, so a crash never leaves a row pointing at a missing blob. Syncing the
+blob and its directory is what buys that order, and no cheaper order keeps it.
+An import amortises the directory syncs over each chunk of up to 256 images, and
+the file sync stays per image.
+
+The server runs at most 4 uploads at once; further uploads wait up to 10
+seconds for a slot and then answer 503 `busy`. On SIGTERM the server stops
+accepting and drains open requests, each bounded by the 60-second request
+timeout; blocking work still running after that is abandoned 15 seconds
+later, so a parked lock wait cannot keep the process alive.
 
 ## Backup
 
