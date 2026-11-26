@@ -99,9 +99,9 @@ fn token_counts_and_flags_are_kept_whatever_the_key() {
         ("max_tokens", json!(256)),
         ("tokens_used", json!(3)),
         ("keyframe", json!(true)),
-        ("cache_token", json!(false)),
-        ("stop_token", json!(null)),
-        ("sampling_token", json!([1])),
+        ("cache_token", json!(0)),
+        ("stop_token", json!("7")),
+        ("sampling_token", json!(1.5)),
     ] {
         assert!(!is_secret(key, &value), "{key} should be kept");
     }
@@ -109,14 +109,7 @@ fn token_counts_and_flags_are_kept_whatever_the_key() {
 
 #[test]
 fn ordinary_keys_are_kept() {
-    for key in [
-        "prompt",
-        "seed",
-        "keyboard",
-        "monkey",
-        "tokens_count",
-        "description",
-    ] {
+    for key in ["prompt", "seed", "keyboard", "monkey", "description"] {
         assert!(!is_secret(key, &json!("value")), "{key} should be kept");
     }
 }
@@ -211,15 +204,10 @@ fn compound_keys_without_word_breaks_are_dropped() {
 
 #[test]
 fn harmless_token_counts_and_authors_survive_the_stems() {
-    for key in [
-        "tokens",
-        "max_tokens",
-        "tokens_used",
-        "tokens_count",
-        "authors",
-        "author_name",
-        "authority",
-    ] {
+    for key in ["tokens", "max_tokens", "tokens_used", "tokens_count"] {
+        assert!(!is_secret(key, &json!(3)), "{key} should be kept");
+    }
+    for key in ["authors", "author_name", "authority"] {
         assert!(!is_secret(key, &json!("kept")), "{key} should be kept");
     }
 }
@@ -280,4 +268,43 @@ fn harmless_keys_short_circuit_only_on_the_exact_folded_key() {
         is_secret("t0kens", &json!("LEAK-1")),
         "a leet spelling of tokens is not exempt"
     );
+}
+
+#[test]
+fn allowed_counter_keys_drop_an_opaque_string_value() {
+    for key in ["prompttoken", "tokens", "maxtokens", "prompt_tokens"] {
+        let (clean, dropped) = stripped(&json!({ key: "Zq8LmPw7RtYv9BnKx3Hd" }));
+        assert!(
+            !clean.to_string().contains("Zq8LmPw7RtYv9BnKx3Hd"),
+            "{key} leaked"
+        );
+        assert_eq!(dropped, [key]);
+    }
+}
+
+#[test]
+fn allowed_counter_keys_keep_numbers_and_numeric_strings() {
+    for (key, value) in [
+        ("prompttoken", json!(5)),
+        ("tokens", json!("42")),
+        ("maxtokens", json!(256.5)),
+        ("prompt_tokens", json!("1e3")),
+    ] {
+        let (clean, dropped) = stripped(&json!({ key: value.clone() }));
+        assert_eq!(clean[key], value, "{key} should be kept");
+        assert_eq!(dropped, Vec::<String>::new());
+    }
+}
+
+#[test]
+fn allowed_counter_keys_drop_non_numeric_values_whatever_their_type() {
+    for value in [
+        json!(null),
+        json!(true),
+        json!([1]),
+        json!({"n": 1}),
+        json!("inf"),
+    ] {
+        assert!(is_secret("tokens", &value), "{value} should be dropped");
+    }
 }

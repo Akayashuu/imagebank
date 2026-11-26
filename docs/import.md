@@ -104,9 +104,12 @@ A key that contains `token` or `session` (`githubtoken`, `tokenvalue`,
 `sessionid`) is dropped when its value holds text: a string, or an array with a
 string in it. The same key is kept when its value is a number, a boolean or
 `null`, so `prompt_token: 5` and `max_tokens: 256` reach the metadata. A few
-counter keys are always kept whatever their value: `tokens`, `max_tokens`,
-`tokens_used`, `tokens_count`, `prompt_token(s)`, `stop_token`,
-`cache_token`, `sampling_token`.
+counter keys skip the key rule: `tokens`, `max_tokens`, `tokens_used`,
+`tokens_count`, `prompt_token(s)`, `stop_token`, `cache_token`,
+`sampling_token`. Their value must be a number or a numeric string; any other
+value, including an opaque string such as `Zq8LmPw7RtYv9BnKx3Hd`, is dropped
+as unexpected. Their string values still go through the credential shapes
+below.
 
 Every string value is also scanned for credential shapes, whatever its key.
 A match is redacted and the key is recorded as holding a credential:

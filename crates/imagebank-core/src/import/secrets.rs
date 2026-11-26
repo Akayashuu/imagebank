@@ -91,7 +91,7 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
 pub(super) fn is_secret(key: &str, value: &Value) -> bool {
     let folded = fold(key);
     if HARMLESS_KEYS.contains(&folded.as_str()) {
-        return false;
+        return !is_numeric(value);
     }
     spellings(&folded)
         .iter()
@@ -176,6 +176,14 @@ fn names_auth(folded: &str) -> bool {
         let after = folded.get(index.saturating_add(4)..).unwrap_or_default();
         !after.starts_with("or") || after.starts_with("orization")
     })
+}
+
+fn is_numeric(value: &Value) -> bool {
+    match value {
+        Value::Number(_) => true,
+        Value::String(text) => text.parse::<f64>().is_ok_and(f64::is_finite),
+        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
+    }
 }
 
 fn holds_text(value: &Value) -> bool {
