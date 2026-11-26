@@ -108,3 +108,9 @@ fn every_symbol_whose_compatibility_form_is_alphanumeric_separates_a_secret_key(
 fn a_code_line_with_a_secret_word_before_its_equals_sign_is_accepted_over_redaction() {
     assert_eq!(scrubbed("let token = get_token();"), "let token = [redacted]");
 }
+
+#[test]
+fn a_decimal_digit_inside_a_key_is_a_known_limit_like_leetspeak() {
+    assert!(scrubbed("pass\u{663}word: Zq7LeakMark").contains(MARKER));
+    assert!(scrubbed("pass3word: Zq7LeakMark").contains(MARKER));
+}

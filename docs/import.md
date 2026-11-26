@@ -301,6 +301,10 @@ becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
+Look-alike spellings of a key are a known limit. Leetspeak (`p4ss`, `pa$$`) is
+not redacted. A decimal digit from any script is not folded to a letter either,
+so `pass٣word` keeps its value exactly as `pass3word` does.
+
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
 credential keeps its other words and is counted in the `redacted` total of
