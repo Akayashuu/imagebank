@@ -70,8 +70,28 @@ grep_rule() {
 
 dash_rule() {
     local status=0
-    local file
+    local file ext head_hex
+    declare -A image_magic=(
+        [png]='^89504e470d0a1a0a'
+        [jpg]='^ffd8ff'
+        [jpeg]='^ffd8ff'
+        [gif]='^47494638(37|39)61'
+        [webp]='^52494646[0-9a-f]{8}57454250'
+        [avif]='^[0-9a-f]{8}66747970(61766966|61766973)'
+        [ico]='^00000100'
+    )
     while IFS= read -r -d '' file; do
+        ext=${file##*.}
+        ext=${ext,,}
+        if [[ -n "${image_magic[$ext]:-}" ]]; then
+            head_hex=$(od -An -tx1 -N12 < "$file" 2>/dev/null | tr -d ' \n') || head_hex=
+            if [[ "$head_hex" =~ ${image_magic[$ext]} ]]; then
+                continue
+            fi
+            echo "$file: named as $ext but its first bytes are not that format, it is not scanned as an image" >&2
+            status=1
+            continue
+        fi
         if ! iconv -f UTF-8 -t UTF-8 < "$file" >/dev/null 2>&1; then
             echo "$file: not valid UTF-8 (or unreadable), the dash check cannot read it" >&2
             status=1
