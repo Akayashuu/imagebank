@@ -433,3 +433,33 @@ fn image_response(
     }
     response
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
+    use axum::response::IntoResponse;
+    use tokio::sync::Semaphore;
+
+    use super::{MAX_WRITES, admit};
+
+    #[tokio::test]
+    async fn a_write_past_the_four_slots_is_refused_503_with_retry_after() {
+        let writes = Arc::new(Semaphore::new(MAX_WRITES));
+        let mut slow_writes = Vec::new();
+        for _ in 0..MAX_WRITES {
+            slow_writes.push(Arc::clone(&writes).acquire_owned().await.unwrap());
+        }
+        let Err(refused) = admit(&writes).await else {
+            panic!("a write past the four held slots must not be admitted");
+        };
+        let response = refused.into_response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            response.headers().get(RETRY_AFTER),
+            Some(&HeaderValue::from_static("10"))
+        );
+        assert_eq!(slow_writes.len(), MAX_WRITES);
+    }
+}
