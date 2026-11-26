@@ -233,21 +233,25 @@ is redacted and the key is recorded as holding a credential:
   value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
-- a `NAME=value` or `name: value` pair whose name holds a secret word and
-  whose value is a single token of at least 16 characters with no space
-  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value. A shorter
-  value after a secret word is redacted by the next bullet, whatever its
-  length; prose such as "a token: a gold coin" is left alone;
+- a `NAME=value` or `name: value` pair whose name holds a secret word keeps
+  the name and loses the value. The name is folded before it is matched: NFKC,
+  then the confusables skeleton, with format and zero-width characters, `_`,
+  `-`, `.` and spaces removed, so `pаssword=` (Cyrillic а), `ｐａｓｓｗｏｒｄ=`,
+  `pass_word:`, `p.a.s.s=` and `api key:` all name a secret. `bypass` and
+  `compass` do not;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
   `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
-  may be wrapped in quotes and may have spaces before its `:` or `=`. It is
-  followed by one token with no space, which ends the value or is followed by
-  `,`, `;`, a newline or a quote, and loses that token whatever its length:
-  `password: hunter2` and `db password: LEAK-HUNTER` keep their word and lose
-  the value. A quoted value (`"password": "two words"`, `token = 'a b'`) loses
-  everything between its quotes. A token followed by more words is prose, so
-  "a token: a gold coin on a table" is left intact;
+  may be wrapped in quotes and may have spaces, a tab or a newline before its
+  value. A value with no space after its `:` or `=` (`password:hunter2 more
+  words`) loses its token whatever follows it. After a space, newline or tab,
+  the token is lost when it holds a character other than a lowercase letter,
+  when it is 16 characters or more, or when it is followed by `,`, `;`, a
+  newline or a quote: `password: hunter2` and `db password: LEAK-HUNTER` keep
+  their word and lose the value. A quoted value (`"password": "two words"`,
+  `token = 'a b'`) loses everything between its quotes. A lowercase word
+  followed by more words is prose, so "a token: a gold coin on a table" is
+  left intact;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is

@@ -3,6 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value};
 
+mod keyed;
+
 const REDACTED: &str = "[redacted]";
 
 const ALLOWED_KEYS: &[&str] = &[
@@ -80,16 +82,8 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
-        r"(?i)((?:[a-z0-9_.-]*(?:secret|token|password|passwd|passphrase|authorization|api[_-]?key|private[_-]?key|access[_-]?key)|(?:^|[^a-z])(?:pwd|pass)))\s*[=:]\s*[A-Za-z0-9._~+/=-]{16,}",
-        "$1=[redacted]",
-    ),
-    (
         r"(?i)(\bauthorization[ \t]*:[ \t]*)[A-Za-z][A-Za-z0-9-]*[ \t]+[A-Za-z0-9._~+/=-]{8,}[^\n]*",
         "$1[redacted]",
-    ),
-    (
-        r#"(?i)((?:(?:^|[^a-z])(?:pwd|pass)|secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)["']?[ \t]*[=:][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;"'\n]+([,;"'\n]|$))"#,
-        "$1[redacted]$2",
     ),
     (
         r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|hf_|sk-|AKIA)[A-Za-z0-9_-]{8,}",
@@ -211,6 +205,9 @@ fn redact(text: &str) -> Option<String> {
     };
     for (pattern, replacement) in CREDENTIAL_PATTERNS.iter() {
         clean = pattern.replace_all(&clean, *replacement).into_owned();
+    }
+    if let Some(keyed) = keyed::redact_keyed_values(&clean) {
+        clean = keyed;
     }
     (clean != text).then_some(clean)
 }

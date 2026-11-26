@@ -388,3 +388,35 @@ fn words_that_only_contain_pass_are_left_intact() {
         assert_eq!(findings.dropped + findings.redacted, 0);
     }
 }
+
+#[test]
+fn secret_words_are_matched_through_folded_key_names() {
+    for (text, leaked) in [
+        ("p\u{0430}ssword=LEAKHUNTER2", "LEAKHUNTER2"),
+        (
+            "\u{ff50}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}=LEAKHUNTER2",
+            "LEAKHUNTER2",
+        ),
+        ("password\u{200b}=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("password:\nleakhunter", "leakhunter"),
+        ("pass_word: LEAKHUNTER2", "LEAKHUNTER2"),
+        ("pass-word=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("p.a.s.s=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("api key: LEAKHUNTER2", "LEAKHUNTER2"),
+        ("api.key=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("password:LEAKHUNTER2 trailing words", "LEAKHUNTER2"),
+    ] {
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text:?} leaked {leaked}");
+        assert_eq!(findings.dropped + findings.redacted, 1, "{text:?}");
+    }
+}
+
+#[test]
+fn a_word_that_only_ends_in_pass_is_not_a_secret_key() {
+    for text in ["my mypass note, nothing to hide", "bypass: the lock is open"] {
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert_eq!(findings.dropped + findings.redacted, 0);
+    }
+}
