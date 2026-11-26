@@ -1,14 +1,17 @@
 //! The annotation limits of the bank, end to end against a real directory.
 
+#[path = "support/entries.rs"]
+mod entries;
 mod support;
 
 use std::fs;
 use std::path::Path;
 
+use entries::new_entry;
 use imagebank_core::{
     AnnotationChange, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Slug,
 };
-use support::{bank, new_entry, owner, png, slug};
+use support::{bank, owner, png, slug};
 
 #[test]
 fn a_change_over_the_tag_cap_is_refused_and_writes_nothing() {

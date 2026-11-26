@@ -9,9 +9,11 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+rustix.workspace = true
 tempfile.workspace = true
 imagesize.workspace = true
 jiff.workspace = true
+libc.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

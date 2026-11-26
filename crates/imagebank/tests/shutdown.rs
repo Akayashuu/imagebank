@@ -24,8 +24,14 @@ fn wait_until_listening(socket: &Path) {
 fn upload_request() -> Vec<u8> {
     let boundary = "shutdown-boundary";
     let entry = r#"{"project":"enderbot","collection":"pets"}"#;
-    let mut image = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    image.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0, 0, 0, 0, 0, 1]);
+    let mut image = b"\x89PNG\r\n\x1a\n".to_vec();
+    image.extend_from_slice(&[0, 0, 0, 13]);
+    image.extend_from_slice(b"IHDR");
+    image.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]);
+    image.extend_from_slice(&[0; 4]);
+    image.extend_from_slice(&[0, 0, 0, 0]);
+    image.extend_from_slice(b"IEND");
+    image.extend_from_slice(&[0; 4]);
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"stop.png\"\r\nContent-Type: image/png\r\n\r\n"
     )

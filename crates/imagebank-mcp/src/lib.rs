@@ -6,11 +6,11 @@
 //!
 //! ```
 //! use imagebank_core::Bank;
-//! use imagebank_mcp::McpServer;
+//! use imagebank_mcp::{AllowedRoots, McpServer};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let directory = tempfile::tempdir()?;
-//! let mut server = McpServer::new(Bank::open(directory.path())?);
+//! let mut server = McpServer::new(Bank::open(directory.path())?, AllowedRoots::default());
 //! let input = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
 //! let mut output = Vec::new();
 //! server.run(&input[..], &mut output)?;
@@ -21,7 +21,11 @@
 
 mod call;
 mod catalogue;
+mod frame;
+mod roots;
 mod rpc;
+
+pub use roots::{AllowedRoots, RootError};
 
 use std::io::{self, BufRead, Write};
 
@@ -30,6 +34,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
+use crate::frame::{Frame, MAX_MESSAGE_BYTES, read_frame};
 use crate::rpc::{
     Answer, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError,
 };
@@ -56,6 +61,7 @@ pub enum McpError {
 #[derive(Debug)]
 pub struct McpServer {
     bank: Bank,
+    roots: AllowedRoots,
     client: Option<Actor>,
 }
 
@@ -89,9 +95,15 @@ fn encoding_error(error: serde_json::Error) -> McpError {
 
 impl McpServer {
     /// A session whose writes are journaled as `agent:unknown` until the client says its name.
+    ///
+    /// Local files are read only when `roots` admits them; the default admits none.
     #[must_use]
-    pub const fn new(bank: Bank) -> Self {
-        Self { bank, client: None }
+    pub const fn new(bank: Bank, roots: AllowedRoots) -> Self {
+        Self {
+            bank,
+            roots,
+            client: None,
+        }
     }
 
     /// Answers every message of `input` on `output` until the input ends.
@@ -100,23 +112,31 @@ impl McpServer {
     ///
     /// Returns [`McpError`] when reading, encoding or writing fails; a bad
     /// message is answered with a JSON-RPC error instead.
-    pub fn run(&mut self, input: impl BufRead, mut output: impl Write) -> Result<(), McpError> {
-        for line in input.lines() {
-            let line = line.map_err(McpError::Read)?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(mut reply) = self.handle(&line) {
+    pub fn run(&mut self, mut input: impl BufRead, mut output: impl Write) -> Result<(), McpError> {
+        let mut line = Vec::new();
+        loop {
+            let reply = match read_frame(&mut input, &mut line).map_err(McpError::Read)? {
+                Frame::End => return Ok(()),
+                Frame::Overlong => Some(Reply::answer(
+                    Value::Null,
+                    Err(RpcError::new(
+                        INVALID_REQUEST,
+                        format!("a message holds at most {MAX_MESSAGE_BYTES} bytes"),
+                    )),
+                )),
+                Frame::Message if line.trim_ascii().is_empty() => None,
+                Frame::Message => self.handle(&line),
+            };
+            if let Some(mut reply) = reply {
                 reply.write_to(&mut output)?;
                 writeln!(output).map_err(McpError::Write)?;
                 output.flush().map_err(McpError::Write)?;
             }
         }
-        Ok(())
     }
 
-    fn handle(&mut self, line: &str) -> Option<Reply> {
-        let request: Request = match serde_json::from_str::<Value>(line) {
+    fn handle(&mut self, line: &[u8]) -> Option<Reply> {
+        let request: Request = match serde_json::from_slice::<Value>(line) {
             Err(error) => {
                 return Some(Reply::answer(
                     Value::Null,
@@ -192,7 +212,7 @@ impl McpServer {
         let outcome = self
             .actor()
             .map_err(call::ToolError::from)
-            .and_then(|actor| call::call(&self.bank, &actor, name, arguments));
+            .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
         match outcome {
             Ok(answer) => answer,
             Err(error) => Answer::Json(call::failure(&error)),

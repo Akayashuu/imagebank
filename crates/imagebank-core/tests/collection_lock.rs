@@ -5,52 +5,15 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Generation, NewEntry, Origin, SHARED_LOCK_WAIT, Slug,
-};
+use imagebank_core::{BankError, SHARED_LOCK_WAIT};
 use tempfile::TempDir;
 
-#[cfg(test)]
-fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
-    bytes
-}
+#[path = "support/entries.rs"]
+mod entries;
+mod support;
 
-#[cfg(test)]
-fn slug(text: &str) -> Slug {
-    text.parse().unwrap()
-}
-
-#[cfg(test)]
-fn owner() -> Actor {
-    "owner".parse().unwrap()
-}
-
-#[cfg(test)]
-fn new_entry(name: &str) -> NewEntry {
-    NewEntry {
-        project: slug("enderbot"),
-        collection: slug("pets"),
-        name: name.parse().unwrap(),
-        origin: Origin::Uploaded,
-        source_path: None,
-        generation: Some(Generation {
-            prompt: Some(format!("a purple {name}")),
-            seed: Some(7),
-            ..Generation::by(slug("pixellab"))
-        }),
-        annotation: AnnotationChange::default(),
-    }
-}
-
-#[cfg(test)]
-fn bank() -> (TempDir, Bank) {
-    let directory = tempfile::tempdir().unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    (directory, bank)
-}
+use entries::new_entry;
+use support::{bank, owner, png};
 
 const WINDOW: Duration = Duration::from_secs(1);
 const RELEASE_LIMIT: Duration = Duration::from_secs(10);

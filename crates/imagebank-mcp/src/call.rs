@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
+use crate::roots::AllowedRoots;
 use crate::rpc::{Answer, ImageReply};
 
 const DEFAULT_PAGE: u32 = 100;
@@ -25,6 +26,8 @@ pub(crate) enum ToolError {
     Unexpected { key: String },
     #[error("`{name}` is not a tool of this server")]
     Unknown { name: String },
+    #[error("this server reads local files only from its allowed folders")]
+    Outside,
 }
 
 #[derive(Debug, Deserialize)]
@@ -101,10 +104,16 @@ struct ProjectView {
 }
 
 /// Runs one tool and returns its answer: JSON content, or content with a viewed image.
-pub(crate) fn call(bank: &Bank, actor: &Actor, name: &str, arguments: Value) -> Result<Answer, ToolError> {
+pub(crate) fn call(
+    bank: &Bank,
+    roots: &AllowedRoots,
+    actor: &Actor,
+    name: &str,
+    arguments: Value,
+) -> Result<Answer, ToolError> {
     match name {
         "bank_get" => get(bank, arguments),
-        _ => call_json(bank, actor, name, arguments)
+        _ => call_json(bank, roots, actor, name, arguments)
             .map(|content| Answer::Json(json!({"content": content, "isError": false}))),
     }
 }
@@ -124,7 +133,13 @@ fn get(bank: &Bank, arguments: Value) -> Result<Answer, ToolError> {
     }))
 }
 
-fn call_json(bank: &Bank, actor: &Actor, name: &str, arguments: Value) -> Result<Vec<Value>, ToolError> {
+fn call_json(
+    bank: &Bank,
+    roots: &AllowedRoots,
+    actor: &Actor,
+    name: &str,
+    arguments: Value,
+) -> Result<Vec<Value>, ToolError> {
     match name {
         "bank_projects" => {
             let extra: Map<String, Value> = parse(arguments)?;
@@ -144,7 +159,7 @@ fn call_json(bank: &Bank, actor: &Actor, name: &str, arguments: Value) -> Result
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let bytes = Bank::read_image_file(&args.path)?;
+            let bytes = Bank::read_image_file(&roots.admit(&args.path)?)?;
             let entry = new_entry(args)?;
             Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
         }
@@ -173,7 +188,8 @@ fn call_json(bank: &Bank, actor: &Actor, name: &str, arguments: Value) -> Result
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            Ok(vec![text(&bank.import(&args.path, &options, actor)?)])
+            let directory = roots.admit(&args.path)?;
+            Ok(vec![text(&bank.import(&directory, &options, actor)?)])
         }
         _unknown => Err(ToolError::Unknown {
             name: name.to_owned(),

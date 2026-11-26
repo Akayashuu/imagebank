@@ -24,10 +24,12 @@ mod catalog;
 mod entry;
 mod error;
 mod export;
+mod file;
 mod image;
 mod import;
 mod listing;
 mod name;
+mod private_file;
 mod report;
 
 pub use annotation::{
@@ -38,7 +40,9 @@ pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
 pub use error::{BankError, FileAction, InvalidInput, Missing};
 pub use export::ExportReport;
-pub use image::{ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, UnsupportedImage};
+pub use image::{
+    ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, StructureFault, UnsupportedImage,
+};
 pub use import::{ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
     CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,

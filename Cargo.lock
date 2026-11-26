@@ -526,7 +526,9 @@ version = "0.1.0"
 dependencies = [
  "imagesize",
  "jiff",
+ "libc",
  "rusqlite",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

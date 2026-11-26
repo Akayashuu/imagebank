@@ -19,8 +19,9 @@ The directory is created with mode `0700` on first use.
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
   sniffed format. Two adds of the same bytes write one file.
-- A write goes to `<hash>.<ext>.tmp` in the final directory, is synced, then
-  renamed. A crash leaves at worst a `.tmp` file, never a truncated blob.
+- A write goes to a temporary file `.tmpXXXXXX` (six random characters after
+  `.tmp`) in the shard directory `blobs/ab/`, is synced, then renamed to
+  `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a truncated blob.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - An add writes its blob before its catalog row. When the row write fails (a
@@ -29,9 +30,17 @@ The directory is created with mode `0700` on first use.
   bytes may have just committed a row for that same file. `gc` removes the
   orphan once its modification time is older than `GARBAGE_MIN_AGE` (one
   hour) and no row refers to it.
-- One image is at most 32 MiB. The format and the size come from the file
-  header only; anything that is not PNG, WebP, GIF or JPEG is refused, and so
-  is an image with a zero width or a zero height (415 `unsupported_image`).
+- One image is at most 32 MiB. The format and the size come from the header,
+  and the container structure is walked to its end: a PNG chunk, JPEG segment,
+  GIF block or WebP RIFF size that does not add up, a file cut short, or bytes
+  after the end marker is refused, as is anything that is not PNG, WebP, GIF or
+  JPEG, and an image with a zero width or a zero height (415 `unsupported_image`).
+  PNG chunk checksums are not verified.
+  A file the bank reads must be a regular file: a device, a pipe or a folder
+  is refused, and a file over the limit is refused without being read whole.
+- The index (`imagebank.db`, with its `-wal` and `-shm` files) and `gc.lock`
+  are created mode 0600, and a wider file found on open is tightened to 0600.
+  The data directory's own mode is left as it is.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
@@ -58,7 +67,11 @@ The directory is created with mode `0700` on first use.
 `imagebank export` writes a collection into an empty target directory. The
 files go first into a staging folder `.imagebank-export-*` beside the target,
 which is renamed to the target only once complete. A failed export removes
-the staging folder and leaves no target behind. The staging folder is
+the staging folder and leaves no target behind. Each image is written under
+`sources/` at the path its name gives, `:` making sub-folders. Two names that
+would give one file get a counter (`_2`), and a file name longer than 255
+bytes is shortened at a character boundary; the manifest's `source` field
+records the path each entry got. The staging folder is
 created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
