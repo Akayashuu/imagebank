@@ -199,7 +199,7 @@ impl McpServer {
         self.client = params
             .and_then(|params| params.client_info)
             .and_then(|client| Slug::normalize(&client.name).ok())
-            .and_then(|name| format!("agent:{name}").parse().ok());
+            .and_then(|name| format!("agent:declared:{name}").parse().ok());
         json!({
             "protocolVersion": version,
             "capabilities": {"tools": {}},

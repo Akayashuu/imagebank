@@ -113,7 +113,7 @@ fn an_agent_adds_looks_at_and_reviews_an_image() {
         .iter()
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
-    assert_eq!(actors, ["agent:claude-code"; 3]);
+    assert_eq!(actors, ["agent:declared:claude-code"; 3]);
     assert_eq!(text_of(projects)[0]["collections"][0]["entries"], 1);
 }
 
