@@ -43,9 +43,7 @@ pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ENTRIES_PATH: &str = "/v1/entries";
-/// Writes that may hold a body at once; the rest wait without reading their body.
 const MAX_WRITES: usize = 4;
-/// How long a write waits for one of the `MAX_WRITES` slots before it answers 503 busy.
 const WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
 const STREAM_CHUNK: usize = 64 * 1024;
 const ACTOR_HEADER: &str = "x-imagebank-actor";

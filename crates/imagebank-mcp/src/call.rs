@@ -15,7 +15,6 @@ use crate::rpc::{Answer, ImageReply};
 const DEFAULT_PAGE: u32 = 100;
 const DEFAULT_GENERATOR: &str = "pixellab";
 
-/// Why a tool call failed; the agent reads it as the tool's answer.
 #[derive(Debug, Error)]
 pub(crate) enum ToolError {
     #[error(transparent)]
@@ -103,7 +102,6 @@ struct ProjectView {
     collections: Vec<CollectionSummary>,
 }
 
-/// Runs one tool and returns its answer: JSON content, or content with a viewed image.
 pub(crate) fn call(
     bank: &Bank,
     roots: &AllowedRoots,
@@ -197,7 +195,6 @@ fn call_json(
     }
 }
 
-/// The content of a failed call, flagged so the agent sees it failed.
 pub(crate) fn failure(error: &ToolError) -> Value {
     json!({
         "content": [{"type": "text", "text": Report(error).to_string()}],
