@@ -38,7 +38,7 @@ erDiagram
         text image_hash FK
         text name "unique in its collection, defaults to the file stem"
         text origin "captured, uploaded, imported"
-        text source_path "relative to the imported folder, if known"
+        text source_path "file name or relative path, never absolute"
         int created_at
     }
     GENERATION {
@@ -80,6 +80,22 @@ An **image** is bytes: the same PNG is one image wherever it appears. An
 can be the kept candidate of one batch and the source of an edit in another;
 each placement has its own generation record and its own verdict. Deleting
 an entry never deletes the image while another entry points to it.
+
+## Source path
+
+`source_path` records where an entry's file came from, and it is never an
+absolute path of the machine. Each door writes its own form:
+
+- CLI `add`: the path as typed when it is relative, otherwise the file name.
+- MCP `bank_add`: the path relative to the allowed folder that admits it, so
+  `sub/casino_a.png` for a file under `sub/` of the root. A file outside
+  every root is refused before it is read.
+- HTTP upload: the `source_path` the client sends, kept when relative and
+  reduced to its file name when absolute.
+- Import: the path relative to the imported folder.
+
+A path outside the root (or an absolute path reduced to its file name) shows
+only its file name, so two different files can show the same `source_path`.
 
 ## Names
 

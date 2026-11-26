@@ -1,9 +1,28 @@
 //! The command line run as a process: the exit code a failed command leaves.
 
+use std::fs;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
+use serde_json::Value;
 use tempfile::TempDir;
+
+#[cfg(test)]
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
 
 #[cfg(test)]
 fn imagebank(data: &TempDir, arguments: &[&str]) -> Output {
@@ -93,4 +112,26 @@ fn a_search_page_over_the_maximum_exits_65() {
         imagebank(&data, &["search", "--limit", "501"]).status.code(),
         Some(65)
     );
+}
+
+#[test]
+fn an_added_absolute_path_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let output = imagebank(
+        &data,
+        &[
+            "--json",
+            "add",
+            image.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
 }

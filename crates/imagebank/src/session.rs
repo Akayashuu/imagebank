@@ -87,11 +87,19 @@ impl<Sink: Write> Session<Sink> {
             collection: args.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: Some(args.file.display().to_string()),
+            source_path: Some(source_label(&args.file)),
             generation: generation(args.generation)?,
             annotation: annotation_change(args.annotation),
         };
         self.output.show(&self.bank.add(&bytes, &entry, &self.actor)?)
+    }
+}
+
+fn source_label(path: &Path) -> String {
+    if path.is_absolute() {
+        file_name_of(path)
+    } else {
+        path.display().to_string()
     }
 }
 

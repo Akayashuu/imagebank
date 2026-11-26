@@ -156,8 +156,9 @@ fn call_json(
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let bytes = Bank::read_image_file(&roots.admit(&args.path)?)?;
-            let entry = new_entry(args)?;
+            let resolved = roots.admit(&args.path)?;
+            let bytes = Bank::read_image_file(&resolved)?;
+            let entry = new_entry(args, &roots.relative(&resolved))?;
             Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
         }
         "bank_annotate" => {
@@ -227,7 +228,7 @@ fn search_query(args: SearchArgs) -> SearchQuery {
     }
 }
 
-fn new_entry(args: AddArgs) -> Result<NewEntry, BankError> {
+fn new_entry(args: AddArgs, source: &Path) -> Result<NewEntry, BankError> {
     let name = match args.name {
         Some(name) => name,
         None => NewEntry::name_from_file(&file_name_of(&args.path))?,
@@ -237,7 +238,7 @@ fn new_entry(args: AddArgs) -> Result<NewEntry, BankError> {
         collection: args.collection,
         name,
         origin: Origin::Uploaded,
-        source_path: Some(args.path.display().to_string()),
+        source_path: Some(source.display().to_string()),
         generation: args.generation,
         annotation: args.annotation,
     })

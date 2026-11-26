@@ -171,3 +171,12 @@ async fn an_io_failure_in_the_bank_answers_without_a_path() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
     assert!(!body.to_string().contains(&*directory.path().to_string_lossy()));
 }
+
+#[tokio::test]
+async fn an_upload_names_its_source_by_file_name_not_by_an_absolute_path() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets", "source_path": "/srv/private/photo.png"});
+    let (_, body) = json_of(&app, upload(&png(12), "photo.png", &entry)).await;
+    assert!(!body.to_string().contains("/srv/private"));
+    assert!(body.to_string().contains("\"photo.png\""));
+}
