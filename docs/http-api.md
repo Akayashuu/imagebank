@@ -22,7 +22,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
-| 408 | `stalled`, or no JSON body | a body fell below 16 KiB per second after its 5 second grace (`stalled`), or a request ran past its 60 second limit (no JSON body); nothing is stored |
+| 408 | `stalled`, or no JSON body | a body delivered under 80 KiB in a 5 second window after its 5 second grace (`stalled`), or a request ran past its 60 second limit (no JSON body); nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
@@ -64,16 +64,28 @@ plateau is not explained. glibc arena retention is the likely cause, which is no
 verified. Resident memory is therefore not bounded by the 128 MiB budget, and no
 bound beyond these measurements is claimed.
 
-A request body must average at least 16 KiB per second (the minimum rate) after
-a 5 second grace period. A body that falls below that rate is cut off, and the
-request answers 408 with a `stalled` JSON body where the server can still reply.
-A body that sends no chunk for 2 seconds (`BODY_STALL_TIMEOUT`) is cut off the
-same way, at once, and its share of the budget is released with it, so a stalled
-upload cannot hold the budget for longer than that.
+A request body must deliver at least 16 KiB per second (the minimum rate),
+measured over a sliding window of 5 whole seconds. From the end of a 5 second
+grace period, at each whole second, the body must have delivered at least 80 KiB
+in the five seconds before that check. Bytes received earlier than that window
+do not count, so a burst of data cannot carry a trickle through afterwards. A
+body that misses a check is cut off, and the request answers 408 with a
+`stalled` JSON body where the server can still reply. A body that sends no chunk
+for 2 seconds (`BODY_STALL_TIMEOUT`) is cut off the same way, at once. A cut body
+releases its share of the budget at once.
+
+The worst case for a body that sends a burst and then trickles is set by the
+window: a burst in the fifth second of a request is counted by the checks up to
+the tenth second, so the body is cut no later than the tenth second. A body that
+keeps exactly the minimum rate is not cut by the window, and it holds its share
+of the budget until the 60 second limit below. 256 such connections together
+upload about 4 MiB per second and hold the whole 128 MiB budget for as long as
+they keep that rate. The window removes burst credit, not the sustained-rate
+residual, which is not closed by this rule.
 Every request has a 60 second limit, the write slot wait included, and a request
 that runs past it answers 408 without a JSON body. The 60 second limit is the
 binding bound for a large body: the largest accepted body, 40 MiB, must arrive at
-an average of about 700 KiB per second to finish inside it, well above the
+an average of about 683 KiB per second to finish inside it, well above the
 minimum rate. An upload that does not arrive
 in time answers 408 the same way, before its write starts, so nothing is
 stored. An upload that reaches the bank is always answered with its real

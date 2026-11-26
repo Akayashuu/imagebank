@@ -1,4 +1,5 @@
-use std::cmp::min;
+use std::cmp::{max, min};
+use std::collections::VecDeque;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -129,6 +130,8 @@ async fn quiet_for(activity: Activity, limit: Duration) {
 
 pub(crate) const BODY_FLOOR_BYTES_PER_SECOND: u64 = 16 * 1024;
 pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
+pub(crate) const BODY_WINDOW_SECONDS: u64 = 5;
+pub(crate) const BODY_WINDOW_MIN_BYTES: u64 = BODY_FLOOR_BYTES_PER_SECOND * BODY_WINDOW_SECONDS;
 /// How long a request body may go without a chunk before it is cut with 408, which frees its budget at once.
 pub(crate) const BODY_STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -169,7 +172,8 @@ struct Pacing<S> {
     chunks: S,
     started: Instant,
     ends: Instant,
-    received: u64,
+    arrivals: VecDeque<(u64, u64)>,
+    quiet_since: Option<Instant>,
     bodies: BodyBudget,
     charged: Option<OwnedSemaphorePermit>,
 }
@@ -187,50 +191,85 @@ where
         chunks,
         started,
         ends,
-        received: 0,
+        arrivals: VecDeque::new(),
+        quiet_since: None,
         bodies,
         charged: None,
     };
     stream::unfold(pacing, next_paced)
 }
 
+impl<S> Pacing<S> {
+    fn second_of(&self, now: Instant) -> u64 {
+        now.saturating_duration_since(self.started).as_secs()
+    }
+
+    fn next_check(&self, now: Instant) -> (u64, Instant) {
+        let check = max(BODY_GRACE.as_secs(), self.second_of(now).saturating_add(1));
+        let due = self
+            .started
+            .checked_add(Duration::from_secs(check))
+            .unwrap_or(self.ends);
+        (check, due)
+    }
+
+    fn window_holds(&mut self, check: u64) -> bool {
+        let oldest = check.saturating_sub(BODY_WINDOW_SECONDS);
+        while self.arrivals.front().is_some_and(|&(second, _)| second < oldest) {
+            self.arrivals.pop_front();
+        }
+        let delivered = self
+            .arrivals
+            .iter()
+            .filter(|&&(second, _)| second < check)
+            .fold(0_u64, |total, &(_, bytes)| total.saturating_add(bytes));
+        delivered >= BODY_WINDOW_MIN_BYTES
+    }
+
+    fn record(&mut self, bytes: usize, now: Instant) {
+        let second = self.second_of(now);
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        match self.arrivals.back_mut() {
+            Some((last, total)) if *last == second => *total = total.saturating_add(bytes),
+            _ => self.arrivals.push_back((second, bytes)),
+        }
+    }
+}
+
 async fn next_paced<S>(mut pacing: Pacing<S>) -> Option<(Result<Bytes, axum::Error>, Pacing<S>)>
 where
     S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 {
-    let due = min(
-        floor_due(pacing.started, pacing.received, pacing.ends),
-        pacing.ends,
-    );
-    let next_due = Instant::now()
-        .checked_add(BODY_STALL_TIMEOUT)
-        .map_or(due, |stall_due| min(stall_due, due));
-    match timeout_at(next_due.into(), pacing.chunks.next()).await {
-        Ok(Some(Ok(chunk))) => match pacing.bodies.charge(chunk.len()) {
-            Ok(permit) => {
-                pacing.received = pacing
-                    .received
-                    .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-                match pacing.charged.as_mut() {
-                    Some(held) => held.merge(permit),
-                    None => pacing.charged = Some(permit),
-                }
-                Some((Ok(chunk), pacing))
+    loop {
+        let quiet_since = *pacing.quiet_since.get_or_insert_with(Instant::now);
+        let stall_due = quiet_since.checked_add(BODY_STALL_TIMEOUT).unwrap_or(pacing.ends);
+        let (check, check_due) = pacing.next_check(Instant::now());
+        let due = min(min(stall_due, check_due), pacing.ends);
+        match timeout_at(due.into(), pacing.chunks.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                pacing.quiet_since = None;
+                return match pacing.bodies.charge(chunk.len()) {
+                    Ok(permit) => {
+                        pacing.record(chunk.len(), Instant::now());
+                        match pacing.charged.as_mut() {
+                            Some(held) => held.merge(permit),
+                            None => pacing.charged = Some(permit),
+                        }
+                        Some((Ok(chunk), pacing))
+                    }
+                    Err(exceeded) => Some((Err(axum::Error::new(exceeded)), pacing)),
+                };
             }
-            Err(exceeded) => Some((Err(axum::Error::new(exceeded)), pacing)),
-        },
-        Ok(Some(Err(error))) => Some((Err(error), pacing)),
-        Ok(None) => None,
-        Err(_elapsed) => Some((Err(too_slow()), pacing)),
+            Ok(Some(Err(error))) => return Some((Err(error), pacing)),
+            Ok(None) => return None,
+            Err(_elapsed) => {
+                let is_window_check = check_due < stall_due && check_due < pacing.ends;
+                if !is_window_check || !pacing.window_holds(check) {
+                    return Some((Err(too_slow()), pacing));
+                }
+            }
+        }
     }
-}
-
-fn floor_due(started: Instant, received: u64, ends: Instant) -> Instant {
-    let owed_millis = received.saturating_mul(1000) / BODY_FLOOR_BYTES_PER_SECOND;
-    started
-        .checked_add(BODY_GRACE)
-        .and_then(|grace_over| grace_over.checked_add(Duration::from_millis(owed_millis)))
-        .unwrap_or(ends)
 }
 
 fn too_slow() -> axum::Error {
