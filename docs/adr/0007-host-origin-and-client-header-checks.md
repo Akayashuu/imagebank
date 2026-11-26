@@ -10,15 +10,20 @@ has no authentication. A web page open in the owner's browser can still reach
 page can resolve its own host to `127.0.0.1` so the browser treats the answers
 as same-origin. Either lets a page write to the bank or read it.
 
+Amended by [ADR 0008](0008-owner-only-unix-socket.md): the server listens on a
+Unix socket, so the `Host` header must be `localhost` with no port, and an
+`Origin` header must be `http://localhost`. The rules below are otherwise
+unchanged.
+
 ## Decision
 
 Every request passes a guard before its route runs:
 
-- the `Host` header must be a loopback name with the server's port, else 421;
+- the `Host` header must be `localhost`, else 421;
   more than one `Host` header answers 400 (RFC 9112 section 3.2), and an
   absolute-form request URI must name an allowed authority, else 421
   `misdirected`;
-- an `Origin` header, when present, must be a loopback origin, else 403
+- an `Origin` header, when present, must be `http://localhost`, else 403
   `forbidden_origin`;
 - a `Sec-Fetch-Site` header of `cross-site` or `same-site` answers 403
   `cross_site`; `same-origin` and `none` pass. Browsers send it on every
