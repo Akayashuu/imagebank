@@ -76,7 +76,8 @@ fn migrate_steps(connection: &mut Connection) -> Result<(), BankError> {
     let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     for (version, step) in pending(current) {
         if step.runs_on(current) {
-            step.apply(&transaction)?;
+            step.apply(&transaction)
+                .map_err(|error| error.in_migration(version))?;
         }
         transaction.pragma_update(None, "user_version", version)?;
     }

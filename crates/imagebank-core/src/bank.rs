@@ -87,7 +87,7 @@ impl Bank {
     /// # Errors
     ///
     /// Returns [`BankError::Io`] when the directory cannot be created and
-    /// [`BankError::Database`] when the index cannot be opened or migrated.
+    /// [`BankError::Database`] when the index cannot be opened, or [`BankError::Migration`] when a migration fails.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, BankError> {
         let root = root.into();
         let blob_root = root.join(BLOB_DIR);

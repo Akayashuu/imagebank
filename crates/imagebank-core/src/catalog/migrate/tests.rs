@@ -111,3 +111,16 @@ fn the_sql_rebuild_keys_each_name_as_the_rust_rule_does() {
         .unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn a_failed_migration_names_its_step_and_nothing_else() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut connection = Connection::open(directory.path().join("index.sqlite")).unwrap();
+    register_functions(&connection).unwrap();
+    connection.pragma_update(None, "foreign_keys", false).unwrap();
+    connection.execute_batch(INIT).unwrap();
+    connection.execute_batch("DROP TABLE annotation;").unwrap();
+    connection.pragma_update(None, "user_version", 5).unwrap();
+    let message = migrate(&mut connection).unwrap_err().to_string();
+    assert_eq!(message, "migration 6 failed to run a statement");
+}
