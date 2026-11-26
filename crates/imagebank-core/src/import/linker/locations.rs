@@ -6,7 +6,6 @@ use crate::import::secrets::is_allowed_key;
 
 pub(super) const MAX_JOB_DEPTH: usize = 16;
 pub(super) const MAX_LOCATION_NODES: usize = 1 << 20;
-pub(super) const MAX_LOCATION_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub(in crate::import) enum LocationBudget {
@@ -14,10 +13,6 @@ pub(in crate::import) enum LocationBudget {
         "the manifest has more than {MAX_LOCATION_NODES} objects and arrays, the most the importer keeps locations for"
     )]
     Nodes,
-    #[error(
-        "the manifest has more than {MAX_LOCATION_BYTES} bytes of keys on its objects and arrays, the most the importer keeps locations for"
-    )]
-    Bytes,
 }
 
 #[derive(Debug)]
@@ -37,7 +32,6 @@ pub(super) struct Locations {
     pub(super) nodes: Vec<Node>,
     pub(super) jobs: Vec<usize>,
     pub(super) cuts: Vec<usize>,
-    key_bytes: usize,
 }
 
 impl Locations {
@@ -96,12 +90,6 @@ impl Locations {
     fn push(&mut self, parent: Option<usize>, step: Step) -> Result<usize, LocationBudget> {
         if self.nodes.len() >= MAX_LOCATION_NODES {
             return Err(LocationBudget::Nodes);
-        }
-        if let Step::Key(key) = &step {
-            self.key_bytes = self.key_bytes.saturating_add(key.len());
-            if self.key_bytes > MAX_LOCATION_BYTES {
-                return Err(LocationBudget::Bytes);
-            }
         }
         self.nodes.push(Node { parent, step });
         Ok(self.nodes.len().saturating_sub(1))

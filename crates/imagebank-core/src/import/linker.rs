@@ -34,6 +34,8 @@ pub(super) enum ManifestError {
     Index(#[from] IndexOverflow),
     #[error(transparent)]
     Budget(#[from] LocationBudget),
+    #[error("the manifest is larger than {MAX_MANIFEST_BYTES} bytes, the most the importer reads")]
+    TooLarge,
 }
 
 #[derive(Debug)]
@@ -69,6 +71,9 @@ impl Manifest {
     }
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
+            return Err(ManifestError::TooLarge);
+        }
         let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
         if !document.is_object() {
             return Err(ManifestError::NotAnObject);
@@ -427,13 +432,12 @@ mod tests {
     }
 
     #[test]
-    fn a_deep_manifest_with_large_keys_is_refused_by_the_key_byte_budget() {
-        let key = "k".repeat(1 << 20);
-        let text = format!("{}{}{}", format!("{{\"{key}\":").repeat(17), "{}", "}".repeat(17));
-        assert!(matches!(
-            Manifest::parse(&text),
-            Err(ManifestError::Budget(LocationBudget::Bytes))
-        ));
+    fn a_manifest_text_past_the_byte_cap_is_refused_by_parse() {
+        let text = format!(
+            "{{}}{}",
+            " ".repeat(usize::try_from(MAX_MANIFEST_BYTES).unwrap_or(usize::MAX) + 1)
+        );
+        assert!(matches!(Manifest::parse(&text), Err(ManifestError::TooLarge)));
     }
 }
 

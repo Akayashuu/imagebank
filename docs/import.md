@@ -139,10 +139,9 @@ as `?` in such a pointer, so no key name that is not allowed reaches the report.
 Each job keeps only its own key or position and a link to its parent, so the
 memory held for the jobs grows with the manifest, not with its depth times its
 key lengths. The locations are budgeted: a manifest may hold at most 1048576
-objects and arrays, and the keys those locations store may total at most
-16777216 bytes. A manifest past either budget is refused whole, with its path
-and the reason, and the images of the batch are still imported without its
-jobs.
+objects and arrays. A manifest past this budget, or a text of more than 16 MiB
+(16777216 bytes) given to the parser, is refused whole, with its path and the
+reason, and the images of the batch are still imported without its jobs.
 
 From the matched job it fills the generation columns with the first field
 present among:
