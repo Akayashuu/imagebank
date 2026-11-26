@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use imagebank_core::Bank;
 use imagebank_server::make_private;
@@ -10,6 +11,8 @@ use tracing_subscriber::EnvFilter;
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::failure::Failure;
+
+const BLOCKING_SHUTDOWN_BOUND: Duration = Duration::from_secs(15);
 
 /// What stopped the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +68,7 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         .enable_all()
         .build()
         .map_err(Failure::Runtime)?;
-    runtime.block_on(async {
+    let outcome = runtime.block_on(async {
         let shutdown = Shutdown::install().map_err(Failure::Runtime)?;
         if socket.parent() == Some(bank.root()) && make_private(bank.root())? {
             tracing::info!(data = %bank.root().display(), "set the bank directory to owner-only (0700)");
@@ -75,5 +78,7 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         imagebank_server::serve(listener, bank, shutdown.wait())
             .await
             .map_err(Failure::Serve)
-    })
+    });
+    runtime.shutdown_timeout(BLOCKING_SHUTDOWN_BOUND);
+    outcome
 }

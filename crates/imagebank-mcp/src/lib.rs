@@ -35,7 +35,9 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::frame::{Frame, MAX_MESSAGE_BYTES, read_frame};
-use crate::rpc::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError};
+use crate::rpc::{
+    Answer, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError,
+};
 
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const PROTOCOL_VERSIONS: [&str; 3] = [LATEST_PROTOCOL, "2025-03-26", "2024-11-05"];
@@ -83,6 +85,14 @@ struct CallParams {
     arguments: Value,
 }
 
+fn encoding_error(error: serde_json::Error) -> McpError {
+    if error.is_io() {
+        McpError::Write(io::Error::from(error))
+    } else {
+        McpError::Encode(error)
+    }
+}
+
 impl McpServer {
     /// A session whose writes are journaled as `agent:unknown` until the client says its name.
     ///
@@ -117,9 +127,9 @@ impl McpServer {
                 Frame::Message if line.trim_ascii().is_empty() => None,
                 Frame::Message => self.handle(&line),
             };
-            if let Some(reply) = reply {
-                let text = serde_json::to_string(&reply).map_err(McpError::Encode)?;
-                writeln!(output, "{text}").map_err(McpError::Write)?;
+            if let Some(mut reply) = reply {
+                reply.write_to(&mut output)?;
+                writeln!(output).map_err(McpError::Write)?;
                 output.flush().map_err(McpError::Write)?;
             }
         }
@@ -159,11 +169,11 @@ impl McpServer {
         Some(Reply::answer(id, self.dispatch(&request.method, request.params)))
     }
 
-    fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+    fn dispatch(&mut self, method: &str, params: Value) -> Result<Answer, RpcError> {
         match method {
-            "initialize" => Ok(self.initialize(params)),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(catalogue::tools()),
+            "initialize" => Ok(Answer::Json(self.initialize(params))),
+            "ping" => Ok(Answer::Json(json!({}))),
+            "tools/list" => Ok(Answer::Json(catalogue::tools())),
             "tools/call" => {
                 let call: CallParams = serde_json::from_value(params)
                     .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
@@ -198,14 +208,14 @@ impl McpServer {
         })
     }
 
-    fn call_tool(&self, name: &str, arguments: Value) -> Value {
+    fn call_tool(&self, name: &str, arguments: Value) -> Answer {
         let outcome = self
             .actor()
             .map_err(call::ToolError::from)
             .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
         match outcome {
-            Ok(content) => json!({"content": content, "isError": false}),
-            Err(error) => call::failure(&error),
+            Ok(answer) => answer,
+            Err(error) => Answer::Json(call::failure(&error)),
         }
     }
 

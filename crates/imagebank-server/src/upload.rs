@@ -1,3 +1,4 @@
+use axum::body::Bytes;
 use axum::extract::Multipart;
 use imagebank_core::{AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug};
 use serde::Deserialize;
@@ -18,7 +19,7 @@ struct EntryForm {
 
 #[derive(Debug)]
 pub(crate) struct Upload {
-    pub(crate) bytes: Vec<u8>,
+    pub(crate) bytes: Bytes,
     pub(crate) entry: NewEntry,
 }
 
@@ -30,7 +31,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
         match part.as_deref() {
             Some("image") => {
                 let file_name = field.file_name().map(str::to_owned);
-                image = Some((field.bytes().await?.to_vec(), file_name));
+                image = Some((field.bytes().await?, file_name));
             }
             Some("entry") => {
                 let text = field.text().await?;
