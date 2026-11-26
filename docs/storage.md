@@ -144,6 +144,13 @@ Every door opens its own connection per call. Any number of processes can
 read; writers queue on the SQLite lock for up to five seconds, after which
 the call fails with a `busy` error the caller may retry.
 
+A walk with `after` is not a snapshot. Entries added during the walk sort ahead
+of the cursor, so they are not returned. An entry whose `created_at` sorts
+behind a cursor the walk has already passed is not returned either, which only
+happens when the system clock steps back, since every entry takes the current
+time when it is added. A walk never returns an entry twice, because the cursor
+compares `(created_at, id)` strictly.
+
 The server runs its blocking work, which is every catalog read and write, on at
 most 32 threads (`MAX_BLOCKING_THREADS` in `crates/imagebank/src/serve.rs`).
 This is separate from the cap of 256 connections served at once
