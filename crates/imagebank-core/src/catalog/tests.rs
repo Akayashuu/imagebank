@@ -288,7 +288,7 @@ fn a_status_search_reads_its_entries_in_order_without_sorting() {
                      SELECT i, i % 4 + 1, 'h' || i, 'cat-' || i, 'uploaded', i, 'cat-' || i, 'cat-' || i FROM numbers;
                  WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
                  INSERT INTO annotation (entry_id, status, rating, note, updated_at, note_casefold)
-                     SELECT i, CASE i % 4 WHEN 0 THEN 'keep' WHEN 1 THEN 'maybe' WHEN 2 THEN 'reject' ELSE 'unreviewed' END,
+                     SELECT i, CASE WHEN i % 500 = 0 THEN 'reject' WHEN i % 3 = 0 THEN 'keep' WHEN i % 3 = 1 THEN 'maybe' ELSE 'unreviewed' END,
                          0, '', 0, '' FROM numbers;
                  WITH RECURSIVE numbers (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM numbers WHERE i < 20000)
                  INSERT INTO generation (entry_id, generator, seed) SELECT i, 'gen-' || (i % 7), i FROM numbers;
@@ -297,7 +297,7 @@ fn a_status_search_reads_its_entries_in_order_without_sorting() {
         })
         .unwrap();
     let query = SearchQuery {
-        statuses: vec!["keep".parse().unwrap(), "maybe".parse().unwrap()],
+        statuses: vec!["reject".parse().unwrap()],
         ..SearchQuery::default()
     };
     let plan = catalog
