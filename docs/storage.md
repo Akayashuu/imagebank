@@ -69,7 +69,8 @@ umask applies), not `0700`: only the exported folder is private.
 
 The entries are read in one ordered query, not page by page: the export keeps
 the newest-first order of the listing and needs no `OFFSET`, whose cost grew
-with each page.
+with each page. Measured on 100,000 entries (release build, three runs each): a
+full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
 
 ## SQLite
 
@@ -89,6 +90,11 @@ with each page.
 - The text search folds case with Unicode lowercasing: each connection
   registers a `casefold` SQL function, so `CAFÉ` matches `café`. SQLite's
   own `LIKE` folds ASCII only.
+- The text search is a `LIKE` scan over the names, prompts, negatives and notes,
+  not an index. On 100,000 entries a search that matches nothing takes about
+  0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
+  migration 0002 and 0.063 s after. If the bank grows well past that, the path
+  is an FTS5 table kept in step with those four columns; it is not built.
 
 ## Concurrency
 
