@@ -14,7 +14,7 @@ use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
-use crate::lock::{LockAnchor, lock_exclusive, lock_shared_within};
+use crate::lock::{LockAnchor, lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
 use crate::private_file::refused;
 use rustix::process::geteuid;
@@ -31,6 +31,8 @@ pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
 /// The longest an add waits for a running `gc`, kept under the HTTP request timeout.
 pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(10);
+/// The longest a `gc` or a removal waits for the bank's other writers to finish.
+pub const EXCLUSIVE_LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
@@ -177,7 +179,7 @@ impl Bank {
         if written.is_empty() {
             return Vec::new();
         }
-        let Ok(_sweeping) = lock_exclusive(&self.anchor) else {
+        let Ok(_sweeping) = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT) else {
             return written.iter().map(|info| info.hash.clone()).collect();
         };
         written
@@ -362,7 +364,7 @@ impl Bank {
     ///
     /// Returns [`BankError::Io`] when a file cannot be listed or removed.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
-        let _sweeping = lock_exclusive(&self.anchor)?;
+        let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
     }

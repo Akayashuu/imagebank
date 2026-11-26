@@ -70,8 +70,9 @@ The directory is created with mode `0700` on first use.
   a symlink, is neither followed nor removed.
 - A file `gc.lock` in the data directory, created when the bank opens,
   serialises collection against writes. The bank pins that file when it opens; if it is later replaced, each add and `gc` refuses with a `Replaced` refusal instead of locking a file no other writer shares. Each add, and each chunk of an import,
-  holds a shared lock from the blob write until its catalog rows are committed. `gc` holds the exclusive
-  lock for its whole run, including the read of the referenced hashes, so an
+  holds a shared lock from the blob write until its catalog rows are committed. `gc` waits up to 10 seconds
+  for the exclusive lock and fails with a held error if it does not get it. It
+  then keeps the lock for its whole run, including the read of the referenced hashes, so an
   add in flight is never swept and a blob written by an add is never removed
   before its row exists. The lock is an advisory `flock`, released when the
   process ends.

@@ -57,10 +57,22 @@ impl LockAnchor {
 }
 
 pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
+    acquire(anchor, wait, fs::File::try_lock_shared)
+}
+
+pub(crate) fn lock_exclusive_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
+    acquire(anchor, wait, fs::File::try_lock)
+}
+
+fn acquire(
+    anchor: &LockAnchor,
+    wait: Duration,
+    attempt: fn(&fs::File) -> Result<(), TryLockError>,
+) -> Result<fs::File, BankError> {
     let file = anchor.open()?;
     let started = Instant::now();
     loop {
-        match file.try_lock_shared() {
+        match attempt(&file) {
             Ok(()) => {
                 anchor.ensure_same(&file)?;
                 return Ok(file);
@@ -76,12 +88,4 @@ pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<
             }
         }
     }
-}
-
-pub(crate) fn lock_exclusive(anchor: &LockAnchor) -> Result<fs::File, BankError> {
-    let file = anchor.open()?;
-    file.lock()
-        .map_err(BankError::io(FileAction::Lock, &anchor.path))?;
-    anchor.ensure_same(&file)?;
-    Ok(file)
 }

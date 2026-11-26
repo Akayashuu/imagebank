@@ -37,7 +37,7 @@ mod report;
 pub use annotation::{
     Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Rating, Status,
 };
-pub use bank::{Bank, SHARED_LOCK_WAIT};
+pub use bank::{Bank, EXCLUSIVE_LOCK_WAIT, SHARED_LOCK_WAIT};
 pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
 pub use error::{BankError, FileAction, InvalidInput, Missing, Refusal};
