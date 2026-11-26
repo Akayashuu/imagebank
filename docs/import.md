@@ -53,6 +53,13 @@ importer would otherwise index every one of its suffixes. Such a string is
 listed in `failures` with the job it belongs to, and the images it would have
 matched fall back to step 3.
 
+Jobs are read at most 16 levels deep, counting objects and arrays from the
+top of the manifest. An object nested deeper is not a job and is never matched;
+it is listed in `failures` with its JSON pointer, and the images it would have
+matched fall back to the other objects. Each job keeps only its own key or
+position and a link to its parent, so the memory held for the jobs grows with
+the manifest, not with its depth times its key lengths.
+
 From the matched job it fills the generation columns with the first field
 present among:
 

@@ -303,3 +303,50 @@ fn the_index_owns_no_more_text_than_the_references_hold() {
         manifest.index.owned_text_bytes()
     );
 }
+
+#[test]
+fn the_job_locations_keep_no_more_key_text_than_the_cap_allows() {
+    let key = "k".repeat(2048);
+    let mut text = String::from(r#"{"jobs":"#);
+    let link = format!(r#"{{"{key}":"#);
+    for _ in 1..120 {
+        text.push_str(&link);
+    }
+    text.push_str(r#"{"name":"deep"}"#);
+    text.push_str(&"}".repeat(120));
+    let manifest = Manifest::parse(&text).unwrap();
+    assert!(
+        manifest.location_bytes() <= 64 * 1024,
+        "{} bytes of job locations",
+        manifest.location_bytes()
+    );
+}
+
+fn nested_job(levels: usize) -> String {
+    let mut text = String::from(r#"{"j":"#);
+    for _ in 0..levels {
+        text.push_str(r#"{"n":"#);
+    }
+    text.push_str(r#"{"name":"deep"}"#);
+    for _ in 0..=levels {
+        text.push('}');
+    }
+    text
+}
+
+#[test]
+fn a_job_at_the_depth_cap_still_links_its_images() {
+    let manifest = Manifest::parse(&nested_job(15)).unwrap();
+    assert!(manifest.job_for("deep.png").is_some());
+    assert_eq!(manifest.unlinkable(), Vec::<String>::new());
+}
+
+#[test]
+fn an_object_past_the_depth_cap_is_reported_with_its_pointer_and_not_linked() {
+    let manifest = Manifest::parse(&nested_job(16)).unwrap();
+    assert!(manifest.job_for("deep.png").is_none());
+    let reasons = manifest.unlinkable();
+    assert_eq!(reasons.len(), 1);
+    assert!(reasons[0].contains(&format!("/j{}", "/n".repeat(16))));
+    assert!(reasons[0].contains("nested deeper than 16 levels"));
+}

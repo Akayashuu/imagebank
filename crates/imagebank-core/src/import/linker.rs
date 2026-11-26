@@ -3,8 +3,10 @@ use std::path::Path;
 use std::string::FromUtf8Error;
 
 mod index;
+mod locations;
 
 use self::index::{Index, MAX_REFERENCE_SEPARATORS};
+use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -62,7 +64,7 @@ pub(super) enum ManifestError {
 #[derive(Debug)]
 pub(super) struct Manifest {
     document: Value,
-    jobs: Vec<String>,
+    locations: Locations,
     index: Index,
 }
 
@@ -81,23 +83,24 @@ impl Manifest {
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
         let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
-        let Value::Object(root) = &document else {
+        if !document.is_object() {
             return Err(ManifestError::NotAnObject);
-        };
-        let mut jobs = Vec::new();
-        for (key, value) in root {
-            collect_jobs(value, &format!("/{}", escape_key(key)), &mut jobs);
         }
-        let index = Index::build(
-            jobs.iter()
-                .enumerate()
-                .filter_map(|(position, pointer)| Some((position, job_at(&document, pointer)?))),
-        );
+        let locations = Locations::collect(&document);
+        let index = Index::build(locations.jobs.iter().enumerate().filter_map(|(position, &node)| {
+            let job = locations.value_at(&document, node)?.as_object()?;
+            Some((position, job))
+        }));
         Ok(Self {
             document,
-            jobs,
+            locations,
             index,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn location_bytes(&self) -> usize {
+        self.locations.key_bytes()
     }
 
     fn root(&self) -> Option<&Map<String, Value>> {
@@ -153,17 +156,24 @@ impl Manifest {
     }
 
     pub(super) fn unlinkable(&self) -> Vec<String> {
-        self.index
-            .too_deep()
-            .iter()
-            .map(|deep| {
-                let pointer = self.jobs.get(deep.position).map_or("", String::as_str);
-                format!(
-                    "the job at {pointer} has a reference with {} path separators, above the limit of {MAX_REFERENCE_SEPARATORS}, so it is not used to link images to jobs",
-                    deep.separators
-                )
-            })
-            .collect()
+        let references = self.index.too_deep().iter().map(|deep| {
+            let pointer = self
+                .locations
+                .jobs
+                .get(deep.position)
+                .map_or_else(String::new, |&node| self.locations.pointer(node));
+            format!(
+                "the job at {pointer} has a reference with {} path separators, above the limit of {MAX_REFERENCE_SEPARATORS}, so it is not used to link images to jobs",
+                deep.separators
+            )
+        });
+        let nested = self.locations.cuts.iter().map(|&node| {
+            format!(
+                "the object at {} is nested deeper than {MAX_JOB_DEPTH} levels, so it is not read as a job",
+                self.locations.pointer(node)
+            )
+        });
+        references.chain(nested).collect()
     }
 
     fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {
@@ -175,35 +185,8 @@ impl Manifest {
     }
 
     fn job(&self, position: usize) -> Option<&Map<String, Value>> {
-        self.jobs
-            .get(position)
-            .and_then(|pointer| job_at(&self.document, pointer))
+        self.locations.job(&self.document, position)
     }
-}
-
-fn job_at<'a>(document: &'a Value, pointer: &str) -> Option<&'a Map<String, Value>> {
-    document.pointer(pointer).and_then(Value::as_object)
-}
-
-fn collect_jobs(value: &Value, pointer: &str, into: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => {
-            into.push(pointer.to_owned());
-            for (key, nested) in object {
-                collect_jobs(nested, &format!("{pointer}/{}", escape_key(key)), into);
-            }
-        }
-        Value::Array(items) => {
-            for (position, item) in items.iter().enumerate() {
-                collect_jobs(item, &format!("{pointer}/{position}"), into);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
-fn escape_key(key: &str) -> String {
-    key.replace('~', "~0").replace('/', "~1")
 }
 
 fn file_stem(relative_path: &str) -> &str {
