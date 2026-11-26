@@ -18,8 +18,13 @@ The directory is created with mode `0700` on first use.
 Links inside the data directory are never followed. A symbolic link at the
 root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`) is refused with a link refusal, and so is a path that is not the
 folder or file the bank needs, or a folder owned by another user. Nothing is
-read or written through a link. The bank checks the root and `blobs/` without
-following links each time it opens.
+read or written through a link.
+
+The bank opens the root folder once, checks its owner on that open folder, and
+opens `blobs/` from it. Each add and each collection takes the lock on that
+folder and is refused as replaced when the data path no longer names it, so a
+folder moved or swapped after the bank opened it is never written to in its
+place.
 
 ## Blobs
 

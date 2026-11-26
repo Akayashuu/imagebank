@@ -1,8 +1,6 @@
 use std::env;
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder};
-use std::io;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,13 +9,13 @@ use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
-use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
+use crate::error::{BankError, InvalidInput, Missing};
 use crate::file::{read_regular_file, read_regular_file_within};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
-use crate::private_file::{ensure_owned, refused};
+use crate::root::PinnedDir;
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -41,7 +39,8 @@ pub const EXCLUSIVE_LOCK_WAIT: Duration = Duration::from_secs(10);
 /// cheap to clone and safe to share between threads and processes.
 #[derive(Debug, Clone)]
 pub struct Bank {
-    root: PathBuf,
+    root: Arc<PinnedDir>,
+    blob_dir: Arc<PinnedDir>,
     pub(crate) catalog: Catalog,
     pub(crate) blobs: BlobStore,
     anchor: Arc<LockAnchor>,
@@ -49,26 +48,6 @@ pub struct Bank {
     between_batches: Option<fn(&Bank)>,
     #[cfg(test)]
     pub(crate) between_export_pages: Option<fn(&Bank)>,
-}
-
-fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => DirBuilder::new()
-            .recursive(true)
-            .mode(PRIVATE_DIR_MODE)
-            .create(path)
-            .map_err(BankError::io(FileAction::CreateDir, path))?,
-        Err(error) => return Err(BankError::io(FileAction::Read, path)(error)),
-    }
-    let metadata = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
-    if metadata.file_type().is_symlink() {
-        Err(refused(path, Refusal::Link))
-    } else if !metadata.is_dir() {
-        Err(refused(path, Refusal::NotADirectory))
-    } else {
-        ensure_owned(path, metadata.uid())
-    }
 }
 
 pub(crate) struct StagedImage {
@@ -107,20 +86,24 @@ impl Bank {
     /// [`BankError::Refused`] when a path is a link or not what the bank needs, and
     /// [`BankError::Database`] when the index cannot be opened or migrated.
     pub fn open(root: impl Into<PathBuf>) -> Result<Self, BankError> {
-        let root = root.into();
-        let blob_root = root.join(BLOB_DIR);
-        ensure_private_dir(&root)?;
-        ensure_private_dir(&blob_root)?;
+        Self::open_checked(&root.into(), |_| {})
+    }
+
+    fn open_checked(root: &Path, after_check: impl FnOnce(&Path)) -> Result<Self, BankError> {
+        let root = PinnedDir::open_root(root)?;
+        after_check(root.display_path());
+        let blob_dir = root.open_child(BLOB_DIR)?;
         let anchor = Arc::new(LockAnchor::pin(&root)?);
         Ok(Self {
-            catalog: Catalog::open(&root.join(INDEX_FILE))?,
-            blobs: BlobStore::new(blob_root),
+            catalog: Catalog::open(&root.pinned_path().join(INDEX_FILE))?,
+            blobs: BlobStore::new(blob_dir.pinned_path().to_path_buf()),
             anchor,
             #[cfg(test)]
             between_batches: None,
             #[cfg(test)]
             between_export_pages: None,
-            root,
+            root: Arc::new(root),
+            blob_dir: Arc::new(blob_dir),
         })
     }
 
@@ -131,7 +114,7 @@ impl Bank {
 
     /// The data directory of this bank.
     pub fn root(&self) -> &Path {
-        &self.root
+        self.root.display_path()
     }
 
     /// Stores an image and places it in a collection.
@@ -405,7 +388,7 @@ impl Bank {
         let referenced = self.catalog.image_hashes()?;
         let found = self
             .blobs
-            .find_garbage(&referenced, GARBAGE_MIN_AGE, self.anchor.directory())?;
+            .find_garbage(&referenced, GARBAGE_MIN_AGE, self.blob_dir.descriptor())?;
         let mut report = GcReport::default();
         let mut pending = found.as_slice();
         loop {

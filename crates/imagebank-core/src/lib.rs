@@ -33,6 +33,7 @@ mod lock;
 mod name;
 mod private_file;
 mod report;
+mod root;
 
 pub use annotation::{
     Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Rating, Status,

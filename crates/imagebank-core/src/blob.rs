@@ -71,7 +71,12 @@ impl BlobStore {
             }
         }
         for directory in directories_to_sync(&self.root, &shards, created_shard) {
-            open_no_follow(&directory, FileAction::Write)?
+            let folder = if directory == self.root {
+                fs::File::open(&directory).map_err(BankError::io(FileAction::Write, &directory))?
+            } else {
+                open_no_follow(&directory, FileAction::Write)?
+            };
+            folder
                 .sync_all()
                 .map_err(BankError::io(FileAction::Write, &directory))?;
         }
@@ -331,8 +336,8 @@ mod tests {
         min_age: Duration,
     ) -> Result<GcReport, BankError> {
         let mut report = GcReport::default();
-        let data = held_directory(store.root.parent().unwrap());
-        for garbage in store.find_garbage(referenced, min_age, data.as_fd())? {
+        let blobs = held_directory(&store.root);
+        for garbage in store.find_garbage(referenced, min_age, blobs.as_fd())? {
             garbage.remove(&mut report)?;
         }
         Ok(report)

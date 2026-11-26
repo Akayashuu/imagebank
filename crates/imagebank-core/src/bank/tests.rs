@@ -8,6 +8,7 @@ use tempfile::TempDir;
 use super::{Bank, GARBAGE_BATCH_FILES, data_base};
 use crate::annotation::AnnotationChange;
 use crate::entry::{NewEntry, Origin};
+use crate::error::{BankError, Refusal};
 use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::lock_exclusive_within;
 use crate::name::{Actor, Slug};
@@ -165,4 +166,30 @@ fn an_add_during_export_is_not_exported_and_skips_no_entry() {
     names.sort_unstable();
     let expected: Vec<String> = (0..600).map(|index| format!("entry-{index:03}")).collect();
     assert_eq!(names, expected);
+}
+
+#[test]
+fn a_root_replaced_between_its_check_and_its_open_takes_no_write() {
+    let directory = TempDir::new().unwrap();
+    let root = directory.path().join("data");
+    let moved = directory.path().join("moved");
+    let bank = Bank::open_checked(&root, |path| {
+        fs::rename(path, &moved).unwrap();
+        fs::create_dir(path).unwrap();
+    })
+    .unwrap();
+    let refused = bank.add(
+        fixture::png(8, 8, 3),
+        &entry_named("octopus"),
+        &"owner".parse::<Actor>().unwrap(),
+    );
+    assert!(matches!(
+        refused,
+        Err(BankError::Refused {
+            refusal: Refusal::Replaced,
+            ..
+        })
+    ));
+    assert!(!root.join("imagebank.db").exists());
+    assert!(!root.join("blobs").exists());
 }

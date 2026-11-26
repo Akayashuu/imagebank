@@ -1,17 +1,17 @@
 use std::fs::{self, TryLockError};
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{Mode, OFlags, fstat, open as open_directory, openat};
-use rustix::io::Errno;
+use rustix::fs::{Mode, OFlags, openat};
 
 use crate::error::{BankError, FileAction, Refusal};
 use crate::private_file::{ensure_owned, open_error, refused};
+use crate::root::PinnedDir;
 
 const GC_INTENT_FILE: &str = "gc.intent";
 const LOCK_POLL: Duration = Duration::from_millis(5);
@@ -28,20 +28,12 @@ pub(crate) struct LockAnchor {
 }
 
 impl LockAnchor {
-    pub(crate) fn pin(root: &Path) -> Result<Self, BankError> {
-        let directory = open_directory(
-            root,
-            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(lock_failure(root))?;
-        let stat = fstat(&directory).map_err(lock_failure(root))?;
-        ensure_owned(root, stat.st_uid)?;
+    pub(crate) fn pin(root: &PinnedDir) -> Result<Self, BankError> {
         let anchor = Self {
-            root: directory,
-            path: root.to_path_buf(),
-            device: stat.st_dev,
-            inode: stat.st_ino,
+            root: root.duplicate()?,
+            path: root.display_path().to_path_buf(),
+            device: root.identity().0,
+            inode: root.identity().1,
         };
         anchor.register()?;
         Ok(anchor)
@@ -88,10 +80,6 @@ impl LockAnchor {
 
     pub(crate) fn ensure_current(&self) -> Result<(), BankError> {
         self.open().map(drop)
-    }
-
-    pub(crate) fn directory(&self) -> BorrowedFd<'_> {
-        self.root.as_fd()
     }
 
     fn intent(&self) -> Result<(PathBuf, fs::File), BankError> {
@@ -144,10 +132,6 @@ impl Drop for LockAnchor {
             live.swap_remove(position);
         }
     }
-}
-
-fn lock_failure(path: &Path) -> impl Fn(Errno) -> BankError + '_ {
-    move |errno| BankError::io(FileAction::Lock, path)(io::Error::from(errno))
 }
 
 pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {

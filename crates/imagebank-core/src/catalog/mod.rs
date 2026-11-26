@@ -37,11 +37,11 @@ impl Catalog {
     }
 
     fn connect(&self) -> Result<Connection, BankError> {
+        refuse_link_if_present(&self.path)?;
         for sidecar in sidecars_of(&self.path) {
             refuse_link_if_present(&sidecar)?;
         }
-        let connection =
-            Connection::open_with_flags(&self.path, OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW)?;
+        let connection = Connection::open_with_flags(&self.path, OpenFlags::default())?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;

@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 use super::{LockAnchor, lock_exclusive_within};
 use crate::error::BankError;
+use crate::root::PinnedDir;
 
 const PROBE_ROOT: &str = "IMAGEBANK_LOCK_PROBE_ROOT";
 const LEGACY_LOCK_NAME: &str = "gc.lock";
@@ -23,10 +24,11 @@ fn swap_the_legacy_lock_name(root: &Path) {
 fn a_second_anchor_after_a_name_swap_still_waits_for_the_first() {
     let directory = TempDir::new().unwrap();
     let root = directory.path();
-    let first = LockAnchor::pin(root).unwrap();
+    let first = LockAnchor::pin(&PinnedDir::open_root(root).unwrap()).unwrap();
     let held = lock_exclusive_within(&first, Duration::ZERO).unwrap();
     swap_the_legacy_lock_name(root);
-    let second_lock = LockAnchor::pin(root).and_then(|second| lock_exclusive_within(&second, Duration::ZERO));
+    let second_lock = LockAnchor::pin(&PinnedDir::open_root(root).unwrap())
+        .and_then(|second| lock_exclusive_within(&second, Duration::ZERO));
     assert!(matches!(second_lock, Err(BankError::Held { .. })));
     drop(held);
 }
@@ -35,7 +37,7 @@ fn a_second_anchor_after_a_name_swap_still_waits_for_the_first() {
 fn a_second_process_cannot_take_the_lock_after_a_name_swap() {
     let directory = TempDir::new().unwrap();
     let root = directory.path();
-    let first = LockAnchor::pin(root).unwrap();
+    let first = LockAnchor::pin(&PinnedDir::open_root(root).unwrap()).unwrap();
     let held = lock_exclusive_within(&first, Duration::ZERO).unwrap();
     swap_the_legacy_lock_name(root);
     let probe = Command::new(env::current_exe().unwrap())
@@ -53,8 +55,10 @@ fn probe_child() {
     let Some(root) = env::var_os(PROBE_ROOT) else {
         return;
     };
-    let outcome = LockAnchor::pin(Path::new(&root))
-        .and_then(|anchor| lock_exclusive_within(&anchor, Duration::ZERO).map(drop));
+    let outcome = PinnedDir::open_root(Path::new(&root)).and_then(|directory| {
+        LockAnchor::pin(&directory)
+            .and_then(|anchor| lock_exclusive_within(&anchor, Duration::ZERO).map(drop))
+    });
     let word = match outcome {
         Ok(()) => "acquired",
         Err(BankError::Held { .. }) => "held",
