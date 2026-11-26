@@ -5,7 +5,7 @@ use std::string::FromUtf8Error;
 mod index;
 mod locations;
 
-use self::index::{Index, MAX_REFERENCE_SEPARATORS};
+use self::index::{Index, IndexOverflow, MAX_REFERENCE_SEPARATORS};
 use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
@@ -58,6 +58,9 @@ pub(super) enum ManifestError {
     /// The JSON is not an object.
     #[error("the manifest is not a JSON object")]
     NotAnObject,
+    /// The jobs cannot be indexed within the index's address width.
+    #[error(transparent)]
+    Index(#[from] IndexOverflow),
 }
 
 /// A batch manifest, read once, then asked for the job behind each image.
@@ -90,7 +93,7 @@ impl Manifest {
         let index = Index::build(locations.jobs.iter().enumerate().filter_map(|(position, &node)| {
             let job = locations.value_at(&document, node)?.as_object()?;
             Some((position, job))
-        }));
+        }))?;
         Ok(Self {
             document,
             locations,

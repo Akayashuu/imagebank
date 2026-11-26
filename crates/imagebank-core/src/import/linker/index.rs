@@ -2,6 +2,7 @@ use std::cmp::{Ordering, Reverse};
 use std::iter;
 
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use crate::image::ImageFormat;
 
@@ -29,6 +30,15 @@ struct Entry {
     best: Best,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error(
+    "the manifest holds {value}, past the {} that the index can address, so it cannot be indexed",
+    u32::MAX
+)]
+pub(in crate::import) struct IndexOverflow {
+    value: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TooDeep {
     pub(super) position: usize,
@@ -42,19 +52,21 @@ struct Best {
 }
 
 impl Index {
-    pub(super) fn build<'a>(jobs: impl Iterator<Item = (usize, &'a Map<String, Value>)>) -> Self {
+    pub(super) fn build<'a>(
+        jobs: impl Iterator<Item = (usize, &'a Map<String, Value>)>,
+    ) -> Result<Self, IndexOverflow> {
         let mut index = Self {
             folders: Table::trimmed(),
             ..Self::default()
         };
         for (position, job) in jobs {
-            let job_position = narrow(position);
+            let job_position = narrow(position)?;
             if let Some(name) = job.get("name").and_then(Value::as_str) {
-                let reference = index.intern(name);
+                let reference = index.intern(name)?;
                 index.names.push(
                     reference,
                     Best {
-                        length: narrow(name.len()),
+                        length: narrow(name.len())?,
                         job: Reverse(job_position),
                     },
                 );
@@ -65,9 +77,9 @@ impl Index {
                     index.too_deep.push(TooDeep { position, separators });
                     continue;
                 }
-                let id = index.intern(reference);
+                let id = index.intern(reference)?;
                 let candidate = Best {
-                    length: narrow(reference.len()),
+                    length: narrow(reference.len())?,
                     job: Reverse(job_position),
                 };
                 index.whole.push(id, candidate);
@@ -80,12 +92,12 @@ impl Index {
         index.whole.settle(&index.references);
         index.folders.settle(&index.references);
         index.names.settle(&index.references);
-        index
+        Ok(index)
     }
 
-    fn intern(&mut self, text: &str) -> usize {
+    fn intern(&mut self, text: &str) -> Result<u32, IndexOverflow> {
         self.references.push(Box::from(text));
-        self.references.len().saturating_sub(1)
+        narrow(self.references.len().saturating_sub(1))
     }
 
     pub(super) fn best_reference(&self, relative_path: &str) -> Option<usize> {
@@ -126,11 +138,8 @@ impl Table {
         }
     }
 
-    fn push(&mut self, reference: usize, best: Best) {
-        self.entries.push(Entry {
-            reference: narrow(reference),
-            best,
-        });
+    fn push(&mut self, reference: u32, best: Best) {
+        self.entries.push(Entry { reference, best });
     }
 
     fn settle(&mut self, references: &[Box<str>]) {
@@ -229,8 +238,8 @@ fn key_of<'a>(references: &'a [Box<str>], trimmed: bool, entry: &Entry) -> &'a s
     if trimmed { text.trim_end_matches('/') } else { text }
 }
 
-fn narrow(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
+fn narrow(value: usize) -> Result<u32, IndexOverflow> {
+    u32::try_from(value).map_err(|_source| IndexOverflow { value })
 }
 
 fn wide(value: u32) -> usize {
@@ -270,11 +279,20 @@ fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod size_tests {
-    use super::{Best, Entry};
+    use super::{Best, Entry, IndexOverflow, narrow};
 
     #[test]
     fn an_index_entry_is_twelve_bytes() {
         assert_eq!(size_of::<Entry>(), 12);
         assert_eq!(size_of::<Best>(), 8);
+    }
+
+    #[test]
+    fn a_value_past_the_index_width_is_not_narrowed() {
+        assert_eq!(
+            narrow(usize::MAX).unwrap_err(),
+            IndexOverflow { value: usize::MAX }
+        );
+        assert_eq!(narrow(7).ok(), Some(7));
     }
 }
