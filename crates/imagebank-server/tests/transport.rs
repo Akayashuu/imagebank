@@ -14,6 +14,8 @@ use tokio::time::{sleep, timeout};
 
 #[path = "transport/budget.rs"]
 mod budget;
+#[path = "transport/reserved.rs"]
+mod reserved;
 
 const CONNECTION_CAP: usize = 256;
 const RESERVED_CONNECTIONS: usize = 8;

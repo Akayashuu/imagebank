@@ -11,13 +11,13 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, Request, State};
 use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
-    X_CONTENT_TYPE_OPTIONS,
+    TRANSFER_ENCODING, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use imagebank_core::{
     Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Entry, EntryId, FileAction,
@@ -134,8 +134,15 @@ pub(crate) fn reserved_router() -> Router {
         ))
 }
 
-async fn refuse_reserved() -> ApiError {
+async fn refuse_reserved(headers: HeaderMap, Extension(activity): Extension<Activity>) -> ApiError {
+    if declares_body(&headers) {
+        activity.leave_unread();
+    }
     ApiError::Saturated
+}
+
+fn declares_body(headers: &HeaderMap) -> bool {
+    headers.contains_key(TRANSFER_ENCODING) || headers.get(CONTENT_LENGTH).is_some_and(|length| length != "0")
 }
 
 async fn blocking<T>(

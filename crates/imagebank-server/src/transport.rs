@@ -70,7 +70,7 @@ pub(crate) async fn run(
         let activity = Activity::new();
         let bounded = slot.is_reserved();
         let service = if bounded {
-            reserved.clone()
+            reserved.clone().layer(Extension(activity.clone()))
         } else {
             router.clone().layer(Extension(activity.clone()))
         };
