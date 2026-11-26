@@ -69,6 +69,12 @@ pub enum BankError {
         /// What the system reported.
         source: io::Error,
     },
+    /// A stored image whose bytes do not hash to the name it is stored under.
+    #[error("{} does not hold the bytes its name gives, it is refused", path.display())]
+    Integrity {
+        /// The stored file.
+        path: PathBuf,
+    },
     /// A path in the data directory the bank refuses to use.
     #[error("refusing {}: it {refusal}", path.display())]
     Refused {

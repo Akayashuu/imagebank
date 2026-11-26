@@ -31,6 +31,14 @@ pub(crate) fn open_private(path: &Path, action: FileAction) -> Result<File, Bank
     Ok(file)
 }
 
+pub(crate) fn open_no_follow(path: &Path, action: FileAction) -> Result<File, BankError> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .map_err(|source| open_error(path, action, source))
+}
+
 fn open_error(path: &Path, action: FileAction, source: io::Error) -> BankError {
     if source.raw_os_error() == Some(libc::ELOOP) {
         refused(path, Refusal::Link)

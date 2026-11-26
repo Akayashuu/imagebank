@@ -59,6 +59,13 @@ The directory is created with mode `0700` on first use.
   The data directory's own mode is left as it is.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
+- Every read of a blob (the image bytes, the server's image route, export, the
+  MCP view) hashes the file before its bytes leave the bank. A file that does
+  not hash to its name is refused with an integrity error and is never served.
+  Writing bytes that are already stored hashes the stored copy the same way,
+  and replaces it when it is damaged.
+- A blob path that is a symlink is refused on read. On write it is replaced by
+  the new file, never written through, so the link's target is left alone.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed.
 - A file `gc.lock` in the data directory, created when the bank opens,

@@ -72,6 +72,7 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Busy(_) | BankError::Held { .. } => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
         BankError::Io { .. }
         | BankError::Refused { .. }
+        | BankError::Integrity { .. }
         | BankError::Database(_)
         | BankError::Corrupt { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }

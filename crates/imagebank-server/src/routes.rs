@@ -296,11 +296,11 @@ fn file_chunks<R: AsyncRead + Unpin>(reader: R) -> impl Stream<Item = io::Result
     })
 }
 
-fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
+fn unreadable_image(label: &str) -> impl FnOnce(io::Error) -> ApiError + '_ {
     move |source| {
         BankError::Io {
             action: FileAction::Read,
-            path: path.to_path_buf(),
+            path: FsPath::new(label).to_path_buf(),
             source,
         }
         .into()
@@ -314,7 +314,9 @@ async fn image(
 ) -> Result<Response, ApiError> {
     let hash: ImageHash = parsed_path(&hash?.0)?;
     let etag = etag_of(&hash);
-    let (format, path) = blocking(bank, move |bank| bank.image_file(&hash)).await?;
+    let label = hash.to_string();
+    let lookup = hash.clone();
+    let format = blocking(Arc::clone(&bank), move |bank| bank.image_format(&lookup)).await?;
     if not_modified(&headers, &etag) {
         return Ok((
             StatusCode::NOT_MODIFIED,
@@ -322,8 +324,9 @@ async fn image(
         )
             .into_response());
     }
-    let mut file = File::open(&path).await.map_err(unreadable(&path))?;
-    let length = file.metadata().await.map_err(unreadable(&path))?.len();
+    let (_, opened) = blocking(bank, move |bank| bank.open_image(&hash)).await?;
+    let mut file = File::from_std(opened);
+    let length = file.metadata().await.map_err(unreadable_image(&label))?.len();
     match delivery(&headers, length) {
         Delivery::Whole => Ok(image_response(
             format,
@@ -338,7 +341,7 @@ async fn image(
         Delivery::Part { start, end } => {
             file.seek(SeekFrom::Start(start))
                 .await
-                .map_err(unreadable(&path))?;
+                .map_err(unreadable_image(&label))?;
             let part_length = end.saturating_sub(start).saturating_add(1);
             Ok(image_response(
                 format,

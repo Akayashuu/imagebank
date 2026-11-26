@@ -44,6 +44,7 @@ impl Exit {
             BankError::Conflict { .. } | BankError::Confusable { .. } => Self::CannotCreate,
             BankError::Io { .. }
             | BankError::Refused { .. }
+            | BankError::Integrity { .. }
             | BankError::Database(_)
             | BankError::Corrupt { .. } => Self::IoError,
         }

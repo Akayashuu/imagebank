@@ -350,46 +350,36 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::NotFound`] when no image has that hash.
+    /// Returns [`BankError::NotFound`] when no image has that hash, and
+    /// [`BankError::Integrity`] when the stored file does not hash to its name.
     pub fn image(&self, hash: &ImageHash) -> Result<(ImageFormat, Vec<u8>), BankError> {
-        let (format, path) = self.image_file(hash)?;
-        Ok((
-            format,
-            fs::read(&path).map_err(BankError::io(FileAction::Read, path))?,
-        ))
+        let format = self.catalog.image_format(hash)?;
+        Ok((format, self.blobs.read(hash, format)?))
     }
 
-    /// The format and the file of an image, for callers that stream it.
+    /// The format of a stored image.
     ///
     /// # Errors
     ///
     /// Returns [`BankError::NotFound`] when no image has that hash.
-    pub fn image_file(&self, hash: &ImageHash) -> Result<(ImageFormat, PathBuf), BankError> {
-        let format = self.catalog.image_format(hash)?;
-        Ok((format, self.blobs.path(hash, format)))
+    pub fn image_format(&self, hash: &ImageHash) -> Result<ImageFormat, BankError> {
+        self.catalog.image_format(hash)
     }
 
     /// The format and an open file of an image, for callers that stream it without holding it.
     ///
+    /// The file is hashed before it is returned, so a stored file that does not hash to its name is
+    /// never streamed. The file is rewound to its start.
+    ///
     /// # Errors
     ///
-    /// Returns [`BankError::NotFound`] when no image has that hash, and
-    /// [`BankError::Io`] when the file cannot be opened or is larger than
-    /// [`MAX_IMAGE_BYTES`].
+    /// Returns [`BankError::NotFound`] when no image has that hash,
+    /// [`BankError::Refused`] when the stored file is a link, [`BankError::Integrity`]
+    /// when it does not hash to its name, and [`BankError::Io`] when the file cannot be
+    /// opened or is larger than [`MAX_IMAGE_BYTES`].
     pub fn open_image(&self, hash: &ImageHash) -> Result<(ImageFormat, fs::File), BankError> {
-        let (format, path) = self.image_file(hash)?;
-        let file = fs::File::open(&path).map_err(BankError::io(FileAction::Read, path.clone()))?;
-        let length = file
-            .metadata()
-            .map_err(BankError::io(FileAction::Read, path.clone()))?
-            .len();
-        if length > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
-            return Err(BankError::io(FileAction::Read, path)(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the stored image is larger than the bank's limit",
-            )));
-        }
-        Ok((format, file))
+        let format = self.catalog.image_format(hash)?;
+        Ok((format, self.blobs.open_verified(hash, format)?))
     }
 
     /// Removes blobs no image refers to and temporary files left by interrupted writes.

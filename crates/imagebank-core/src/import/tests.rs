@@ -112,7 +112,7 @@ fn a_chunk_that_fails_after_writing_one_blob_leaves_none_behind() {
     ));
     assert!(matches!(
         bank.add_chunk(&[first, second], &actor),
-        Err(BankError::Io { .. })
+        Err(BankError::Refused { .. })
     ));
     assert!(!blob.exists());
 }

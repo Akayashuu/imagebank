@@ -1,14 +1,15 @@
 use std::collections::{BTreeSet, HashSet};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde::Serialize;
 use tempfile::NamedTempFile;
 
-use crate::error::{BankError, FileAction};
-use crate::image::{ImageFormat, ImageHash, ImageInfo};
+use crate::error::{BankError, FileAction, Refusal};
+use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
+use crate::private_file::{open_no_follow, refused};
 
 const TEMP_PREFIX: &str = ".tmp";
 
@@ -61,8 +62,8 @@ impl BlobStore {
             }
         }
         for directory in directories_to_sync(&self.root, &shards, created_shard) {
-            fs::File::open(&directory)
-                .and_then(|handle| handle.sync_all())
+            open_no_follow(&directory, FileAction::Write)?
+                .sync_all()
                 .map_err(BankError::io(FileAction::Write, &directory))?;
         }
         Ok(())
@@ -85,13 +86,12 @@ impl BlobStore {
 
     fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<Option<bool>, BankError> {
         let path = self.path(&info.hash, info.format);
-        if path.is_file() {
-            Self::renew(&path)?;
+        let shard = self.root.join(info.hash.shard());
+        fs::create_dir_all(&self.root).map_err(BankError::io(FileAction::CreateDir, &self.root))?;
+        let created_shard = ensure_shard(&shard)?;
+        if stored_intact(&path, &info.hash)? {
             return Ok(None);
         }
-        let shard = self.root.join(info.hash.shard());
-        let created_shard = !shard.is_dir();
-        fs::create_dir_all(&shard).map_err(BankError::io(FileAction::CreateDir, &shard))?;
         let mut temp = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
             .tempfile_in(&shard)
@@ -102,15 +102,39 @@ impl BlobStore {
         Ok(Some(created_shard))
     }
 
-    fn renew(path: &Path) -> Result<(), BankError> {
-        fs::File::open(path)
-            .and_then(|file| file.set_modified(SystemTime::now()))
-            .map_err(BankError::io(FileAction::Write, path))
-    }
-
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
-        fs::read(&path).map_err(BankError::io(FileAction::Read, path))
+        let mut file = open_blob(&path)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)
+            .map_err(BankError::io(FileAction::Read, &path))?;
+        if ImageHash::of(&bytes) == *hash {
+            Ok(bytes)
+        } else {
+            Err(integrity(&path))
+        }
+    }
+
+    pub(crate) fn open_verified(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
+        let path = self.path(hash, format);
+        let mut file = open_blob(&path)?;
+        let length = file
+            .metadata()
+            .map_err(BankError::io(FileAction::Read, &path))?
+            .len();
+        if length > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
+            return Err(BankError::io(FileAction::Read, &path)(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the stored image is larger than the bank's limit",
+            )));
+        }
+        let actual = ImageHash::of_reader(&mut file).map_err(BankError::io(FileAction::Read, &path))?;
+        if actual != *hash {
+            return Err(integrity(&path));
+        }
+        file.seek(SeekFrom::Start(0))
+            .map_err(BankError::io(FileAction::Read, &path))?;
+        Ok(file)
     }
 
     pub(crate) fn collect_garbage(
@@ -159,6 +183,71 @@ impl BlobStore {
             report.blobs_removed = report.blobs_removed.saturating_add(1);
         }
         Ok(())
+    }
+}
+
+fn ensure_shard(shard: &Path) -> Result<bool, BankError> {
+    match fs::symlink_metadata(shard) {
+        Ok(_) => plain_dir(shard).map(|()| false),
+        Err(missing) if missing.kind() == io::ErrorKind::NotFound => create_shard(shard),
+        Err(failure) => Err(BankError::io(FileAction::Read, shard)(failure)),
+    }
+}
+
+fn create_shard(shard: &Path) -> Result<bool, BankError> {
+    match fs::create_dir(shard) {
+        Ok(()) => Ok(true),
+        Err(taken) if taken.kind() == io::ErrorKind::AlreadyExists => plain_dir(shard).map(|()| false),
+        Err(failure) => Err(BankError::io(FileAction::CreateDir, shard)(failure)),
+    }
+}
+
+fn plain_dir(path: &Path) -> Result<(), BankError> {
+    let metadata = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
+    if metadata.file_type().is_symlink() {
+        Err(refused(path, Refusal::Link))
+    } else if metadata.is_dir() {
+        Ok(())
+    } else {
+        Err(refused(path, Refusal::NotADirectory))
+    }
+}
+
+fn stored_intact(path: &Path, hash: &ImageHash) -> Result<bool, BankError> {
+    let mut file = match open_no_follow(path, FileAction::Read) {
+        Ok(file) => file,
+        Err(BankError::Refused { .. }) => return Ok(false),
+        Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    if !file
+        .metadata()
+        .map_err(BankError::io(FileAction::Read, path))?
+        .is_file()
+    {
+        return Ok(false);
+    }
+    let actual = ImageHash::of_reader(&mut file).map_err(BankError::io(FileAction::Read, path))?;
+    if actual != *hash {
+        return Ok(false);
+    }
+    file.set_modified(SystemTime::now())
+        .map_err(BankError::io(FileAction::Write, path))?;
+    Ok(true)
+}
+
+fn open_blob(path: &Path) -> Result<fs::File, BankError> {
+    let file = open_no_follow(path, FileAction::Read)?;
+    let is_file = file
+        .metadata()
+        .map_err(BankError::io(FileAction::Read, path))?
+        .is_file();
+    if is_file { Ok(file) } else { Err(integrity(path)) }
+}
+
+fn integrity(path: &Path) -> BankError {
+    BankError::Integrity {
+        path: path.to_owned(),
     }
 }
 
