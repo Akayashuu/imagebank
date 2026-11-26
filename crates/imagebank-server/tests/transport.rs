@@ -14,6 +14,7 @@ use tokio::time::timeout;
 const CONNECTION_CAP: usize = 256;
 const CLOSE_BOUND: Duration = Duration::from_secs(30);
 const PROBE_WAIT: Duration = Duration::from_secs(1);
+const IDLE_BOUND: Duration = Duration::from_secs(15);
 
 #[cfg(test)]
 async fn start() -> (TempDir, PathBuf) {
@@ -75,4 +76,28 @@ async fn connections_past_the_cap_wait_until_one_closes() {
         .await
         .expect("the waiting connection is served once slots free up");
     assert!(answer.starts_with(b"HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn an_idle_keep_alive_connection_is_closed_within_the_bound() {
+    let (_directory, path) = start().await;
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream
+        .write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await
+        .unwrap();
+    let mut answer = Vec::new();
+    while !answer.windows(2).any(|window| window == b"\"}") {
+        let mut chunk = [0_u8; 512];
+        let read = timeout(CLOSE_BOUND, stream.read(&mut chunk))
+            .await
+            .expect("the health answer arrives")
+            .unwrap();
+        assert_ne!(read, 0, "the server closed before answering");
+        answer.extend_from_slice(&chunk[..read]);
+    }
+    let rest = timeout(IDLE_BOUND, read_to_end(&mut stream))
+        .await
+        .expect("the server must close an idle keep-alive connection");
+    assert_eq!(rest, Vec::<u8>::new());
 }
