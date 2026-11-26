@@ -332,6 +332,13 @@ pub struct ErrorPath {
 }
 
 impl ErrorPath {
+    pub(crate) fn as_typed(path: PathBuf) -> Self {
+        Self {
+            shown: path.clone(),
+            full: path,
+        }
+    }
+
     /// The path as the system knows it, for the server's or a tool's own log.
     #[must_use]
     pub fn full(&self) -> &Path {
