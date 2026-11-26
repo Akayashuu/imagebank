@@ -335,3 +335,27 @@ fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
         assert_eq!(dropped, Vec::<String>::new());
     }
 }
+
+#[test]
+fn authorization_headers_with_any_scheme_are_redacted() {
+    for (text, leaked) in [
+        ("Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"),
+        (
+            "authorization: Digest dXNlcm5hbWU9YWRtaW4=",
+            "dXNlcm5hbWU9YWRtaW4",
+        ),
+        (
+            "AUTHORIZATION: Digest username=\"admin\", realm=\"x\", nonce=\"abc\"",
+            "admin",
+        ),
+        ("Authorization: Token ab12cd34ef56", "ab12cd34ef56"),
+        (
+            "Authorization: AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260101",
+            "AKIDEXAMPLE",
+        ),
+    ] {
+        let (clean, dropped) = stripped(&json!({ "note": text }));
+        assert!(!clean.to_string().contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(dropped, ["note"]);
+    }
+}

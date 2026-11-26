@@ -114,6 +114,10 @@ below.
 Every string value is also scanned for credential shapes, whatever its key.
 A match is redacted and the key is recorded as holding a credential:
 
+- an `Authorization:` header of any scheme (`Basic`, `Digest`, `Token`,
+  `Negotiate`, `AWS4-HMAC-SHA256`, in any case) keeps the word `Authorization`
+  and loses the rest of its value, when the first token after the scheme has
+  at least 8 characters;
 - a bearer token keeps its word and loses its value: an `Authorization:
   Bearer` header always, and a bare `Bearer` only when the value is at least
   nine characters long and holds a digit, so prose such as "a bearer carrying

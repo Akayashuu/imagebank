@@ -68,6 +68,10 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         "$1=[redacted]",
     ),
     (
+        r"(?i)(\bauthorization[ \t]*:[ \t]*)[A-Za-z][A-Za-z0-9-]*[ \t]+[A-Za-z0-9._~+/=-]{8,}[^\n]*",
+        "$1[redacted]",
+    ),
+    (
         r"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)[ \t]*[=:][ \t]*)[^\s,;\x22'\n]+([,;\x22'\n]|$)",
         "$1[redacted]$2",
     ),
