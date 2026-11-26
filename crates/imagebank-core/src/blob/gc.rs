@@ -12,6 +12,8 @@ use super::{BlobStore, GcReport, TEMP_PREFIX};
 use crate::error::{BankError, FileAction};
 use crate::private_file::{ensure_owned, errno_error};
 
+const LISTING_CHUNK: usize = 1024;
+
 pub(crate) struct Garbage {
     shard: Rc<OwnedFd>,
     shard_path: PathBuf,
@@ -63,11 +65,12 @@ impl BlobStore {
         min_age: Duration,
         blobs: BorrowedFd<'a>,
     ) -> Result<GarbageWalk<'a>, BankError> {
+        let shards = Listing::open(blobs, self.root())?;
         Ok(GarbageWalk {
             blobs,
             root: self.root(),
             min_age,
-            shards: names(&blobs, self.root())?.into(),
+            shards,
             shard: None,
             #[cfg(test)]
             after_shard_open: self.after_shard_open,
@@ -79,7 +82,7 @@ pub(crate) struct GarbageWalk<'a> {
     blobs: BorrowedFd<'a>,
     root: &'a Path,
     min_age: Duration,
-    shards: VecDeque<String>,
+    shards: Listing,
     shard: Option<Shard>,
     #[cfg(test)]
     after_shard_open: Option<fn(&Path)>,
@@ -88,7 +91,54 @@ pub(crate) struct GarbageWalk<'a> {
 struct Shard {
     descriptor: Rc<OwnedFd>,
     path: PathBuf,
+    listing: Listing,
+}
+
+struct Listing {
+    directory: Dir,
+    path: PathBuf,
     names: VecDeque<String>,
+}
+
+impl Listing {
+    fn open(directory: impl AsFd, path: &Path) -> Result<Self, BankError> {
+        let directory = Dir::read_from(directory).map_err(|errno| errno_error(path, errno))?;
+        Ok(Self {
+            directory,
+            path: path.to_owned(),
+            names: VecDeque::new(),
+        })
+    }
+
+    fn next_name(&mut self) -> Result<Option<String>, BankError> {
+        if self.names.is_empty() {
+            self.fill()?;
+        }
+        Ok(self.names.pop_front())
+    }
+
+    fn fill(&mut self) -> Result<(), BankError> {
+        while self.names.len() < LISTING_CHUNK {
+            let Some(entry) = self.directory.next() else {
+                break;
+            };
+            let entry = entry.map_err(|errno| errno_error(&self.path, errno))?;
+            if let Some(name) = entry
+                .file_name()
+                .to_str()
+                .ok()
+                .filter(|name| *name != "." && *name != "..")
+            {
+                self.names.push_back(name.to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn buffered(&self) -> usize {
+        self.names.len()
+    }
 }
 
 impl GarbageWalk<'_> {
@@ -101,7 +151,7 @@ impl GarbageWalk<'_> {
             let Some(shard) = self.shard.as_mut() else {
                 break;
             };
-            let Some(name) = shard.names.pop_front() else {
+            let Some(name) = shard.listing.next_name()? else {
                 self.shard = None;
                 continue;
             };
@@ -112,8 +162,13 @@ impl GarbageWalk<'_> {
         Ok(batch)
     }
 
+    #[cfg(test)]
+    fn buffered_names(&self) -> usize {
+        self.shard.as_ref().map_or(0, |shard| shard.listing.buffered())
+    }
+
     fn next_shard(&mut self) -> Result<bool, BankError> {
-        while let Some(shard) = self.shards.pop_front() {
+        while let Some(shard) = self.shards.next_name()? {
             let path = self.root.join(&shard);
             let Some(descriptor) = open_shard(self.blobs, &shard, &path)? else {
                 continue;
@@ -122,11 +177,11 @@ impl GarbageWalk<'_> {
             if let Some(hook) = self.after_shard_open {
                 hook(&path);
             }
-            let names = names(&descriptor, &path)?.into();
+            let listing = Listing::open(&descriptor, &path)?;
             self.shard = Some(Shard {
                 descriptor: Rc::new(descriptor),
                 path,
-                names,
+                listing,
             });
             return Ok(true);
         }
@@ -157,23 +212,6 @@ fn open_shard(blobs: BorrowedFd<'_>, shard: &str, path: &Path) -> Result<Option<
         Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(None),
         Err(errno) => Err(errno_error(path, errno)),
     }
-}
-
-fn names(directory: &impl AsFd, path: &Path) -> Result<Vec<String>, BankError> {
-    let listing = Dir::read_from(directory).map_err(|errno| errno_error(path, errno))?;
-    let mut found = Vec::new();
-    for entry in listing {
-        let entry = entry.map_err(|errno| errno_error(path, errno))?;
-        if let Some(name) = entry
-            .file_name()
-            .to_str()
-            .ok()
-            .filter(|name| *name != "." && *name != "..")
-        {
-            found.push(name.to_owned());
-        }
-    }
-    Ok(found)
 }
 
 fn candidate(
@@ -223,6 +261,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::super::{BlobStore, GcReport};
+    use super::LISTING_CHUNK;
 
     fn held_directory(path: &Path) -> OwnedFd {
         open(path, super::directory_flags(), Mode::empty()).unwrap()
@@ -256,6 +295,49 @@ mod tests {
             garbage.remove(&mut report).unwrap();
         }
         assert_eq!(fs::read(outside.join("abcdef.png")).unwrap(), b"outside");
+    }
+
+    #[test]
+    fn a_shard_is_listed_a_chunk_at_a_time_not_as_a_whole() {
+        let directory = TempDir::new().unwrap();
+        let blobs = directory.path().join("blobs");
+        let shard = blobs.join("ab");
+        fs::create_dir_all(&shard).unwrap();
+        for index in 0..LISTING_CHUNK * 3 {
+            fs::write(shard.join(format!("{index:064x}.png")), b"stored").unwrap();
+        }
+        let store = BlobStore::open_at(&blobs);
+        let held = held_directory(&blobs);
+        let mut walk = store.garbage_walk(Duration::ZERO, held.as_fd()).unwrap();
+        assert_eq!(walk.next_batch(1).unwrap().len(), 1);
+        assert!(walk.buffered_names() <= LISTING_CHUNK);
+    }
+
+    #[test]
+    fn a_shard_larger_than_one_chunk_is_emptied_without_skipping_an_entry() {
+        let directory = TempDir::new().unwrap();
+        let blobs = directory.path().join("blobs");
+        let shard = blobs.join("ab");
+        fs::create_dir_all(&shard).unwrap();
+        let count = LISTING_CHUNK * 5 + 7;
+        for index in 0..count {
+            fs::write(shard.join(format!("{index:064x}.png")), b"stored").unwrap();
+        }
+        let store = BlobStore::open_at(&blobs);
+        let held = held_directory(&blobs);
+        let mut walk = store.garbage_walk(Duration::ZERO, held.as_fd()).unwrap();
+        let mut report = GcReport::default();
+        loop {
+            let batch = walk.next_batch(LISTING_CHUNK / 3).unwrap();
+            if batch.is_empty() {
+                break;
+            }
+            for garbage in batch {
+                garbage.remove(&mut report).unwrap();
+            }
+        }
+        assert_eq!(report.blobs_removed, u64::try_from(count).unwrap());
+        assert_eq!(fs::read_dir(&shard).unwrap().count(), 0);
     }
 
     #[test]

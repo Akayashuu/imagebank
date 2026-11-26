@@ -4,6 +4,7 @@
 mod entries;
 mod support;
 
+use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -159,6 +160,33 @@ fn measure_a_200k_sweep_alone() {
     writeln!(
         io::stdout().lock(),
         "alone removed {} sweep {:?}",
+        report.blobs_removed,
+        started.elapsed(),
+    )
+    .unwrap();
+}
+
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn measure_peak_rss_of_a_sweep_of_one_shard() {
+    let count = env::var("IMAGEBANK_MEASURE_ORPHANS")
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(100_000);
+    let (directory, bank) = bank();
+    let data = directory.path().join("data");
+    plant_orphans(&data, count);
+    let started = Instant::now();
+    let report = bank.collect_garbage().unwrap();
+    let peak = fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with("VmHWM"))
+        .unwrap_or_default()
+        .to_owned();
+    writeln!(
+        io::stdout().lock(),
+        "orphans {count} removed {} sweep {:?} {peak}",
         report.blobs_removed,
         started.elapsed(),
     )
