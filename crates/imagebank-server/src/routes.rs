@@ -59,6 +59,7 @@ type Shared = State<Arc<Bank>>;
 struct AppState {
     bank: Arc<Bank>,
     writes: Arc<Semaphore>,
+    timeout: Duration,
 }
 
 impl FromRef<AppState> for Arc<Bank> {
@@ -69,9 +70,15 @@ impl FromRef<AppState> for Arc<Bank> {
 
 /// The whole API, over a shared bank, answering only to the `localhost` name.
 pub fn router(bank: Arc<Bank>) -> Router {
+    router_with_timeout(bank, REQUEST_TIMEOUT)
+}
+
+/// The same API, with every request and every upload read given `timeout` instead of 60 seconds.
+pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
+        timeout,
     };
     Router::new()
         .route("/v1/health", get(health))
@@ -83,7 +90,7 @@ pub fn router(bank: Arc<Bank>) -> Router {
         .route("/v1/entries/{id}/history", get(history))
         .route("/v1/images/{hash}", get(image))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn(deadline))
+        .layer(middleware::from_fn_with_state(timeout, deadline))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             Arc::new(Guard::localhost()),
@@ -188,11 +195,11 @@ async fn search(
     Ok(Json(blocking(bank, move |bank| bank.search(&query)).await?))
 }
 
-async fn deadline(request: Request, next: Next) -> Response {
+async fn deadline(State(limit): State<Duration>, request: Request, next: Next) -> Response {
     if is_add(&request) {
         return next.run(request).await;
     }
-    match timeout(REQUEST_TIMEOUT, next.run(request)).await {
+    match timeout(limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
@@ -217,7 +224,7 @@ async fn add(
     let actor = actor(&headers)?;
     let multipart = multipart?;
     let permit = admit(&state.writes).await?;
-    let Ok(upload) = timeout(REQUEST_TIMEOUT, read_upload(multipart)).await else {
+    let Ok(upload) = timeout(state.timeout, read_upload(multipart)).await else {
         return Ok(StatusCode::REQUEST_TIMEOUT.into_response());
     };
     let upload = upload?;

@@ -34,7 +34,7 @@ use std::sync::Arc;
 use imagebank_core::Bank;
 use thiserror::Error;
 
-pub use routes::{MAX_BODY_BYTES, router};
+pub use routes::{MAX_BODY_BYTES, router, router_with_timeout};
 pub use socket::{SocketListener, bind, make_private};
 
 /// Why the server could not start.
