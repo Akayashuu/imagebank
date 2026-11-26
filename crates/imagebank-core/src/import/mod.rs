@@ -15,7 +15,7 @@ use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
-use crate::entry::{NewEntry, Origin};
+use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageInfo;
 use crate::name::{Actor, Slug};
@@ -255,7 +255,7 @@ impl Bank {
             collection: intake.batch.collection.clone(),
             name,
             origin: Origin::Imported,
-            source_path: Some(relative_to(&path, intake.base).display().to_string()),
+            source_path: source_label(&relative_to(&path, intake.base)),
             generation,
             annotation: AnnotationChange::default(),
         };

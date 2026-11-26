@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, CollectionSummary, DEFAULT_PAGE, EntryId, EntryName,
     Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
+    source_label,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -240,7 +241,7 @@ fn new_entry(args: AddArgs, source: &Path) -> Result<NewEntry, BankError> {
         collection: args.collection,
         name,
         origin: Origin::Uploaded,
-        source_path: Some(source.display().to_string()),
+        source_path: source_label(source),
         generation: args.generation,
         annotation: args.annotation,
     })
