@@ -245,6 +245,79 @@ fn the_index_picks_the_job_the_linear_scan_picks() {
     assert!(matched > total / 2, "{matched} of {total} paths matched a job");
 }
 
+fn dense_jobs(seed: u64, count: usize) -> Vec<(String, Option<&'static str>)> {
+    let mut random = Lcg(seed ^ 0x5bd1_e995);
+    let mut jobs: Vec<(String, Option<&'static str>)> = Vec::with_capacity(count);
+    for _ in 0..count {
+        let reference = if !jobs.is_empty() && random.below(8) == 0 {
+            let earlier = random.below(jobs.len());
+            jobs[earlier].0.clone()
+        } else {
+            let depth = random.below(4);
+            let mut parts: Vec<&str> = (0..depth).map(|_| random.pick(&PATH_PARTS)).collect();
+            parts.push(random.pick(&FILE_NAMES));
+            let mut text = parts.join("/");
+            match random.below(10) {
+                0 => text.insert_str(0, "./"),
+                1 => text.push('/'),
+                2 => text.clear(),
+                _ => {}
+            }
+            text
+        };
+        let name = (random.below(5) == 0).then(|| random.pick(&FILE_NAMES));
+        jobs.push((reference, name));
+    }
+    jobs
+}
+
+fn dense_manifest(jobs: &[(String, Option<&str>)]) -> String {
+    let objects = jobs
+        .iter()
+        .map(|(reference, name)| {
+            let mut job = Map::new();
+            job.insert("output".to_owned(), Value::String(reference.clone()));
+            if let Some(name) = name {
+                job.insert("name".to_owned(), Value::String((*name).to_owned()));
+            }
+            Value::Object(job)
+        })
+        .collect();
+    let mut root = Map::new();
+    root.insert("jobs".to_owned(), Value::Array(objects));
+    Value::Object(root).to_string()
+}
+
+fn dense_paths(seed: u64, count: usize) -> Vec<String> {
+    let mut random = Lcg(seed ^ 0x1b87_3593);
+    (0..count)
+        .map(|_| {
+            let depth = random.below(4);
+            let mut parts: Vec<&str> = (0..depth).map(|_| random.pick(&PATH_PARTS)).collect();
+            parts.push(random.pick(&FILE_NAMES));
+            parts.join("/")
+        })
+        .collect()
+}
+
+#[test]
+fn a_dense_manifest_picks_the_job_the_linear_scan_picks() {
+    let mut lookups = 0_usize;
+    for seed in 1..=6 {
+        let jobs = dense_jobs(seed, 1500);
+        let text = dense_manifest(&jobs);
+        let manifest = Manifest::parse(&text).unwrap();
+        let linear = linear_jobs(&text);
+        for path in dense_paths(seed, 4000) {
+            let expected = linear_job_for(&linear, &path).cloned();
+            let actual = manifest.job_for(&path).cloned();
+            assert_eq!(actual, expected, "{path}, dense seed {seed}");
+            lookups = lookups.saturating_add(1);
+        }
+    }
+    assert_eq!(lookups, 24_000);
+}
+
 #[test]
 fn ten_thousand_frames_link_to_their_own_job_among_two_thousand() {
     let jobs: Vec<String> = (0..2000)
