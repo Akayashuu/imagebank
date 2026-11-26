@@ -23,6 +23,8 @@ pub(crate) enum ApiError {
     MisdirectedHost,
     #[error("the Origin header is not this server's address")]
     ForeignOrigin,
+    #[error("the request comes from another site, the browser marked it cross-site or same-site")]
+    CrossSite,
     #[error("writes need a non-empty x-imagebank-client header")]
     ClientHeaderRequired,
     #[error("the worker running the request stopped")]
@@ -43,6 +45,7 @@ impl ApiError {
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::MisdirectedHost => (StatusCode::MISDIRECTED_REQUEST, "misdirected"),
             Self::ForeignOrigin => (StatusCode::FORBIDDEN, "forbidden_origin"),
+            Self::CrossSite => (StatusCode::FORBIDDEN, "cross_site"),
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
         }

@@ -104,7 +104,10 @@ the keys that look like a secret and redacts credential-shaped values
 Every entry has exactly one annotation, created as `unreviewed`, rating 0,
 no note, no tag. A change names the fields it moves; untouched fields stay.
 Tags are lowercase slugs, added and removed one by one so two agents tagging
-the same entry do not overwrite each other.
+the same entry do not overwrite each other. One change adds and removes at
+most 256 tags together, and a note holds at most 64 KiB (65 536 bytes). A change
+over either limit is refused as invalid input before anything is written: the
+annotation stays as it was and no journal row is added.
 
 ## Journal
 

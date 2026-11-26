@@ -1,55 +1,14 @@
 //! The bank's use cases, end to end against a real directory.
 
+mod support;
+
 use std::fs;
 use std::path::Path;
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, JournalField, Missing, NewEntry,
-    Origin, Rating, SearchQuery, Slug, Status,
+    AnnotationChange, BankError, ImportOptions, JournalField, Missing, Rating, SearchQuery, Status,
 };
-use tempfile::TempDir;
-
-#[cfg(test)]
-fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 0, salt]);
-    bytes
-}
-
-#[cfg(test)]
-fn slug(text: &str) -> Slug {
-    text.parse().unwrap()
-}
-
-#[cfg(test)]
-fn owner() -> Actor {
-    "owner".parse().unwrap()
-}
-
-#[cfg(test)]
-fn new_entry(name: &str) -> NewEntry {
-    NewEntry {
-        project: slug("enderbot"),
-        collection: slug("pets"),
-        name: name.parse().unwrap(),
-        origin: Origin::Uploaded,
-        source_path: None,
-        generation: Some(Generation {
-            prompt: Some(format!("a purple {name}")),
-            seed: Some(7),
-            ..Generation::by(slug("pixellab"))
-        }),
-        annotation: AnnotationChange::default(),
-    }
-}
-
-#[cfg(test)]
-fn bank() -> (TempDir, Bank) {
-    let directory = tempfile::tempdir().unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    (directory, bank)
-}
+use support::{bank, new_entry, owner, png, slug};
 
 #[test]
 fn an_added_image_comes_back_with_its_bytes_and_story() {
