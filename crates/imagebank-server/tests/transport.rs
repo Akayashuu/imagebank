@@ -408,3 +408,16 @@ async fn four_slow_uploads_do_not_delay_a_normal_add() {
         trickle.abort();
     }
 }
+
+#[tokio::test]
+async fn a_json_body_cut_by_the_floor_answers_408_stalled() {
+    let (_directory, path) = start().await;
+    let mut stream = UnixStream::connect(&path).await.unwrap();
+    stream.write_all(PATCH_START).await.unwrap();
+    let answer = timeout(PROGRESS_BOUND, read_to_end(&mut stream))
+        .await
+        .expect("a JSON body cut by the floor is answered within the progress bound");
+    let answer = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    assert!(answer.starts_with("http/1.1 408"), "{answer}");
+    assert!(answer.contains("stalled"), "{answer}");
+}

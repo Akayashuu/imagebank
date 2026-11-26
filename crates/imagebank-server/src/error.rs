@@ -142,6 +142,10 @@ impl From<JsonRejection> for ApiError {
     fn from(rejection: JsonRejection) -> Self {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
+        } else if over_budget(&rejection) {
+            Self::Saturated
+        } else if timed_out(&rejection) {
+            Self::Stalled
         } else {
             Self::invalid(rejection.body_text())
         }
