@@ -98,7 +98,7 @@ impl Bank {
                 fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
             }
             let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
-            ensure_free_space(staging.path())?;
+            ensure_free_space(staging.path(), bytes.len())?;
             create_private_new(&destination, &bytes)?;
             exported.push(ExportedEntry {
                 name: entry.name.as_str(),
@@ -118,6 +118,7 @@ impl Bank {
         };
         let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
+        ensure_free_space(staging.path(), text.len())?;
         create_private_new(&manifest_path, text.as_bytes())?;
         clear_empty_target(target)?;
         publish(&staging, target)?;

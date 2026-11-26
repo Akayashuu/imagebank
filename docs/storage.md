@@ -75,10 +75,14 @@ following links each time it opens.
   and replaces it when it is damaged.
 - A blob path that is a symlink is refused on read. On write it is replaced by
   the new file, never written through, so the link's target is left alone.
-- Before a new blob is written, and before each file of an export, the bank
-  checks that at least 512 MiB is free on the filesystem. Below that the write
-  is refused with an I/O error of kind storage-full, and no partial file is
-  left behind.
+- Before a new blob is written, before each file of an export, and before the
+  export manifest is written, the bank checks that the filesystem has at least
+  512 MiB plus the size of the pending write free. Below that the write is
+  refused with an I/O error of kind storage-full, and no partial file is left
+  behind.
+- SQLite WAL growth is not covered by this reserve. The reserve gates blob and
+  export writes only, so catalog writes can still fill the disk until the WAL
+  is checkpointed.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
   a symlink, is neither followed nor removed. The walk holds each folder open
   and removes entries relative to that handle, so a folder swapped for a link

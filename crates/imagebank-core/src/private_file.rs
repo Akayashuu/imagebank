@@ -13,14 +13,15 @@ pub(crate) const FREE_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
 const PERMISSION_BITS: u32 = 0o777;
 const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
 
-pub(crate) fn ensure_free_space(path: &Path) -> Result<(), BankError> {
+pub(crate) fn ensure_free_space(path: &Path, pending: usize) -> Result<(), BankError> {
     let stat =
         statvfs(path).map_err(|errno| BankError::io(FileAction::Write, path)(io::Error::from(errno)))?;
-    check_reserve(path, stat.f_bavail.saturating_mul(stat.f_frsize))
+    let pending = u64::try_from(pending).unwrap_or(u64::MAX);
+    check_reserve(path, stat.f_bavail.saturating_mul(stat.f_frsize), pending)
 }
 
-fn check_reserve(path: &Path, available: u64) -> Result<(), BankError> {
-    if available < FREE_SPACE_RESERVE {
+fn check_reserve(path: &Path, available: u64, pending: u64) -> Result<(), BankError> {
+    if available < FREE_SPACE_RESERVE.saturating_add(pending) {
         return Err(BankError::io(FileAction::Write, path)(io::Error::from(
             io::ErrorKind::StorageFull,
         )));
@@ -129,14 +130,27 @@ mod tests {
     #[test]
     fn a_disk_below_the_reserve_is_refused_as_storage_full() {
         assert!(matches!(
-            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE - 1),
+            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE - 1, 0),
             Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::StorageFull
         ));
     }
 
     #[test]
     fn a_disk_at_the_reserve_is_accepted() {
-        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE).unwrap();
+        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE, 0).unwrap();
+    }
+
+    #[test]
+    fn a_write_that_would_cross_the_reserve_is_refused() {
+        assert!(matches!(
+            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE + 10, 11),
+            Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::StorageFull
+        ));
+    }
+
+    #[test]
+    fn a_write_that_ends_exactly_at_the_reserve_is_accepted() {
+        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE + 10, 10).unwrap();
     }
 
     #[test]

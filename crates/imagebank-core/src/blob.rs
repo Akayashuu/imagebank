@@ -99,7 +99,7 @@ impl BlobStore {
         if stored_intact(&path, &info.hash)? {
             return Ok(None);
         }
-        ensure_free_space(&self.root)?;
+        ensure_free_space(&self.root, bytes.len())?;
         let mut temp = tempfile::Builder::new()
             .prefix(TEMP_PREFIX)
             .tempfile_in(&shard)
