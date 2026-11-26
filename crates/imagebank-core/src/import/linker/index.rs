@@ -387,3 +387,110 @@ mod size_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod partition_tests {
+    use std::cmp::{Ordering, Reverse};
+
+    use super::{Best, Entry, Table};
+
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn draw(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            self.0 >> 33
+        }
+
+        fn letter(&mut self) -> char {
+            match self.draw() & 3 {
+                0 => 'a',
+                1 => 'b',
+                2 => '/',
+                _ => '.',
+            }
+        }
+
+        fn word(&mut self) -> String {
+            let length = self.draw() & 7;
+            (0..length).map(|_| self.letter()).collect()
+        }
+    }
+
+    fn sorted(words: impl IntoIterator<Item = String>) -> Vec<Box<str>> {
+        let mut words: Vec<String> = words.into_iter().collect();
+        words.sort_unstable_by(|left, right| left.bytes().rev().cmp(right.bytes().rev()));
+        words.into_iter().map(String::into_boxed_str).collect()
+    }
+
+    fn table_over(keys: &[Box<str>]) -> Table {
+        let entries = (0..keys.len())
+            .map(|index| Entry {
+                reference: u32::try_from(index).unwrap(),
+                best: Best {
+                    length: 0,
+                    job: Reverse(0),
+                },
+            })
+            .collect();
+        Table {
+            entries,
+            ..Table::default()
+        }
+    }
+
+    fn precedes(candidate: &str, probe: &str) -> bool {
+        candidate.bytes().rev().cmp(probe.bytes().rev()) == Ordering::Less
+    }
+
+    fn assert_same_partition(keys: &[Box<str>], probe: &str) {
+        let texts: Vec<&str> = keys.iter().map(AsRef::as_ref).collect();
+        let expected = texts.partition_point(|candidate| precedes(candidate, probe));
+        let found = table_over(keys)
+            .partition_point(keys, |candidate| precedes(candidate, probe))
+            .unwrap();
+        assert_eq!(found, expected, "probe {probe:?} over {texts:?}");
+    }
+
+    #[test]
+    fn an_empty_table_partitions_at_zero() {
+        assert_same_partition(&sorted(Vec::new()), "");
+        assert_same_partition(&sorted(Vec::new()), "a");
+    }
+
+    #[test]
+    fn a_table_wholly_before_the_probe_partitions_at_its_length() {
+        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "z");
+        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "b/");
+    }
+
+    #[test]
+    fn a_table_wholly_after_the_probe_partitions_at_zero() {
+        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "");
+        assert_same_partition(&sorted(["a", "b", "ab"].map(String::from)), "0");
+    }
+
+    #[test]
+    fn duplicate_keys_partition_before_the_first_of_their_run() {
+        let keys = sorted(["x", "x", "x", "y", "y"].map(String::from));
+        for probe in ["w", "x", "y", "z"] {
+            assert_same_partition(&keys, probe);
+        }
+    }
+
+    #[test]
+    fn random_tables_partition_like_the_standard_library() {
+        let mut rng = Lcg(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..40 {
+            let count = rng.draw() & 63;
+            let keys = sorted((0..count).map(|_| rng.word()));
+            for _ in 0..30 {
+                let probe = rng.word();
+                assert_same_partition(&keys, &probe);
+            }
+        }
+    }
+}

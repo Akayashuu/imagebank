@@ -76,3 +76,16 @@ fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
     let page = bank.search(&SearchQuery::default()).unwrap();
     assert_eq!(page.total, 0);
 }
+
+#[test]
+fn a_lookup_overflow_fails_only_its_image() {
+    let failure = link_failure(
+        PathBuf::from("batch/frame.png"),
+        &IndexOverflow::Dangling { value: 3 },
+    );
+    assert_eq!(failure.path, PathBuf::from("batch/frame.png"));
+    assert_eq!(
+        failure.reason,
+        "the index entry points at the reference 3, which the reference table does not hold"
+    );
+}

@@ -5,7 +5,8 @@ use std::string::FromUtf8Error;
 mod index;
 mod locations;
 
-use self::index::{Index, IndexOverflow, MAX_REFERENCE_SEPARATORS};
+pub(super) use self::index::IndexOverflow;
+use self::index::{Index, MAX_REFERENCE_SEPARATORS};
 use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;

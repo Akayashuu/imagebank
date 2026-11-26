@@ -9,7 +9,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::Serialize;
 use walkdir::WalkDir;
 
-use self::linker::Manifest;
+use self::linker::{IndexOverflow, Manifest};
 use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
@@ -167,10 +167,7 @@ impl Bank {
             let generation = match linked {
                 Ok(generation) => generation,
                 Err(error) => {
-                    report.failures.push(ImportFailure {
-                        path,
-                        reason: error.to_string(),
-                    });
+                    report.failures.push(link_failure(path, &error));
                     continue;
                 }
             };
@@ -297,6 +294,13 @@ fn discover(root: &Path) -> Result<Discovery, BankError> {
         push_batch(&mut found, directory)?;
     }
     Ok(found)
+}
+
+fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
+    ImportFailure {
+        path,
+        reason: Report(error).to_string(),
+    }
 }
 
 fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
