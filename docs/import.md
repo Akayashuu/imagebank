@@ -180,9 +180,9 @@ they are. Only structured shapes are redacted, never a word in a sentence.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
-credential keeps its other words and is recorded as `prompt` in
-`dropped_secrets`. The report lists each key once under `dropped_secrets`,
-whether it was dropped or redacted.
+credential keeps its other words and is counted in the `redacted` total of
+its file's `dropped_keys` entry. The report never names a key, dropped or
+redacted; it counts them per file.
 
 ## Failures that stop one thing only
 
@@ -228,10 +228,14 @@ images linked to a job, images skipped, and `failures`: files with an image
 extension whose bytes are not a readable image, listed with the reason and
 left out without stopping the import.
 
-`dropped_keys` lists, for each manifest and each image that had keys dropped
-by the allowlist, its path and the number of keys dropped. The CLI prints one
-`dropped keys` line per file. `dropped_secrets` names every dropped or redacted
-key, once each.
+`dropped_keys` lists, for each manifest and each image that lost a key or a
+value, its path, `dropped` (the number of keys the allowlist dropped) and
+`redacted` (the number of values redacted as credentials). No key name appears
+in the report, in the CLI or in the JSON that the MCP `bank_import` tool
+answers, so a secret-named key cannot leak through the output. The CLI prints one
+`dropped keys` line per file, with its two counts:
+`dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
+separated.
 
 ## Idempotence
 
