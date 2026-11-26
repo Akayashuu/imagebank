@@ -22,8 +22,11 @@ const STALL_BOUND: Duration = Duration::from_secs(45);
 const PROGRESS_BOUND: Duration = Duration::from_secs(20);
 const WRITE_SLOTS: usize = 4;
 const TRICKLE_STEPS: usize = 20;
+const SLOT_TRICKLE_STEPS: usize = 120;
+const SLOT_TRICKLE_CHUNK: usize = 2 * 1024;
 const IMAGE_STREAM_CAP: usize = 128;
 const LARGE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
+const ADD_BOUND: Duration = Duration::from_secs(30);
 
 #[cfg(test)]
 async fn start() -> (TempDir, PathBuf) {
@@ -169,9 +172,14 @@ async fn an_idle_keep_alive_connection_is_closed_within_the_bound() {
 
 #[cfg(test)]
 fn large_png() -> Vec<u8> {
+    png_with_data(LARGE_IMAGE_BYTES)
+}
+
+#[cfg(test)]
+fn png_with_data(data_bytes: usize) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend(png_chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
-    bytes.extend(png_chunk(*b"IDAT", &vec![0; LARGE_IMAGE_BYTES]));
+    bytes.extend(png_chunk(*b"IDAT", &vec![0; data_bytes]));
     bytes.extend(png_chunk(*b"IEND", &[]));
     bytes
 }
@@ -277,14 +285,14 @@ async fn a_write_past_the_slots_is_refused_503_with_retry_after() {
         let mut stream = UnixStream::connect(&path).await.unwrap();
         stream
             .write_all(
-                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
+                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 4194304\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
             )
             .await
             .unwrap();
         trickles.push(tokio::spawn(async move {
-            for _ in 0..TRICKLE_STEPS {
-                sleep(Duration::from_secs(1)).await;
-                if stream.write_all(b" ").await.is_err() {
+            for _ in 0..SLOT_TRICKLE_STEPS {
+                sleep(Duration::from_millis(100)).await;
+                if stream.write_all(&[b' '; SLOT_TRICKLE_CHUNK]).await.is_err() {
                     break;
                 }
             }
@@ -305,6 +313,61 @@ async fn a_write_past_the_slots_is_refused_503_with_retry_after() {
     assert!(answer.starts_with(b"HTTP/1.1 503"));
     assert!(head.contains("\r\nretry-after: 10\r\n"));
     assert!(head.contains("at capacity, retry in 10 seconds"));
+    for trickle in trickles {
+        trickle.abort();
+    }
+}
+
+#[cfg(test)]
+fn normal_add_request() -> Vec<u8> {
+    let entry = "{\"project\":\"enderbot\",\"collection\":\"pets\"}";
+    let mut body = format!(
+        "--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n--x\r\nContent-Disposition: form-data; name=\"image\"; filename=\"tiny.png\"\r\nContent-Type: image/png\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend(png_with_data(16));
+    body.extend_from_slice(b"\r\n--x--\r\n");
+    let head = format!(
+        "POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut request = head.into_bytes();
+    request.extend(body);
+    request
+}
+
+#[tokio::test]
+async fn four_trickling_uploads_do_not_keep_a_normal_add_out() {
+    let (_directory, path) = start().await;
+    let mut trickles = Vec::new();
+    for _ in 0..WRITE_SLOTS {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(
+                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
+            )
+            .await
+            .unwrap();
+        trickles.push(tokio::spawn(async move {
+            for _ in 0..TRICKLE_STEPS {
+                sleep(Duration::from_secs(1)).await;
+                if stream.write_all(b" ").await.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    sleep(Duration::from_millis(500)).await;
+    let mut added = UnixStream::connect(&path).await.unwrap();
+    added.write_all(&normal_add_request()).await.unwrap();
+    let answer = timeout(ADD_BOUND, read_to_end(&mut added))
+        .await
+        .expect("a normal add is answered while the trickles hold the slots");
+    assert!(
+        answer.starts_with(b"HTTP/1.1 201"),
+        "a normal add must succeed once the trickles are cut, got {}",
+        String::from_utf8_lossy(&answer.iter().take(40).copied().collect::<Vec<u8>>())
+    );
     for trickle in trickles {
         trickle.abort();
     }

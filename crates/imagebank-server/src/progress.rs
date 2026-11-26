@@ -1,3 +1,4 @@
+use std::cmp::min;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -5,8 +6,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
+use axum::body::{Body, Bytes};
+use futures_util::stream::{self, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout_at};
 
 /// How long a connection may move no bytes in either direction before it is closed.
 pub(crate) const STALL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -88,4 +91,47 @@ pub(crate) async fn stalled(activity: Activity) {
         }
         sleep(STALL_TIMEOUT.saturating_sub(idle)).await;
     }
+}
+
+pub(crate) const BODY_FLOOR_BYTES_PER_SECOND: u64 = 16 * 1024;
+pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
+
+pub(crate) fn paced(body: Body, budget: Duration) -> Body {
+    let started = Instant::now();
+    let ends = started + budget;
+    Body::from_stream(paced_chunks(body.into_data_stream(), started, ends))
+}
+
+fn paced_chunks<S>(
+    chunks: S,
+    started: Instant,
+    ends: Instant,
+) -> impl Stream<Item = Result<Bytes, axum::Error>>
+where
+    S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+{
+    stream::unfold((chunks, 0_u64), move |(mut chunks, received)| async move {
+        let due = min(floor_due(started, received), ends);
+        match timeout_at(due.into(), chunks.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                let received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                Some((Ok(chunk), (chunks, received)))
+            }
+            Ok(Some(Err(error))) => Some((Err(error), (chunks, received))),
+            Ok(None) => None,
+            Err(_elapsed) => Some((Err(too_slow()), (chunks, received))),
+        }
+    })
+}
+
+fn floor_due(started: Instant, received: u64) -> Instant {
+    let owed_millis = received.saturating_mul(1000) / BODY_FLOOR_BYTES_PER_SECOND;
+    started + BODY_GRACE + Duration::from_millis(owed_millis)
+}
+
+fn too_slow() -> axum::Error {
+    axum::Error::new(io::Error::new(
+        io::ErrorKind::TimedOut,
+        "the request body arrives too slowly",
+    ))
 }

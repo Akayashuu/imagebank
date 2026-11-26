@@ -34,6 +34,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
+use crate::progress::paced;
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
@@ -213,6 +214,7 @@ async fn search(
 }
 
 async fn deadline(State(limit): State<Duration>, request: Request, next: Next) -> Response {
+    let request = request.map(|body| paced(body, limit));
     match timeout(limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
