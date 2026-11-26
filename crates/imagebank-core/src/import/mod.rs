@@ -190,7 +190,7 @@ impl Bank {
         };
         let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
         for (path, named) in image_names(&batch.directory) {
-            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
+            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
             if chunk_is_full(&chunk) {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
@@ -230,17 +230,17 @@ impl Bank {
         named: ImageName,
         chunk: &mut Vec<StagedImage>,
         report: &mut ImportReport,
-    ) -> Result<(), BankError> {
+    ) {
         let (relative_path, name) = match named {
             ImageName::Named { relative, name } => (relative, name),
             ImageName::Refused(reason) => {
                 report.failures.push(ImportFailure { path, reason });
-                return Ok(());
+                return;
             }
         };
         if taken.is_taken(name.as_str()) {
             report.skipped = report.skipped.saturating_add(1);
-            return Ok(());
+            return;
         }
         if let Some(other) = taken.confusable_with(name.as_str()) {
             let refusal = BankError::Confusable {
@@ -253,7 +253,7 @@ impl Bank {
                 path,
                 reason: refusal.to_string(),
             });
-            return Ok(());
+            return;
         }
         let mut findings = Findings::default();
         let linked = intake.manifest.map_or(Ok(None), |manifest| {
@@ -264,7 +264,7 @@ impl Bank {
             Ok(generation) => generation,
             Err(error) => {
                 report.failures.push(link_failure(path, &error));
-                return Ok(());
+                return;
             }
         };
         let entry = NewEntry {
@@ -286,13 +286,12 @@ impl Bank {
                         .linked
                         .saturating_add(u64::from(entry.generation.is_some()));
                 }
-                Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+                Err(error) => report.failures.push(ImportFailure {
                     path,
-                    reason: refused.to_string(),
+                    reason: Report(&error).to_string(),
                 }),
-                Err(error) => return Err(error),
             }
-            return Ok(());
+            return;
         }
         let staged = Self::read_image_file(&path).and_then(|bytes| {
             let image = ImageInfo::read(&bytes)?;
@@ -308,13 +307,11 @@ impl Bank {
                     bytes,
                 });
             }
-            Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+            Err(error) => report.failures.push(ImportFailure {
                 path,
-                reason: refused.to_string(),
+                reason: Report(&error).to_string(),
             }),
-            Err(error) => return Err(error),
         }
-        Ok(())
     }
 
     fn flush_chunk(
