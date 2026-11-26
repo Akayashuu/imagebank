@@ -2,6 +2,9 @@
 
 mod support;
 
+use std::fs;
+use std::path::Path;
+
 use imagebank_core::{
     AnnotationChange, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Slug,
 };
@@ -150,4 +153,29 @@ fn removing_one_tag_keeps_the_others_and_adds_land() {
         .unwrap();
     let names: Vec<&str> = annotation.tags.iter().map(Slug::as_str).collect();
     assert_eq!(names, ["alpha", "delta", "gamma"]);
+}
+
+fn files_under(directory: &Path) -> usize {
+    fs::read_dir(directory).map_or(0, |entries| {
+        entries
+            .flatten()
+            .map(|entry| {
+                let child = entry.path();
+                if child.is_dir() { files_under(&child) } else { 1 }
+            })
+            .sum()
+    })
+}
+
+#[test]
+fn an_add_over_the_tag_cap_writes_no_blob() {
+    let (directory, bank) = bank();
+    let mut entry = new_entry("otter");
+    entry.annotation.tags_add = (0..257).map(|index| slug(&format!("tag-{index}"))).collect();
+    let error = bank.add(&png(8, 8, 16), &entry, &owner()).unwrap_err();
+    assert!(matches!(
+        error,
+        BankError::Input(InvalidInput::TooManyTags { .. })
+    ));
+    assert_eq!(files_under(&directory.path().join("data").join("blobs")), 0);
 }

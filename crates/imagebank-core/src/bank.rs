@@ -102,6 +102,7 @@ impl Bank {
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
     pub fn add(&self, bytes: &[u8], entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
         let image = ImageInfo::read(bytes)?;
+        entry.annotation.check_limits()?;
         let _writing = lock_file(&self.root, LockKind::Shared)?;
         self.blobs.put(&image, bytes)?;
         self.catalog.add_entry(entry, &image, actor)
