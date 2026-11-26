@@ -1,6 +1,7 @@
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use serde_json::{Map, json};
+use unicode_normalization::UnicodeNormalization;
 
 use super::{Findings, strip_object};
 
@@ -80,5 +81,21 @@ fn every_default_ignorable_code_point_inside_a_secret_key_is_ignored() {
                 u32::from(filler)
             );
         }
+    }
+}
+
+#[test]
+fn every_symbol_whose_compatibility_form_is_alphanumeric_separates_a_secret_key() {
+    let symbols = code_points_where(|character| {
+        !character.is_alphanumeric() && character.nfkd().any(char::is_alphanumeric)
+    });
+    assert_eq!(symbols.len(), 902);
+    for symbol in symbols {
+        let text = format!("password{symbol}: {MARKER}");
+        assert!(
+            !scrubbed(&text).contains(MARKER),
+            "U+{:04X} leaks as a key tail: {text:?}",
+            u32::from(symbol)
+        );
     }
 }

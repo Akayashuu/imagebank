@@ -263,8 +263,9 @@ is redacted and the key is recorded as holding a credential:
   `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
   (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
   and `api key:` all name a secret. A separator is any other code point that
-  is not alphanumeric after NFKD, so `:`, `=`, `：`, `＝`, `∶` and a
-  spacing mark all separate a key from its value. Whitespace is not a
+  is not alphanumeric, or whose NFKD form holds no alphanumeric, so `:`, `=`,
+  `：`, `＝`, `∶`, a spacing mark, and a currency or letterlike symbol such as
+  `₨` and `℀` all separate a key from its value. Whitespace is not a
   separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and

@@ -65,7 +65,9 @@ fn is_separator(character: char) -> bool {
     if CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark {
         return true;
     }
-    !character.nfkd().any(char::is_alphanumeric) || is_colon_or_equals_look_alike(character)
+    !character.is_alphanumeric()
+        || !character.nfkd().any(char::is_alphanumeric)
+        || is_colon_or_equals_look_alike(character)
 }
 
 fn is_colon_or_equals_look_alike(character: char) -> bool {
