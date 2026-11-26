@@ -12,7 +12,16 @@ pub(super) struct Index {
     file_names: HashMap<String, Best>,
     folders: HashMap<String, Best>,
     names: HashMap<String, usize>,
+    too_deep: Vec<TooDeep>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct TooDeep {
+    pub(super) position: usize,
+    pub(super) separators: usize,
+}
+
+pub(super) const MAX_REFERENCE_SEPARATORS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Best {
@@ -28,6 +37,11 @@ impl Index {
                 index.names.entry(name.to_owned()).or_insert(position);
             }
             for reference in references(job) {
+                let separators = reference.matches('/').count();
+                if separators > MAX_REFERENCE_SEPARATORS {
+                    index.too_deep.push(TooDeep { position, separators });
+                    continue;
+                }
                 let candidate = Best {
                     length: reference.len(),
                     job: Reverse(position),
@@ -60,6 +74,18 @@ impl Index {
 
     pub(super) fn named(&self, stem: &str) -> Option<usize> {
         self.names.get(stem).copied()
+    }
+
+    pub(super) fn too_deep(&self) -> &[TooDeep] {
+        &self.too_deep
+    }
+
+    #[cfg(test)]
+    pub(super) fn key_count(&self) -> usize {
+        self.paths
+            .len()
+            .saturating_add(self.file_names.len())
+            .saturating_add(self.folders.len())
     }
 }
 

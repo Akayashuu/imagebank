@@ -116,6 +116,14 @@ impl Bank {
             }
         };
         let existing = self.catalog.entry_names(&options.project, &batch.collection)?;
+        if let Some(manifest) = &manifest {
+            report
+                .failures
+                .extend(manifest.unlinkable().into_iter().map(|reason| ImportFailure {
+                    path: manifest_path.clone(),
+                    reason,
+                }));
+        }
         if let Some(manifest) = &manifest
             && !options.dry_run
         {

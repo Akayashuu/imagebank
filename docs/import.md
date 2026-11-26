@@ -38,6 +38,11 @@ inside the manifest and keeps the best match:
    longest such folder winning (animation frames under one job);
 3. **name**: the object's `name` equals the file stem.
 
+A string with more than 32 `/` separators is not used by steps 1 and 2: the
+importer would otherwise index every one of its suffixes. Such a string is
+listed in `failures` with the job it belongs to, and the images it would have
+matched fall back to step 3.
+
 From the matched job it fills the generation columns with the first field
 present among:
 

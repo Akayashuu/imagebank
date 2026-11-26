@@ -4,7 +4,7 @@ use std::path::Path;
 
 mod index;
 
-use self::index::Index;
+use self::index::{Index, MAX_REFERENCE_SEPARATORS};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -139,6 +139,20 @@ impl Manifest {
             .and_then(Value::as_object)
             .and_then(|api| first_text(api, &["model_name", "model"]))
             .or_else(|| first_text(root, &["model"]))
+    }
+
+    pub(super) fn unlinkable(&self) -> Vec<String> {
+        self.index
+            .too_deep()
+            .iter()
+            .map(|deep| {
+                let pointer = self.jobs.get(deep.position).map_or("", String::as_str);
+                format!(
+                    "the job at {pointer} has a reference with {} path separators, above the limit of {MAX_REFERENCE_SEPARATORS}, so it is not used to link images to jobs",
+                    deep.separators
+                )
+            })
+            .collect()
     }
 
     fn job_for(&self, relative_path: &str) -> Option<&Map<String, Value>> {

@@ -264,3 +264,24 @@ fn ten_thousand_frames_link_to_their_own_job_among_two_thousand() {
         }
     }
 }
+
+#[test]
+fn a_reference_deeper_than_the_cap_takes_no_index_keys() {
+    let deep = vec!["a"; 2000].join("/");
+    let text = format!(r#"{{"jobs":[{{"output":"{deep}"}}]}}"#);
+    let manifest = Manifest::parse(&text).unwrap();
+    assert_eq!(manifest.index.key_count(), 0);
+    assert_eq!(manifest.unlinkable().len(), 1);
+    assert!(manifest.job_for(&format!("{deep}/frame.png")).is_none());
+}
+
+#[test]
+fn a_reference_at_the_cap_still_links_its_images() {
+    let reference = vec!["a"; 33].join("/");
+    let text =
+        format!(r#"{{"api":{{"model_name":"m"}},"jobs":[{{"name":"capped","output":"{reference}"}}]}}"#);
+    let manifest = Manifest::parse(&text).unwrap();
+    assert_eq!(manifest.unlinkable(), Vec::<String>::new());
+    let job = manifest.job_for(&format!("{reference}/frame.png")).unwrap();
+    assert_eq!(job.get("name"), Some(&Value::String("capped".to_owned())));
+}
