@@ -11,8 +11,7 @@ use tempfile::TempDir;
 use tower::ServiceExt;
 
 const BOUNDARY: &str = "imagebank-test-boundary";
-const PORT: u16 = 7420;
-const HOST: &str = "127.0.0.1:7420";
+const HOST: &str = "localhost";
 const CLIENT: &str = "x-imagebank-client";
 
 #[cfg(test)]
@@ -27,7 +26,7 @@ fn png(salt: u8) -> Vec<u8> {
 fn app() -> (TempDir, Router) {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path()).unwrap();
-    (directory, imagebank_server::router(Arc::new(bank), PORT))
+    (directory, imagebank_server::router(Arc::new(bank)))
 }
 
 #[cfg(test)]
@@ -185,13 +184,40 @@ async fn creating_a_project_twice_answers_created_then_ok() {
 }
 
 #[tokio::test]
-async fn a_public_address_is_refused() {
-    let address = "0.0.0.0:7420".parse().unwrap();
-    let refused = imagebank_server::bind(address).await.unwrap_err();
-    assert!(matches!(
-        refused,
-        imagebank_server::ServeError::NotLoopback { .. }
-    ));
+async fn a_request_from_another_site_is_refused_and_same_origin_is_served() {
+    let (_directory, app) = app();
+    for site in ["cross-site", "same-site"] {
+        let request = Request::get("/v1/projects")
+            .header("host", HOST)
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(
+            error_of(&app, request).await,
+            (StatusCode::FORBIDDEN, "cross_site".to_owned())
+        );
+    }
+    for site in ["same-origin", "none"] {
+        let request = Request::get("/v1/projects")
+            .header("host", HOST)
+            .header("sec-fetch-site", site)
+            .body(Body::empty())
+            .unwrap();
+        assert_eq!(send(&app, request).await.0, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn a_tcp_address_is_no_longer_a_host_of_this_server() {
+    let (_directory, app) = app();
+    let request = Request::get("/v1/projects")
+        .header("host", "127.0.0.1:7420")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::MISDIRECTED_REQUEST, "misdirected".to_owned())
+    );
 }
 
 #[tokio::test]
@@ -258,8 +284,8 @@ async fn a_write_without_the_client_header_is_refused_and_stores_nothing() {
 async fn a_loopback_origin_naming_its_client_may_write() {
     let (_directory, app) = app();
     let request = Request::post("/v1/projects")
-        .header("host", "localhost:7420")
-        .header("origin", "http://localhost:7420")
+        .header("host", "localhost")
+        .header("origin", "http://localhost")
         .header("content-type", "application/json")
         .header(CLIENT, "herrscher")
         .body(Body::from(json!({"name": "shangdi"}).to_string()))
@@ -297,7 +323,7 @@ async fn an_absolute_uri_naming_a_foreign_authority_is_misdirected() {
 #[tokio::test]
 async fn an_absolute_uri_naming_a_loopback_authority_is_served() {
     let (_directory, app) = app();
-    let request = Request::get("http://127.0.0.1:7420/v1/health")
+    let request = Request::get("http://localhost/v1/health")
         .header("host", HOST)
         .body(Body::empty())
         .unwrap();

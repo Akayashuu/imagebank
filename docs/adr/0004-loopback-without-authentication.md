@@ -1,6 +1,6 @@
 # 0004. The HTTP API listens on loopback only and has no authentication yet
 
-Date: 2026-11-25. Status: accepted.
+Date: 2026-11-25. Status: superseded by [ADR 0008](0008-owner-only-unix-socket.md).
 
 ## Context
 

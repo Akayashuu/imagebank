@@ -20,7 +20,7 @@ defaults to `owner`.
 | `import <dir> --project <p> [--generator <name>] [--dry-run]` | imports generation batches |
 | `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
-| `serve [--listen <addr>]` | runs the HTTP API |
+| `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
 | `mcp` | runs the MCP server on stdio |
 
 `export` refuses, before it writes anything, a target that names no folder of
@@ -35,9 +35,9 @@ example `imagebank export <project> <collection> ./exported`.
 |---|---|
 | 0 | done |
 | 2 | the command line is wrong |
-| 65 | an input does not parse or breaks a rule (bad name, bad JSON, not an image) |
+| 65 | an input does not parse or breaks a rule (bad name, bad JSON, not an image, more than 256 tags in one change, an entry that would hold more than 1024 tags, or a note over 64 KiB) |
 | 66 | a file or an entry does not exist |
 | 69 | the index stayed locked by another writer |
 | 73 | the name is already taken |
 | 74 | reading or writing a file failed |
-| 78 | the data directory or the listen address is unusable |
+| 78 | the data directory or the socket path is unusable |
