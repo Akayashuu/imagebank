@@ -93,20 +93,30 @@ following links each time it opens.
   for the exclusive lock before each batch and fails with a held error if it
   does not get it. It walks the folders without the lock. It then removes the
   candidates in batches of 256 files, taking the exclusive lock for each batch
-  and releasing it before the next, so an add waits at most one batch. Each
-  candidate is checked against the index again under the lock, so a blob
-  written by an add is never removed before its row exists, and an add in
-  flight is never swept. The lock is an advisory `flock`, released when the
-  process ends.
-- The lock is not fair: `flock` gives no queue, so a steady stream of adds can
-  delay a waiting `gc`. An add waits at most `SHARED_LOCK_WAIT` (10 seconds)
-  for a running `gc`, then fails with a `Held` error: the server answers 503
-  `busy` and the CLI exits unavailable, and nothing is written. `gc` itself
-  still blocks on its exclusive lock for its whole sweep, and no server route
-  runs `gc`, so only the CLI waits there. Run `imagebank gc` when no import or
-  agent session is writing. An add that is still waiting after 10 seconds
-  answers 503 `busy` and stores nothing, so an add never commits after its
-  answer.
+  and releasing it before the next. Each candidate is checked against the index
+  again under the lock, so a blob written by an add is never removed before its
+  row exists, and an add in flight is never swept. The lock is an advisory
+  `flock`, released when the process ends.
+- The handover between batches is what lets a waiting add in. `flock` gives no
+  queue, so without it a sweep that takes the lock again straight after each
+  batch starves the adds. A write that waits for the lock announces itself with
+  a shared lock on `gc.intent`, a second file in the data directory, for as
+  long as it waits. After each batch `gc` tries that file: when a write holds
+  it, `gc` leaves the lock free for 10 milliseconds before the next batch. Waiting
+  writes poll every 5 milliseconds, so one of them takes the lock inside that
+  gap. A write therefore waits at most two batches plus about 15 milliseconds,
+  not the whole sweep. The price is a longer sweep while writes arrive.
+  Measured on 200,000 blobs in release with a write every 20 milliseconds, the
+  sweep took 13.1 seconds before the handover, with writes waiting up to 7.5
+  seconds. With the handover it took 22.7 seconds, and all 789 writes finished,
+  p50 5.9 milliseconds, p95 15.9 milliseconds, the slowest 52.9 milliseconds.
+- An add waits at most `SHARED_LOCK_WAIT` (10 seconds) for a running `gc`,
+  then fails with a `Held` error: the server answers 503 `busy` and the CLI
+  exits unavailable, and nothing is written. `gc` itself still blocks on its
+  exclusive lock for its whole sweep, and no server route runs `gc`, so only the
+  CLI waits there. Run `imagebank gc` when no import or agent session is
+  writing. An add that is still waiting after 10 seconds answers 503 `busy` and
+  stores nothing, so an add never commits after its answer.
 
 ## Export
 

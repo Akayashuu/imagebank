@@ -15,7 +15,7 @@ use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 use crate::file::{read_regular_file, read_regular_file_within};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
-use crate::lock::{LockAnchor, lock_exclusive_within, lock_shared_within};
+use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
 use crate::private_file::{ensure_owned, refused};
 
@@ -386,9 +386,11 @@ impl Bank {
     /// Only files older than an hour go, so a write in progress in another
     /// process keeps its blob. The folders are walked without the bank's
     /// lock. The removals then take the exclusive lock in batches of 256
-    /// files, and each batch releases it before the next one is taken. Every
-    /// blob is checked against the index again under the lock, so an add that
-    /// landed during the walk keeps its blob. An add waits at most one batch.
+    /// files, and each batch releases it before the next one is taken. When a
+    /// write is waiting, the sweep leaves the lock free for a short gap before
+    /// the next batch, so a waiting write gets in. Every blob is checked
+    /// against the index again under the lock, so an add that landed during
+    /// the walk keeps its blob. A write waits at most two batches and the gap.
     ///
     /// # Errors
     ///
@@ -408,17 +410,23 @@ impl Bank {
             if let Some(hook) = self.between_batches {
                 hook(self);
             }
-            let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
-            for garbage in batch {
-                if self.still_garbage(garbage)? {
-                    garbage.remove(&mut report)?;
-                }
-            }
+            self.sweep_batch(batch, &mut report)?;
             if rest.is_empty() {
                 return Ok(report);
             }
+            hand_over(&self.anchor)?;
             pending = rest;
         }
+    }
+
+    fn sweep_batch(&self, batch: &[Garbage], report: &mut GcReport) -> Result<(), BankError> {
+        let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
+        for garbage in batch {
+            if self.still_garbage(garbage)? {
+                garbage.remove(report)?;
+            }
+        }
+        Ok(())
     }
 
     fn still_garbage(&self, garbage: &Garbage) -> Result<bool, BankError> {

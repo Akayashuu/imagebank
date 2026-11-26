@@ -14,7 +14,9 @@ use crate::error::{BankError, FileAction, Refusal};
 use crate::private_file::{ensure_owned, open_error, open_private, refused};
 
 pub(crate) const GC_LOCK_FILE: &str = "gc.lock";
-const LOCK_POLL: Duration = Duration::from_millis(20);
+const GC_INTENT_FILE: &str = "gc.intent";
+const LOCK_POLL: Duration = Duration::from_millis(5);
+const HANDOVER_GAP: Duration = Duration::from_millis(10);
 
 static LIVE_ANCHORS: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
 
@@ -94,6 +96,42 @@ impl LockAnchor {
         self.root.as_fd()
     }
 
+    fn intent(&self) -> Result<(PathBuf, fs::File), BankError> {
+        let path = self.path.with_file_name(GC_INTENT_FILE);
+        let descriptor = openat(
+            &self.root,
+            GC_INTENT_FILE,
+            OFlags::RDWR | OFlags::CREATE | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::RUSR | Mode::WUSR,
+        )
+        .map_err(|errno| open_error(&path, FileAction::Lock, io::Error::from(errno)))?;
+        let file = fs::File::from(descriptor);
+        let opened = file.metadata().map_err(BankError::io(FileAction::Lock, &path))?;
+        ensure_owned(&path, opened.uid())?;
+        Ok((path, file))
+    }
+
+    fn announce_waiter(&self) -> Result<fs::File, BankError> {
+        let (path, intent) = self.intent()?;
+        intent
+            .lock_shared()
+            .map_err(BankError::io(FileAction::Lock, &path))?;
+        Ok(intent)
+    }
+
+    fn writers_waiting(&self) -> Result<bool, BankError> {
+        let (path, intent) = self.intent()?;
+        match intent.try_lock() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(source)) => Err(BankError::Io {
+                action: FileAction::Lock,
+                path,
+                source,
+            }),
+        }
+    }
+
     fn is(&self, device: u64, inode: u64) -> bool {
         device == self.device && inode == self.inode
     }
@@ -115,7 +153,15 @@ fn lock_failure(path: &Path) -> impl Fn(Errno) -> BankError + '_ {
 }
 
 pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
+    let _announced = anchor.announce_waiter()?;
     acquire(anchor, wait, fs::File::try_lock_shared)
+}
+
+pub(crate) fn hand_over(anchor: &LockAnchor) -> Result<(), BankError> {
+    if anchor.writers_waiting()? {
+        thread::sleep(HANDOVER_GAP);
+    }
+    Ok(())
 }
 
 pub(crate) fn lock_exclusive_within(anchor: &LockAnchor, wait: Duration) -> Result<fs::File, BankError> {
