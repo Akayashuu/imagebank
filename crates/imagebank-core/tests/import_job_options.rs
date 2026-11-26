@@ -105,7 +105,10 @@ fn a_job_whose_canonical_options_are_exactly_at_the_cap_is_accepted() {
     assert_eq!(report.added, 3, "{:?}", report.failures);
     assert_eq!(stored_count(&fixture.bank), 3);
     assert!(
-        report.failures.iter().all(|failure| !failure.reason.contains("options")),
+        report
+            .failures
+            .iter()
+            .all(|failure| !failure.reason.contains("options")),
         "{:?}",
         report.failures
     );
