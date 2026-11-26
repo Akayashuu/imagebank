@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 use crate::annotation::Annotation;
 use crate::bank::{Bank, PRIVATE_DIR_MODE};
+use crate::catalog::Catalog;
 use crate::confusables::collision_key;
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
@@ -75,18 +76,32 @@ impl Bank {
         target: &Path,
     ) -> Result<ExportReport, BankError> {
         ensure_names_a_folder(target)?;
-        let summary = self
-            .collections(project)?
-            .into_iter()
-            .find(|summary| summary.name == *collection)
-            .ok_or_else(|| {
-                BankError::NotFound(Missing::Collection {
-                    project: project.clone(),
-                    collection: collection.clone(),
-                })
-            })?;
+        let (summary, mut entries) = self.catalog.snapshot(|connection| {
+            let summary = Catalog::collections_in(connection, project)?
+                .into_iter()
+                .find(|summary| summary.name == *collection)
+                .ok_or_else(|| {
+                    BankError::NotFound(Missing::Collection {
+                        project: project.clone(),
+                        collection: collection.clone(),
+                    })
+                })?;
+            let entries = read_in_pages(
+                EXPORT_PAGE_ENTRIES,
+                |after, limit| {
+                    let page =
+                        Catalog::collection_entries_after(connection, project, collection, after, limit)?;
+                    #[cfg(test)]
+                    if let Some(hook) = self.between_export_pages {
+                        hook(self);
+                    }
+                    Ok(page)
+                },
+                |entry: &Entry| entry.id.get(),
+            )?;
+            Ok((summary, entries))
+        })?;
         ensure_empty(target)?;
-        let mut entries = self.all_entries(project, collection)?;
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         let mut plan = SourcePlan::default();
         let sources: Vec<String> = entries.iter().map(|entry| plan.place(entry)).collect();
@@ -126,17 +141,6 @@ impl Bank {
             directory: target.to_owned(),
             images: u64::try_from(entries.len()).unwrap_or(u64::MAX),
         })
-    }
-
-    fn all_entries(&self, project: &Slug, collection: &Slug) -> Result<Vec<Entry>, BankError> {
-        read_in_pages(
-            EXPORT_PAGE_ENTRIES,
-            |after, limit| {
-                self.catalog
-                    .collection_entries_after(project, collection, after, limit)
-            },
-            |entry: &Entry| entry.id.get(),
-        )
     }
 }
 

@@ -66,6 +66,16 @@ impl Catalog {
         work(&connection)
     }
 
+    pub(crate) fn snapshot<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> Result<T, BankError>,
+    ) -> Result<T, BankError> {
+        self.read(|connection| {
+            let transaction = connection.unchecked_transaction()?;
+            work(&transaction)
+        })
+    }
+
     pub(crate) fn write<T>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, BankError>,

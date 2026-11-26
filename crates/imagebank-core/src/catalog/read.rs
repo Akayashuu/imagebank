@@ -36,7 +36,7 @@ impl Catalog {
     }
 
     pub(crate) fn collection_entries_after(
-        &self,
+        connection: &Connection,
         project: &Slug,
         collection: &Slug,
         after: i64,
@@ -54,7 +54,7 @@ impl Catalog {
         );
         let mut values = filter.values;
         values.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        self.read(|connection| read_entries(connection, &sql, &values))
+        read_entries(connection, &sql, &values)
     }
 
     pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {
@@ -115,37 +115,42 @@ impl Catalog {
     }
 
     pub(crate) fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
-        self.read(|connection| {
-            project_id(connection, project)?
-                .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
-            let mut statement = connection.prepare(
-                "SELECT c.name, c.purpose, c.metadata, c.created_at, \
+        self.read(|connection| Self::collections_in(connection, project))
+    }
+
+    pub(crate) fn collections_in(
+        connection: &Connection,
+        project: &Slug,
+    ) -> Result<Vec<CollectionSummary>, BankError> {
+        project_id(connection, project)?
+            .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
+        let mut statement = connection.prepare(
+            "SELECT c.name, c.purpose, c.metadata, c.created_at, \
                  (SELECT count(*) FROM entry e WHERE e.collection_id = c.id) \
                  FROM collection c JOIN project p ON p.id = c.project_id \
                  WHERE p.name = ? ORDER BY c.name DESC",
-            )?;
-            let rows = statement.query_map([project.as_str()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            })?;
-            rows.map(|row| {
-                let (name, purpose, metadata, created_at, entries) = row?;
-                Ok(CollectionSummary {
-                    project: project.clone(),
-                    name: name.parse()?,
-                    purpose,
-                    metadata: parse_object(&metadata)?,
-                    created_at: from_millis(created_at)?,
-                    entries: count(entries)?,
-                })
+        )?;
+        let rows = statement.query_map([project.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (name, purpose, metadata, created_at, entries) = row?;
+            Ok(CollectionSummary {
+                project: project.clone(),
+                name: name.parse()?,
+                purpose,
+                metadata: parse_object(&metadata)?,
+                created_at: from_millis(created_at)?,
+                entries: count(entries)?,
             })
-            .collect()
         })
+        .collect()
     }
 
     pub(crate) fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {

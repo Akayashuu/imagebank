@@ -47,6 +47,8 @@ pub struct Bank {
     anchor: Arc<LockAnchor>,
     #[cfg(test)]
     between_batches: Option<fn(&Bank)>,
+    #[cfg(test)]
+    pub(crate) between_export_pages: Option<fn(&Bank)>,
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
@@ -117,6 +119,8 @@ impl Bank {
             anchor,
             #[cfg(test)]
             between_batches: None,
+            #[cfg(test)]
+            between_export_pages: None,
             root,
         })
     }

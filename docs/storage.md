@@ -136,8 +136,15 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
-The entries are read in pages of 500, each page a query for the entries after
-the last id of the previous one, so no single query holds the whole collection
+The summary and every page of entries are read inside one read transaction, which
+is one snapshot of the index. An add or an annotation that lands while the export
+runs does not appear in it, and it does not make the export skip an entry. The `entry` table has no
+`AUTOINCREMENT`, so SQLite can give a new entry the id of a deleted row only when
+that row had the highest id. Within one export this cannot skip or repeat an
+entry; across two exports the ids and their order are not a stable identity.
+
+Inside that snapshot the entries are read in pages of 500, each page a query for
+the entries after the last id of the previous one, so no single query holds the whole collection
 and no `OFFSET` is needed, whose cost grew with each page. The manifest still
 holds the metadata of every entry in memory, but never the image bytes, which
 are read one file at a time. Before paging, the export read all entries in one

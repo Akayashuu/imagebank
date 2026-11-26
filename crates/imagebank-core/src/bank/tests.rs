@@ -11,6 +11,8 @@ use crate::entry::{NewEntry, Origin};
 use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::lock_exclusive_within;
 use crate::name::{Actor, Slug};
+use serde_json::Value;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn lock_is_free(bank: &Bank) {
     lock_exclusive_within(&bank.anchor, Duration::ZERO).unwrap();
@@ -111,4 +113,56 @@ fn a_relative_xdg_data_home_falls_back_to_an_absolute_home() {
         data_base(Some(os("relative/data")), Some(os("/home/someone"))),
         Some(PathBuf::from("/home/someone/.local/share"))
     );
+}
+
+static LATE_ENTRIES: AtomicUsize = AtomicUsize::new(0);
+
+fn entry_named(name: &str) -> NewEntry {
+    NewEntry {
+        project: "enderbot".parse::<Slug>().unwrap(),
+        collection: "pets".parse::<Slug>().unwrap(),
+        name: name.parse().unwrap(),
+        origin: Origin::Uploaded,
+        source_path: None,
+        generation: None,
+        annotation: AnnotationChange::default(),
+    }
+}
+
+fn add_during_export(bank: &Bank) {
+    let late = LATE_ENTRIES.fetch_add(1, Ordering::SeqCst);
+    bank.add(
+        fixture::png(8, 8, 3),
+        &entry_named(&format!("late-{late}")),
+        &"owner".parse::<Actor>().unwrap(),
+    )
+    .unwrap();
+}
+
+#[test]
+fn an_add_during_export_is_not_exported_and_skips_no_entry() {
+    let directory = TempDir::new().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    let bytes = fixture::png(8, 8, 3);
+    for index in 0..600 {
+        bank.add(bytes.clone(), &entry_named(&format!("entry-{index:03}")), &owner)
+            .unwrap();
+    }
+    bank.between_export_pages = Some(add_during_export);
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    let target = directory.path().join("out");
+    let report = bank.export(&project, &collection, &target).unwrap();
+    assert_eq!(report.images, 600);
+    let manifest: Value = serde_json::from_slice(&fs::read(target.join("manifest.json")).unwrap()).unwrap();
+    let mut names: Vec<&str> = manifest["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["name"].as_str().unwrap())
+        .collect();
+    names.sort_unstable();
+    let expected: Vec<String> = (0..600).map(|index| format!("entry-{index:03}")).collect();
+    assert_eq!(names, expected);
 }
