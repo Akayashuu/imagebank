@@ -68,11 +68,10 @@ impl FromRef<AppState> for Arc<Bank> {
 
 /// The whole API, over a shared bank, answering only to the `localhost` name.
 pub fn router(bank: Arc<Bank>) -> Router {
-    router_with_timeout(bank, REQUEST_TIMEOUT)
+    with_timeout(bank, REQUEST_TIMEOUT)
 }
 
-/// The same API, with every request and every upload read given `timeout` instead of 60 seconds.
-pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
+fn with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
@@ -388,3 +387,6 @@ fn image_response(
     }
     response
 }
+
+#[cfg(test)]
+mod tests;
