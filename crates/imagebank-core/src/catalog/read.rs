@@ -351,7 +351,7 @@ pub(super) fn search_plan(connection: &Connection, query: &SearchQuery) -> Resul
     Ok(lines.join("\n"))
 }
 
-const RARE_STATUS_MATCHES: i64 = 1_000;
+const RARE_STATUS_MATCHES: i64 = 2_000;
 
 fn joins_for(connection: &Connection, query: &SearchQuery) -> Result<&'static str, BankError> {
     if query.statuses.is_empty() {

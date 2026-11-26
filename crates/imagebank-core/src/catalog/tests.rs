@@ -330,6 +330,55 @@ fn a_rare_status_search_starts_from_its_annotations() {
     assert!(first.contains("annotation"), "{plan}");
 }
 
+fn rejected_entries_catalog(rejected: i64) -> (TempDir, Catalog) {
+    let (directory, catalog) = catalog();
+    add(&catalog, "cats", "seed").unwrap();
+    catalog
+        .write(IndexAction::Add, |transaction| {
+            transaction.execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1) \
+                 INSERT INTO entry (collection_id, image_hash, name, origin, created_at, name_skeleton, name_casefold) \
+                 SELECT e.collection_id, e.image_hash, 'bulk' || i, e.origin, i, 'bulk' || i, 'bulk' || i FROM n, entry e",
+                params![rejected],
+            )?;
+            Ok(transaction.execute(
+                "INSERT INTO annotation (entry_id, status, rating, note, updated_at) \
+                 SELECT id, 'reject', 0, '', 0 FROM entry WHERE name LIKE 'bulk%'",
+                [],
+            )?)
+        })
+        .unwrap();
+    (directory, catalog)
+}
+
+fn rejected_search_plan(catalog: &Catalog) -> String {
+    let query = SearchQuery {
+        statuses: vec!["reject".parse().unwrap()],
+        ..SearchQuery::default()
+    };
+    catalog
+        .read(IndexAction::Search, |connection| {
+            super::read::search_plan(connection, &query)
+        })
+        .unwrap()
+}
+
+#[test]
+fn a_status_with_two_thousand_matches_still_starts_from_its_annotations() {
+    let (_directory, catalog) = rejected_entries_catalog(2_000);
+    let plan = rejected_search_plan(&catalog);
+    let first = plan.lines().next().unwrap_or_default();
+    assert!(first.contains("annotation"), "{plan}");
+}
+
+#[test]
+fn a_status_with_two_thousand_and_one_matches_starts_from_its_entries() {
+    let (_directory, catalog) = rejected_entries_catalog(2_001);
+    let plan = rejected_search_plan(&catalog);
+    let first = plan.lines().next().unwrap_or_default();
+    assert!(!first.contains("annotation"), "{plan}");
+}
+
 #[test]
 fn a_failed_search_names_the_operation_without_the_statement() {
     let (_directory, catalog) = catalog();
