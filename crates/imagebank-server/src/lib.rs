@@ -20,9 +20,11 @@
 
 mod error;
 mod guard;
+mod range;
 mod routes;
 mod search;
 mod socket;
+mod transport;
 mod upload;
 
 use std::io;
@@ -32,7 +34,7 @@ use std::sync::Arc;
 use imagebank_core::Bank;
 use thiserror::Error;
 
-pub use routes::{MAX_BODY_BYTES, router};
+pub use routes::{MAX_BODY_BYTES, router, router_with_timeout};
 pub use socket::{SocketListener, bind, make_private};
 
 /// Why the server could not start.
@@ -98,7 +100,5 @@ pub async fn serve(
     bank: Bank,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    axum::serve(listener, router(Arc::new(bank)))
-        .with_graceful_shutdown(shutdown)
-        .await
+    transport::run(listener, router(Arc::new(bank)), shutdown).await
 }

@@ -22,22 +22,31 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
-| 408 | (no JSON body) | the request took longer than 60 s, usually a write waiting behind `imagebank gc`; the write may still commit, see below |
+| 408 | (no JSON body) | a read took longer than 60 s, or an upload did not arrive within 60 s; nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
 | 421 | `misdirected` | a `Host` header that is not `localhost`, or an absolute-form request URI whose authority is not `localhost` |
-| 503 | `busy` | the index stayed locked by another writer for five seconds |
+| 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
 
 The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
 
-A request that takes longer than 60 seconds answers 408 without a JSON body.
-The timeout covers every request. The server does not cancel a write: it may
-still commit. A client that retries the same upload must expect 409
-`conflict` for the same name, and should treat that 409 as success after it
-checks that the entry exists in the collection. The lock that makes a write
-wait is described in [storage](storage.md).
+Every response carries `X-Content-Type-Options: nosniff` and
+`Cross-Origin-Resource-Policy: same-origin`.
+
+The connection layer bounds its resources: a request header that is not
+complete within 10 seconds closes the connection, and at most 256 connections
+are served at once; the next one waits until a slot frees up. Writes pass an
+admission gate of 4 concurrent uploads, each waiting at most 10 seconds for a
+slot before the 503 `busy` answer.
+
+A read that takes longer than 60 seconds answers 408 without a JSON body. An
+upload that does not arrive within 60 seconds answers 408 the same way, before
+its write starts, so nothing is stored. An upload that reaches the bank is
+always answered with its real outcome: a write that waits behind `imagebank gc`
+answers 503 `busy` after 10 seconds, and nothing is written. The lock that
+makes a write wait is described in [storage](storage.md).
 
 ## Who may call
 
@@ -84,7 +93,7 @@ Every request is checked before its route runs
 | `GET /v1/entries/{id}` | | `Entry` |
 | `PATCH /v1/entries/{id}/annotation` | `AnnotationChange` | `Annotation` |
 | `GET /v1/entries/{id}/history` | | `[JournalRow]`, oldest first |
-| `GET /v1/images/{hash}` | | the bytes, with the image's content type |
+| `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; `Accept-Ranges: bytes` on every response. A single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers 206 with `Content-Range: bytes a-b/length` and only those bytes (`Content-Length` is the part length; `b` past the end is clamped). A start at or past the end, or a suffix of `-0`, answers 416 with `Content-Range: bytes */length` and no body. Several ranges, or a malformed `Range`, are ignored and the whole image answers 200 |
 
 ### Search query
 

@@ -5,6 +5,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use imagebank_core::{BankError, SHARED_LOCK_WAIT};
 use tempfile::TempDir;
 
 #[path = "support/entries.rs"]
@@ -54,8 +55,7 @@ fn an_add_waits_while_a_collection_holds_the_bank() {
     thread::scope(|scope| {
         let started = Instant::now();
         let control = spawn_op(scope, || {
-            bank.add(&png(32, 32, 2), &new_entry("octopus"), &owner())
-                .unwrap();
+            bank.add(png(32, 32, 2), &new_entry("octopus"), &owner()).unwrap();
         });
         assert!(
             control.recv_timeout(WINDOW).is_ok(),
@@ -65,7 +65,7 @@ fn an_add_waits_while_a_collection_holds_the_bank() {
         let collection = lock_file(&directory);
         collection.lock().unwrap();
         let held = spawn_op(scope, || {
-            bank.add(&png(32, 32, 3), &new_entry("squid"), &owner()).unwrap();
+            bank.add(png(32, 32, 3), &new_entry("squid"), &owner()).unwrap();
         });
         let finished_while_held = held.recv_timeout(lock_window).is_ok();
         drop(collection);
@@ -125,5 +125,23 @@ fn the_bank_lock_file_excludes_other_descriptors() {
     assert!(
         matches!(second.try_lock_shared(), Err(fs::TryLockError::WouldBlock)),
         "a shared lock must not be granted while an exclusive lock is held"
+    );
+}
+
+#[test]
+fn an_add_gives_up_once_its_wait_runs_out_behind_a_collection() {
+    let (directory, bank) = bank();
+    let collection = lock_file(&directory);
+    collection.lock().unwrap();
+    let started = Instant::now();
+    let outcome = bank.add(png(32, 32, 4), &new_entry("crab"), &owner());
+    let elapsed = started.elapsed();
+    assert!(
+        matches!(outcome, Err(BankError::Held { waited }) if waited == SHARED_LOCK_WAIT),
+        "an add behind a held bank must answer Held once its wait is over"
+    );
+    assert!(
+        elapsed >= SHARED_LOCK_WAIT && elapsed < SHARED_LOCK_WAIT + RELEASE_LIMIT,
+        "the add must return at its deadline, not block, took {elapsed:?}"
     );
 }

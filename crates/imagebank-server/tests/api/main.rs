@@ -1,102 +1,10 @@
 //! The API through its router, request by request.
 
-use std::sync::Arc;
+mod deadline;
+mod images;
+mod support;
 
-use axum::Router;
-use axum::body::{self, Body};
-use axum::http::{Method, Request, StatusCode};
-use imagebank_core::Bank;
-use imagebank_server::MAX_BODY_BYTES;
-use serde_json::{Value, json};
-use tempfile::TempDir;
-use tower::ServiceExt;
-
-const BOUNDARY: &str = "imagebank-test-boundary";
-const HOST: &str = "localhost";
-const CLIENT: &str = "x-imagebank-client";
-
-#[cfg(test)]
-fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes
-}
-
-#[cfg(test)]
-fn app() -> (TempDir, Router) {
-    let directory = tempfile::tempdir().unwrap();
-    let bank = Bank::open(directory.path()).unwrap();
-    (directory, imagebank_server::router(Arc::new(bank)))
-}
-
-#[cfg(test)]
-fn multipart(image: &[u8], file_name: &str, entry: &Value) -> Body {
-    let mut body = format!(
-        "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n\
-         --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{file_name}\"\r\n\
-         Content-Type: image/png\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(image);
-    body.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
-    Body::from(body)
-}
-
-#[cfg(test)]
-async fn send(app: &Router, request: Request<Body>) -> (StatusCode, Vec<u8>) {
-    let response = app.clone().oneshot(request).await.unwrap();
-    let status = response.status();
-    let bytes = body::to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    (status, bytes.to_vec())
-}
-
-#[cfg(test)]
-async fn error_of(app: &Router, request: Request<Body>) -> (StatusCode, String) {
-    let (status, body) = json_of(app, request).await;
-    (
-        status,
-        body["error"]["code"].as_str().unwrap_or_default().to_owned(),
-    )
-}
-
-#[cfg(test)]
-async fn json_of(app: &Router, request: Request<Body>) -> (StatusCode, Value) {
-    let (status, bytes) = send(app, request).await;
-    (status, serde_json::from_slice(&bytes).unwrap())
-}
-
-#[cfg(test)]
-fn get(uri: &str) -> Request<Body> {
-    Request::get(uri)
-        .header("host", HOST)
-        .body(Body::empty())
-        .unwrap()
-}
-
-#[cfg(test)]
-fn upload(image: &[u8], file_name: &str, entry: &Value) -> Request<Body> {
-    Request::post("/v1/entries")
-        .header("host", HOST)
-        .header(
-            "content-type",
-            format!("multipart/form-data; boundary={BOUNDARY}"),
-        )
-        .header("x-imagebank-actor", "agent:test")
-        .header(CLIENT, "test-client")
-        .body(multipart(image, file_name, entry))
-        .unwrap()
-}
+use support::*;
 
 #[tokio::test]
 async fn health_answers_ok() {
@@ -377,4 +285,15 @@ async fn a_rating_filter_that_is_not_a_number_is_invalid_and_named() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"]["code"], "invalid");
     assert!(body["error"]["message"].as_str().unwrap().contains("`five`"));
+}
+
+#[tokio::test]
+async fn every_response_says_no_sniffing_and_same_origin() {
+    let (_directory, app) = app();
+    let response = app.clone().oneshot(get("/v1/health")).await.unwrap();
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(response.headers()["cross-origin-resource-policy"], "same-origin");
+    let missing = app.clone().oneshot(get("/v1/nothing-here")).await.unwrap();
+    assert_eq!(missing.headers()["x-content-type-options"], "nosniff");
+    assert_eq!(missing.headers()["cross-origin-resource-policy"], "same-origin");
 }

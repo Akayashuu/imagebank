@@ -1,6 +1,7 @@
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use rusqlite::ErrorCode;
 use thiserror::Error;
@@ -40,6 +41,12 @@ pub enum BankError {
     /// Another process held the write lock for longer than the busy timeout.
     #[error("the index is locked by another writer, try again")]
     Busy(#[source] rusqlite::Error),
+    /// A collection held the bank for longer than the wait an add allows.
+    #[error("the bank stayed held by a collection for {waited:?}, try again")]
+    Held {
+        /// How long the add waited.
+        waited: Duration,
+    },
     /// A file could not be read or written.
     #[error("cannot {action} {}", path.display())]
     Io {
