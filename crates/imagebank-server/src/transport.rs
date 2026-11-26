@@ -2,8 +2,8 @@ use std::io;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::Router;
 use axum::serve::Listener;
+use axum::{Extension, Router};
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
@@ -71,7 +71,7 @@ pub(crate) async fn run(
         let service = if slot.is_reserved() {
             reserved.clone()
         } else {
-            router.clone()
+            router.clone().layer(Extension(activity.clone()))
         };
         let connection = builder
             .clone()

@@ -37,16 +37,25 @@ Every response carries `X-Content-Type-Options: nosniff` and
 
 The connection layer bounds its resources: a request header that is not
 complete within 10 seconds closes the connection, and at most 256 connections
-are served at once; the next one waits until a slot frees up. Writes pass an
-admission gate of 4 concurrent uploads, each waiting at most 10 seconds for a
-slot before the 503 `busy` answer.
+are served at once. Eight more connections are reserved for `GET /v1/health`,
+which they answer within 2 seconds; any other request on a reserved connection
+answers 503 `busy` with `Retry-After: 10`. Writes pass an admission gate of 4
+concurrent uploads, each waiting at most 10 seconds for a slot before the 503
+`busy` answer.
 
-A read that takes longer than 60 seconds answers 408 without a JSON body. An
-upload that does not arrive within 60 seconds answers 408 the same way, before
-its write starts, so nothing is stored. An upload that reaches the bank is
-always answered with its real outcome: a write that waits behind `imagebank gc`
-answers 503 `busy` after 10 seconds, and nothing is written. The lock that
-makes a write wait is described in [storage](storage.md).
+A request body must average at least 16 KiB per second after a 5 second grace
+period. A body that falls below that rate is cut off, which frees its write
+slot, and the request answers 408 where the server can still reply. Every
+request has a 60 second budget, the write slot wait included; a request that
+runs past it answers 408 without a JSON body. An upload that does not arrive
+in time answers 408 the same way, before its write starts, so nothing is
+stored. An upload that reaches the bank is always answered with its real
+outcome: a write that waits behind `imagebank gc` answers 503 `busy` after 10
+seconds, and nothing is written. The lock that makes a write wait is described
+in [storage](storage.md).
+
+A connection that moves no bytes for 30 seconds is closed. Time spent inside a
+handler does not count as silence, because the 60 second budget bounds it.
 
 ## Who may call
 

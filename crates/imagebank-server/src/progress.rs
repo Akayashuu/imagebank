@@ -2,7 +2,7 @@ use std::cmp::min;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ pub(crate) const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) struct Activity {
     started: Instant,
     last_millis: Arc<AtomicU64>,
+    working: Arc<AtomicUsize>,
 }
 
 impl Activity {
@@ -25,6 +26,14 @@ impl Activity {
         Self {
             started: Instant::now(),
             last_millis: Arc::new(AtomicU64::new(0)),
+            working: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
+    pub(crate) fn work(&self) -> Work {
+        self.working.fetch_add(1, Ordering::Relaxed);
+        Work {
+            activity: self.clone(),
         }
     }
 
@@ -36,6 +45,21 @@ impl Activity {
     fn idle_for(&self) -> Duration {
         let last = Duration::from_millis(self.last_millis.load(Ordering::Relaxed));
         self.started.elapsed().saturating_sub(last)
+    }
+
+    fn is_working(&self) -> bool {
+        self.working.load(Ordering::Relaxed) > 0
+    }
+}
+
+pub(crate) struct Work {
+    activity: Activity,
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        self.activity.working.fetch_sub(1, Ordering::Relaxed);
+        self.activity.touch();
     }
 }
 
@@ -84,12 +108,20 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for Watched<S> {
 }
 
 pub(crate) async fn stalled(activity: Activity) {
+    quiet_for(activity, STALL_TIMEOUT).await;
+}
+
+async fn quiet_for(activity: Activity, limit: Duration) {
     loop {
+        if activity.is_working() {
+            sleep(limit).await;
+            continue;
+        }
         let idle = activity.idle_for();
-        if idle >= STALL_TIMEOUT {
+        if idle >= limit {
             return;
         }
-        sleep(STALL_TIMEOUT.saturating_sub(idle)).await;
+        sleep(limit.saturating_sub(idle)).await;
     }
 }
 
@@ -137,4 +169,28 @@ fn too_slow() -> axum::Error {
         io::ErrorKind::TimedOut,
         "the request body arrives too slowly",
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::time::timeout;
+
+    use super::{Activity, quiet_for};
+
+    const LIMIT: Duration = Duration::from_millis(100);
+    const SLACK: Duration = Duration::from_millis(400);
+
+    #[tokio::test]
+    async fn a_connection_busy_in_a_handler_is_not_quiet() {
+        let activity = Activity::new();
+        let work = activity.work();
+        let outcome = timeout(SLACK, quiet_for(activity.clone(), LIMIT)).await;
+        assert!(outcome.is_err(), "handler compute is not client silence");
+        drop(work);
+        timeout(SLACK, quiet_for(activity, LIMIT))
+            .await
+            .expect("once the handler returns, the silence counts again");
+    }
 }
