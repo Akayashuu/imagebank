@@ -73,12 +73,15 @@ to one form, so the Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`.
 The comparison ignores letter case too, so `Cop` beside `cop` is refused. The
 name is lowercased with the Unicode lowercase mapping before the skeleton is
 taken, which is not full case folding: `ß` and `ss` stay different names.
-Each entry stores that key in a `name_skeleton` column, under a unique index on
-`(collection, name_skeleton)`. The database refuses a second entry with the same
-key inside the write transaction, so `add` (CLI, MCP `bank_add`, HTTP upload)
-and `import` refuse the same names, two concurrent adds of confusable names
-store at most one of them, and the lookup is an index hit whatever the size of
-the collection. An HTTP upload answers `409 conflict`, like an exact duplicate.
+Each entry stores that key in a `name_skeleton` column that the database
+requires (`NOT NULL`), under a `UNIQUE (collection, name_skeleton)` constraint.
+Inside the write transaction the name is first looked up by that key, and a
+clash is refused with the name already held. The constraint is the backstop for
+two concurrent writers: when it fires, the same lookup finds the clashing name.
+So `add` (CLI, MCP `bank_add`, HTTP upload) and `import` refuse the same names,
+two concurrent adds of confusable names store at most one of them, and the
+lookup is an index hit whatever the size of the collection. An HTTP upload
+answers `409 conflict`, like an exact duplicate.
 
 The bank predating the key is migrated when it opens. Its keys are filled in
 from the names, oldest entry first. An entry whose key is already held by an

@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, params};
@@ -56,11 +57,8 @@ fn names_in(catalog: &Catalog, collection: &str) -> usize {
         .len()
 }
 
-#[test]
-fn a_bank_with_a_clash_opens_keeps_it_and_refuses_a_new_one() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("catalog.sqlite");
-    let connection = Connection::open(&path).unwrap();
+fn legacy_bank(path: &Path) -> Connection {
+    let connection = Connection::open(path).unwrap();
     connection.execute_batch(INIT).unwrap();
     connection
         .execute("INSERT INTO project (name, created_at) VALUES ('pets', 0)", [])
@@ -77,16 +75,27 @@ fn a_bank_with_a_clash_opens_keeps_it_and_refuses_a_new_one() {
             [],
         )
         .unwrap();
-    for (id, name) in [(1, "cop"), (2, "сор")] {
-        connection
-            .execute(
-                "INSERT INTO entry (id, collection_id, image_hash, name, origin, created_at) \
-                 VALUES (?, 1, 'h', ?, 'uploaded', 0)",
-                params![id, name],
-            )
-            .unwrap();
-    }
     connection.pragma_update(None, "user_version", 1).unwrap();
+    connection
+}
+
+fn insert_legacy_entry(connection: &Connection, id: i64, name: &str) {
+    connection
+        .execute(
+            "INSERT INTO entry (id, collection_id, image_hash, name, origin, created_at) \
+             VALUES (?, 1, 'h', ?, 'uploaded', 0)",
+            params![id, name],
+        )
+        .unwrap();
+}
+
+#[test]
+fn a_bank_with_a_clash_opens_keeps_it_and_refuses_a_new_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let connection = legacy_bank(&path);
+    insert_legacy_entry(&connection, 1, "cop");
+    insert_legacy_entry(&connection, 2, "сор");
     drop(connection);
 
     let catalog = Catalog::open(&path).unwrap();
@@ -98,6 +107,68 @@ fn a_bank_with_a_clash_opens_keeps_it_and_refuses_a_new_one() {
     );
     add(&catalog, "cats", "dog").unwrap();
     assert_eq!(names_in(&catalog, "cats"), 3);
+}
+
+#[test]
+fn a_migrated_bank_keeps_the_rows_hanging_off_its_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let connection = legacy_bank(&path);
+    insert_legacy_entry(&connection, 1, "cop");
+    connection
+        .execute("INSERT INTO tag (entry_id, tag) VALUES (1, 'cat')", [])
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO annotation (entry_id, status, rating, updated_at) VALUES (1, 'keep', 3, 0)",
+            [],
+        )
+        .unwrap();
+    drop(connection);
+
+    let catalog = Catalog::open(&path).unwrap();
+    assert_eq!(names_in(&catalog, "cats"), 1);
+    let reader = Connection::open(&path).unwrap();
+    let tags: i64 = reader
+        .query_row("SELECT count(*) FROM tag WHERE entry_id = 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    let annotations: i64 = reader
+        .query_row("SELECT count(*) FROM annotation WHERE entry_id = 1", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!((tags, annotations), (1, 1));
+}
+
+#[test]
+fn an_entry_without_a_name_skeleton_is_refused_by_the_database() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    drop(Catalog::open(&path).unwrap());
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute("INSERT INTO project (name, created_at) VALUES ('pets', 0)", [])
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO collection (project_id, name, created_at) VALUES (1, 'cats', 0)",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO image (hash, format, width, height, bytes, created_at) VALUES ('h', 'png', 8, 8, 1, 0)",
+            [],
+        )
+        .unwrap();
+    let refused = connection.execute(
+        "INSERT INTO entry (collection_id, image_hash, name, origin, created_at) \
+         VALUES (1, 'h', 'cop', 'uploaded', 0)",
+        [],
+    );
+    assert!(refused.is_err(), "{refused:?}");
 }
 
 #[test]

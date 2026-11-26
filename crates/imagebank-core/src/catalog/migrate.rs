@@ -8,6 +8,23 @@ use crate::error::BankError;
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 const LEGACY_KEY_SEPARATOR: char = '\u{0}';
 
+const ENTRY_REBUILT: &str = "CREATE TABLE entry_rebuilt (
+    id INTEGER PRIMARY KEY,
+    collection_id INTEGER NOT NULL REFERENCES collection (id) ON DELETE CASCADE,
+    image_hash TEXT NOT NULL REFERENCES image (hash),
+    name TEXT NOT NULL,
+    origin TEXT NOT NULL,
+    source_path TEXT,
+    created_at INTEGER NOT NULL,
+    name_skeleton TEXT NOT NULL,
+    UNIQUE (collection_id, name),
+    UNIQUE (collection_id, name_skeleton)
+)";
+
+const ENTRY_SWAP: &str = "DROP TABLE entry;
+    ALTER TABLE entry_rebuilt RENAME TO entry;
+    CREATE INDEX entry_image ON entry (image_hash);";
+
 enum Step {
     Sql(&'static str),
     NameSkeletons,
@@ -16,6 +33,14 @@ enum Step {
 const STEPS: [Step; 2] = [Step::Sql(INIT), Step::NameSkeletons];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
+    let foreign_keys = connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))? == 1;
+    connection.pragma_update(None, "foreign_keys", false)?;
+    let outcome = migrate_steps(connection);
+    let restored = connection.pragma_update(None, "foreign_keys", foreign_keys);
+    outcome.and(restored.map_err(BankError::from))
+}
+
+fn migrate_steps(connection: &mut Connection) -> Result<(), BankError> {
     let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     for (version, step) in (1_i64..).zip(STEPS) {
@@ -32,31 +57,48 @@ impl Step {
     fn apply(&self, transaction: &Transaction<'_>) -> Result<(), BankError> {
         match self {
             Self::Sql(script) => transaction.execute_batch(script).map_err(BankError::from),
-            Self::NameSkeletons => add_name_skeletons(transaction),
+            Self::NameSkeletons => rebuild_entries_with_name_skeletons(transaction),
         }
     }
 }
 
-fn add_name_skeletons(transaction: &Transaction<'_>) -> Result<(), BankError> {
-    transaction.execute("ALTER TABLE entry ADD COLUMN name_skeleton TEXT", [])?;
-    let rows = entries_by_id(transaction)?;
-    let mut taken = HashSet::new();
-    for (id, collection_id, name) in rows {
-        let skeleton = skeleton_of(&name);
-        let key = if taken.insert((collection_id, skeleton.clone())) {
-            skeleton
-        } else {
-            format!("{skeleton}{LEGACY_KEY_SEPARATOR}{id}")
-        };
+fn rebuild_entries_with_name_skeletons(transaction: &Transaction<'_>) -> Result<(), BankError> {
+    let keys = name_skeleton_keys(&entries_by_id(transaction)?);
+    transaction.execute_batch(ENTRY_REBUILT)?;
+    for (id, key) in keys {
         transaction.execute(
-            "UPDATE entry SET name_skeleton = ? WHERE id = ?",
+            "INSERT INTO entry_rebuilt (id, collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
+             SELECT id, collection_id, image_hash, name, origin, source_path, created_at, ? FROM entry WHERE id = ?",
             params![key, id],
         )?;
     }
-    transaction.execute(
-        "CREATE UNIQUE INDEX entry_name_skeleton ON entry (collection_id, name_skeleton)",
-        [],
-    )?;
+    transaction.execute_batch(ENTRY_SWAP)?;
+    ensure_foreign_keys_hold(transaction)
+}
+
+fn name_skeleton_keys(rows: &[(i64, i64, String)]) -> Vec<(i64, String)> {
+    let mut taken = HashSet::new();
+    rows.iter()
+        .map(|(id, collection_id, name)| {
+            let skeleton = skeleton_of(name);
+            let key = if taken.insert((*collection_id, skeleton.clone())) {
+                skeleton
+            } else {
+                format!("{skeleton}{LEGACY_KEY_SEPARATOR}{id}")
+            };
+            (*id, key)
+        })
+        .collect()
+}
+
+fn ensure_foreign_keys_hold(transaction: &Transaction<'_>) -> Result<(), BankError> {
+    let mut statement = transaction.prepare("PRAGMA foreign_key_check")?;
+    let mut violations = statement.query([])?;
+    if violations.next()?.is_some() {
+        return Err(BankError::corrupt(
+            "a child row points at an entry that the rebuild lost",
+        ));
+    }
     Ok(())
 }
 
