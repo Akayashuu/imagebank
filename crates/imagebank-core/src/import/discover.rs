@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use walkdir::WalkDir;
 
-use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE};
+use super::{ImportFailure, ImportReport, LINK_NOT_FOLLOWED, MANIFEST_FILE};
 use crate::Report;
 use crate::error::{BankError, FileAction};
 use crate::image::ImageFormat;
@@ -25,16 +25,16 @@ pub(super) enum ImageName {
 
 pub(super) struct Discovery {
     pub(super) batches: Vec<Batch>,
-    pub(super) failures: Vec<ImportFailure>,
+    pub(super) report: ImportReport,
 }
 
 pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
     let mut found = Discovery {
         batches: Vec::new(),
-        failures: Vec::new(),
+        report: ImportReport::default(),
     };
     for path in linked_entries(root) {
-        found.failures.push(ImportFailure {
+        found.report.refuse(ImportFailure {
             path,
             reason: LINK_NOT_FOLLOWED.to_owned(),
         });
@@ -59,7 +59,7 @@ pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
     directories.sort();
     if !directories.is_empty() {
         for path in image_files(root).filter(|path| path.parent() == Some(root)) {
-            found.failures.push(ImportFailure {
+            found.report.refuse(ImportFailure {
                 path,
                 reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
             });
@@ -77,7 +77,7 @@ pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
 fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
     match batch_of(directory) {
         Ok(batch) => found.batches.push(batch),
-        Err(BankError::Name(error)) => found.failures.push(ImportFailure {
+        Err(BankError::Name(error)) => found.report.refuse(ImportFailure {
             path: directory.to_owned(),
             reason: Report(&error).to_string(),
         }),
@@ -213,4 +213,28 @@ fn without_extension(path: &str) -> &str {
 fn stem_of(path: &str) -> &str {
     let file_name = path.rsplit('/').next().unwrap_or(path);
     without_extension(file_name)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
+    use super::discover;
+    use crate::import::report::MAX_LISTED;
+
+    #[test]
+    fn a_flood_of_refused_images_at_the_root_is_capped_at_the_source() {
+        let directory = TempDir::new().unwrap();
+        let root = directory.path();
+        fs::create_dir_all(root.join("batch")).unwrap();
+        fs::write(root.join("batch").join("ok.png"), b"x").unwrap();
+        for index in 0..MAX_LISTED + 100 {
+            fs::write(root.join(format!("bad{index}.png")), b"x").unwrap();
+        }
+        let found = discover(root).unwrap();
+        assert_eq!(found.report.failures.len(), MAX_LISTED);
+        assert_eq!(found.report.failures_omitted, 100);
+    }
 }

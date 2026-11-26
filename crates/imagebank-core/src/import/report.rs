@@ -52,6 +52,10 @@ pub struct DroppedKeys {
 }
 
 impl ImportReport {
+    pub(super) fn has_refusals(&self) -> bool {
+        !self.failures.is_empty() || self.failures_omitted > 0
+    }
+
     pub(super) fn refuse(&mut self, failure: ImportFailure) {
         keep(&mut self.failures, &mut self.failures_omitted, failure);
     }

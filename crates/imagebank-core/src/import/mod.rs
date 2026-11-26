@@ -102,19 +102,14 @@ impl Bank {
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
         let discovery = discover(base)?;
-        if discovery.batches.is_empty() && discovery.failures.is_empty() {
+        let mut report = discovery.report;
+        if discovery.batches.is_empty() && !report.has_refusals() {
             return Err(InvalidInput::NothingToImport {
                 path: base.to_owned().into(),
             }
             .into());
         }
-        let mut report = ImportReport {
-            dry_run: options.dry_run,
-            ..ImportReport::default()
-        };
-        for failure in discovery.failures {
-            report.refuse(failure);
-        }
+        report.dry_run = options.dry_run;
         for batch in discovery.batches {
             self.import_batch(&batch, options, actor, base, &mut report)?;
             report.collections = report.collections.saturating_add(1);
