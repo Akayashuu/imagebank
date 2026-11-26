@@ -7,7 +7,7 @@ use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, ENTRY_JOINS_ENTRY_FIRST, RawEntry, 
 use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
-use crate::error::{BankError, Missing};
+use crate::error::{BankError, IndexAction, Missing};
 use crate::image::{ImageFormat, ImageHash};
 use crate::listing::{
     CollectionSummary, Cursor, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery,
@@ -16,15 +16,16 @@ use crate::name::Slug;
 
 impl Catalog {
     pub(crate) fn entry(&self, id: EntryId) -> Result<Entry, BankError> {
-        self.read(|connection| entry_in(connection, id))
+        self.read(IndexAction::Read, |connection| entry_in(connection, id))
     }
 
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
-        self.snapshot(|connection| {
+        self.snapshot(IndexAction::Search, |connection| {
             let filter = Filter::from_query(query);
             let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", filter.clause());
-            let total: i64 =
-                connection.query_row(&count_sql, params_from_iter(&filter.values), |row| row.get(0))?;
+            let total: i64 = connection
+                .query_row(&count_sql, params_from_iter(&filter.values), |row| row.get(0))
+                .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
             let page = filter.clone().after(query.after);
             let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
             let mut values = page.values;
@@ -50,11 +51,13 @@ impl Catalog {
             collection: Some(collection.clone()),
             ..SearchQuery::default()
         });
-        self.read(|connection| read_entries(connection, &filter.ordered_entries_sql(), &filter.values))
+        self.read(IndexAction::Read, |connection| {
+            read_entries(connection, &filter.ordered_entries_sql(), &filter.values)
+        })
     }
 
     pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             project_id(connection, project)?
                 .map(|_| ())
                 .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))
@@ -62,7 +65,7 @@ impl Catalog {
     }
 
     pub(crate) fn require_collection(&self, project: &Slug, collection: &Slug) -> Result<(), BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             id_of(
                 connection,
                 "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id \
@@ -80,7 +83,7 @@ impl Catalog {
     }
 
     pub(crate) fn projects(&self) -> Result<Vec<ProjectSummary>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let mut statement = connection.prepare(
                 "SELECT p.name, p.description, p.created_at, \
                  (SELECT count(*) FROM collection c WHERE c.project_id = p.id), \
@@ -111,7 +114,7 @@ impl Catalog {
     }
 
     pub(crate) fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             project_id(connection, project)?
                 .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
             let mut statement = connection.prepare(
@@ -145,7 +148,7 @@ impl Catalog {
     }
 
     pub(crate) fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             entry_in(connection, id)?;
             let mut statement = connection.prepare(
                 "SELECT at, actor, field, before, after FROM journal WHERE entry_id = ? ORDER BY id",
@@ -175,7 +178,7 @@ impl Catalog {
     }
 
     pub(crate) fn image_format(&self, hash: &ImageHash) -> Result<ImageFormat, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let format: Option<String> = connection
                 .query_row(
                     "SELECT format FROM image WHERE hash = ?",
@@ -191,7 +194,7 @@ impl Catalog {
     }
 
     pub(crate) fn image_hashes(&self) -> Result<HashSet<String>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let mut statement = connection.prepare("SELECT hash FROM image")?;
             let hashes = statement
                 .query_map([], |row| row.get(0))?
@@ -205,7 +208,9 @@ impl Catalog {
         project: &Slug,
         collection: &Slug,
     ) -> Result<HashSet<String>, BankError> {
-        self.read(|connection| collection_names(connection, project, collection))
+        self.read(IndexAction::Read, |connection| {
+            collection_names(connection, project, collection)
+        })
     }
 }
 
@@ -386,6 +391,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{Catalog, Filter};
+    use crate::error::IndexAction;
     use crate::listing::SearchQuery;
 
     fn plan_for(query: &SearchQuery) -> String {
@@ -393,7 +399,7 @@ mod tests {
         let catalog = Catalog::open(&directory.path().join("imagebank.db")).expect("catalog");
         let filter = Filter::from_query(query);
         catalog
-            .read(|connection| {
+            .read(IndexAction::Read, |connection| {
                 let sql = format!("EXPLAIN QUERY PLAN {}", filter.ordered_entries_sql());
                 let mut statement = connection.prepare(&sql)?;
                 let details =

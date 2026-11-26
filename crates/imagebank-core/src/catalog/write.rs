@@ -7,7 +7,7 @@ use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
-use crate::error::BankError;
+use crate::error::{BankError, IndexAction};
 use crate::image::{ImageHash, ImageInfo};
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
@@ -24,7 +24,7 @@ impl Catalog {
         image: &ImageInfo,
         actor: &Actor,
     ) -> Result<Entry, BankError> {
-        self.write(|transaction| {
+        self.write(IndexAction::Add, |transaction| {
             entry.annotation.check_limits()?;
             add_in(transaction, entry, image, actor)
         })?
@@ -40,7 +40,7 @@ impl Catalog {
         items: &[(&NewEntry, &ImageInfo)],
         actor: &Actor,
     ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
-        self.write(|transaction| {
+        self.write(IndexAction::Add, |transaction| {
             items
                 .iter()
                 .map(|(entry, image)| {
@@ -55,11 +55,11 @@ impl Catalog {
     }
 
     pub(crate) fn check_name_free(&self, entry: &NewEntry) -> Result<(), BankError> {
-        self.read(|connection| name_free_in(connection, entry))
+        self.read(IndexAction::Add, |connection| name_free_in(connection, entry))
     }
 
     pub(crate) fn image_stored(&self, hash: &ImageHash) -> Result<bool, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Add, |connection| {
             Ok(id_of(connection, "SELECT 1 FROM image WHERE hash = ?", [hash.as_str()])?.is_some())
         })
     }
@@ -71,7 +71,7 @@ impl Catalog {
         actor: &Actor,
     ) -> Result<Annotation, BankError> {
         change.check_limits()?;
-        self.write(|transaction| {
+        self.write(IndexAction::Annotate, |transaction| {
             let mut annotation = entry_in(transaction, id)?.annotation;
             let at = now();
             let moved = annotation.apply(change, at);
@@ -86,7 +86,7 @@ impl Catalog {
     }
 
     pub(crate) fn create_project(&self, project: &Slug, description: &str) -> Result<bool, BankError> {
-        self.write(|transaction| {
+        self.write(IndexAction::CreateProject, |transaction| {
             let inserted = transaction.execute(
                 "INSERT INTO project (name, description, created_at) VALUES (?, ?, ?) ON CONFLICT (name) DO NOTHING",
                 params![project.as_str(), description, to_millis(now())],
@@ -103,7 +103,7 @@ impl Catalog {
         metadata: &Map<String, Value>,
     ) -> Result<(), BankError> {
         let metadata = Value::Object(metadata.clone()).to_string();
-        self.write(|transaction| {
+        self.write(IndexAction::Describe, |transaction| {
             let placement = ensure_collection(transaction, project, collection, now())?;
             transaction.execute(
                 "UPDATE collection SET purpose = ?, metadata = ? WHERE id = ?",

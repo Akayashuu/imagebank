@@ -16,7 +16,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use self::migrate::migrate;
 
 use crate::confusables::{casefold, skeleton_of};
-use crate::error::{BankError, FileAction};
+use crate::error::{BankError, FileAction, IndexAction};
 use crate::private_file::open_private;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -80,31 +80,42 @@ impl Catalog {
 
     pub(crate) fn read<T>(
         &self,
+        action: IndexAction,
         work: impl FnOnce(&Connection) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
-        self.with_connection(|connection| work(connection))
+        self.with_connection(|connection| work(connection).map_err(|error| error.during(action)))
     }
 
     pub(crate) fn snapshot<T>(
         &self,
+        action: IndexAction,
         work: impl FnOnce(&Connection) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
-            let value = work(&transaction)?;
-            transaction.commit()?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Deferred)
+                .map_err(|error| BankError::from(error).during(action))?;
+            let value = work(&transaction).map_err(|error| error.during(action))?;
+            transaction
+                .commit()
+                .map_err(|error| BankError::from(error).during(action))?;
             Ok(value)
         })
     }
 
     pub(crate) fn write<T>(
         &self,
+        action: IndexAction,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, BankError>,
     ) -> Result<T, BankError> {
         self.with_connection(|connection| {
-            let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let value = work(&transaction)?;
-            transaction.commit()?;
+            let transaction = connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(|error| BankError::from(error).during(action))?;
+            let value = work(&transaction).map_err(|error| error.during(action))?;
+            transaction
+                .commit()
+                .map_err(|error| BankError::from(error).during(action))?;
             Ok(value)
         })
     }
@@ -148,6 +159,7 @@ mod pool {
 
     use super::Catalog;
     use crate::error::BankError;
+    use crate::error::IndexAction;
 
     #[test]
     fn calls_reuse_the_connection_the_previous_call_left() {
@@ -155,7 +167,9 @@ mod pool {
         let catalog = Catalog::open(&directory.path().join("imagebank.db")).unwrap();
         for _ in 0..5 {
             catalog
-                .read(|connection| Ok::<_, BankError>(connection.query_row("SELECT 1", [], |_| Ok(()))?))
+                .read(IndexAction::Read, |connection| {
+                    Ok::<_, BankError>(connection.query_row("SELECT 1", [], |_| Ok(()))?)
+                })
                 .unwrap();
         }
         assert_eq!(catalog.idle.lock().unwrap().len(), 1);

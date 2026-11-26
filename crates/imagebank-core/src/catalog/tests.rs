@@ -9,7 +9,7 @@ use super::write::{CLASHING_SKELETON, TAKEN_NAME};
 use crate::annotation::AnnotationChange;
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
-use crate::error::BankError;
+use crate::error::{BankError, IndexAction};
 use crate::image::ImageInfo;
 use crate::listing::SearchQuery;
 use crate::name::{Actor, Slug};
@@ -275,7 +275,7 @@ fn both_uniqueness_lookups_are_index_searches() {
 fn a_status_search_reads_its_entries_in_order_without_sorting() {
     let (_directory, catalog) = catalog();
     catalog
-        .write(|transaction| {
+        .write(IndexAction::Add, |transaction| {
             Ok(transaction.execute_batch(
                 "INSERT INTO project (id, name, created_at) VALUES (1, 'pets', 0);
                  INSERT INTO collection (id, project_id, name, created_at)
@@ -301,9 +301,40 @@ fn a_status_search_reads_its_entries_in_order_without_sorting() {
         ..SearchQuery::default()
     };
     let plan = catalog
-        .read(|connection| super::read::search_plan(connection, &query))
+        .read(IndexAction::Search, |connection| {
+            super::read::search_plan(connection, &query)
+        })
         .unwrap();
     assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[test]
+fn a_failed_search_names_the_operation_without_the_statement() {
+    let (_directory, catalog) = catalog();
+    catalog
+        .write(IndexAction::Add, |transaction| {
+            Ok(transaction.execute_batch("DROP TABLE annotation;")?)
+        })
+        .unwrap();
+    let message = catalog.search(&SearchQuery::default()).unwrap_err().to_string();
+    assert_eq!(message, "the index failed to count");
+    assert!(
+        !message.contains("SELECT") && !message.contains("annotation"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_failed_write_names_its_operation() {
+    let (_directory, catalog) = catalog();
+    catalog
+        .write(IndexAction::Add, |transaction| {
+            Ok(transaction.execute_batch("DROP TABLE project;")?)
+        })
+        .unwrap();
+    let project: Slug = "pets".parse().unwrap();
+    let message = catalog.create_project(&project, "").unwrap_err().to_string();
+    assert_eq!(message, "the index failed to create a project");
 }
 
 fn plan_of(connection: &Connection, sql: &str) -> String {

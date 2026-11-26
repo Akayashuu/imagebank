@@ -42,7 +42,7 @@ impl Exit {
             } if source.kind() == io::ErrorKind::NotFound => Self::NoInput,
             BankError::Busy(_) | BankError::Held { .. } => Self::Unavailable,
             BankError::Conflict { .. } | BankError::Confusable { .. } => Self::CannotCreate,
-            BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => Self::IoError,
+            BankError::Io { .. } | BankError::Database { .. } | BankError::Corrupt { .. } => Self::IoError,
         }
     }
 }

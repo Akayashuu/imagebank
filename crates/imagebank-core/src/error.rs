@@ -70,8 +70,14 @@ pub enum BankError {
         source: io::Error,
     },
     /// The index refused a statement.
-    #[error("the index failed")]
-    Database(#[source] rusqlite::Error),
+    #[error("the index failed to {action}")]
+    Database {
+        /// What the index was doing.
+        action: IndexAction,
+        /// What the index reported.
+        #[source]
+        source: rusqlite::Error,
+    },
     /// The index holds a value this version cannot read.
     #[error("the index holds an unreadable value: {reason}")]
     Corrupt {
@@ -87,8 +93,41 @@ impl From<rusqlite::Error> for BankError {
         {
             Self::Busy(error)
         } else {
-            Self::Database(error)
+            Self::Database {
+                action: IndexAction::Statement,
+                source: error,
+            }
         }
+    }
+}
+
+/// What the index was doing when a statement failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexAction {
+    Open,
+    Search,
+    Count,
+    Read,
+    Add,
+    Annotate,
+    Describe,
+    CreateProject,
+    Statement,
+}
+
+impl fmt::Display for IndexAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Open => "open",
+            Self::Search => "search",
+            Self::Count => "count",
+            Self::Read => "read",
+            Self::Add => "add an entry",
+            Self::Annotate => "annotate an entry",
+            Self::Describe => "describe a collection",
+            Self::CreateProject => "create a project",
+            Self::Statement => "run a statement",
+        })
     }
 }
 
@@ -96,6 +135,18 @@ impl BankError {
     pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
         let path = path.into();
         move |source| Self::Io { action, path, source }
+    }
+
+    pub(crate) fn during(self, action: IndexAction) -> Self {
+        if let Self::Database {
+            action: IndexAction::Statement,
+            source,
+        } = self
+        {
+            Self::Database { action, source }
+        } else {
+            self
+        }
     }
 
     pub(crate) fn corrupt(reason: impl fmt::Display) -> Self {
