@@ -55,10 +55,33 @@ fn a_taken_name_is_a_conflict_but_the_same_bytes_are_stored_once() {
 }
 
 #[test]
+fn a_failed_add_leaves_its_blob_for_gc_to_collect_only_after_an_hour() {
+    let (directory, bank) = bank();
+    bank.add(png(16, 16, 5), &new_entry("dice"), &owner()).unwrap();
+    let rejected = bank
+        .add(png(16, 16, 6), &new_entry("dice"), &owner())
+        .unwrap_err();
+    assert!(matches!(rejected, BankError::Conflict { .. }));
+    assert_eq!(files_under(&directory.path().join("data").join("blobs")), 2);
+    assert_eq!(bank.collect_garbage().unwrap().blobs_removed, 0);
+}
+
+#[cfg(test)]
+fn files_under(dir: &Path) -> usize {
+    fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            if path.is_dir() { files_under(&path) } else { 1 }
+        })
+        .sum()
+}
+
+#[test]
 fn search_filters_on_annotation_generation_and_text() {
     let (_directory, bank) = bank();
-    let kept = bank.add(&png(8, 8, 3), &new_entry("cat"), &owner()).unwrap();
-    bank.add(&png(8, 8, 4), &new_entry("dog"), &owner()).unwrap();
+    let kept = bank.add(png(8, 8, 3), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 4), &new_entry("dog"), &owner()).unwrap();
     let change = AnnotationChange {
         status: Some(Status::Keep),
         rating: Some(Rating::try_from(4).unwrap()),
@@ -121,7 +144,7 @@ fn projects_and_collections_count_their_entries() {
     let (summary, created) = bank.create_project(&slug("shangdi"), "the mmorpg").unwrap();
     assert!(created);
     assert_eq!(summary.entries, 0);
-    bank.add(&png(8, 8, 5), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 5), &new_entry("cat"), &owner()).unwrap();
     let projects = bank.projects().unwrap();
     let names: Vec<&str> = projects.iter().map(|project| project.name.as_str()).collect();
     assert_eq!(names, ["enderbot", "shangdi"]);
@@ -164,7 +187,7 @@ fn an_export_writes_the_manifest_and_folders_back() {
 #[test]
 fn a_search_in_an_unknown_project_or_collection_is_not_found() {
     let (_directory, bank) = bank();
-    bank.add(&png(8, 8, 25), &new_entry("cat"), &owner()).unwrap();
+    bank.add(png(8, 8, 25), &new_entry("cat"), &owner()).unwrap();
     let unknown_project = SearchQuery {
         project: Some(slug("nowhere")),
         ..SearchQuery::default()
@@ -292,8 +315,8 @@ fn exported_files(sources: &Path) -> Vec<String> {
 #[test]
 fn entries_whose_names_map_to_one_file_each_keep_their_own_image() {
     let (directory, bank) = bank();
-    bank.add(&png(8, 8, 1), &new_entry("a:"), &owner()).unwrap();
-    bank.add(&png(8, 8, 2), &new_entry("a:_"), &owner()).unwrap();
+    bank.add(png(8, 8, 1), &new_entry("a:"), &owner()).unwrap();
+    bank.add(png(8, 8, 2), &new_entry("a:_"), &owner()).unwrap();
     let target = directory.path().join("out");
     bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
     assert_eq!(exported_files(&target.join("sources")).len(), 2);
@@ -303,9 +326,9 @@ fn entries_whose_names_map_to_one_file_each_keep_their_own_image() {
 fn a_long_entry_name_is_exported_under_file_names_that_fit() {
     let (directory, bank) = bank();
     let folder = "é".repeat(150);
-    bank.add(&png(8, 8, 1), &new_entry(&"é".repeat(200)), &owner())
+    bank.add(png(8, 8, 1), &new_entry(&"é".repeat(200)), &owner())
         .unwrap();
-    bank.add(&png(8, 8, 2), &new_entry(&format!("{folder}:x")), &owner())
+    bank.add(png(8, 8, 2), &new_entry(&format!("{folder}:x")), &owner())
         .unwrap();
     let target = directory.path().join("out");
     bank.export(&slug("enderbot"), &slug("pets"), &target).unwrap();
@@ -321,7 +344,7 @@ fn a_text_search_folds_case_beyond_ascii() {
     if let Some(generation) = entry.generation.as_mut() {
         generation.prompt = Some("Un CAFÉ au lit".to_owned());
     }
-    bank.add(&png(32, 32, 1), &entry, &owner()).unwrap();
+    bank.add(png(32, 32, 1), &entry, &owner()).unwrap();
     for needle in ["café", "CAFÉ", "Café"] {
         let page = bank
             .search(&SearchQuery {

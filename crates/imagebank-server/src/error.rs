@@ -29,6 +29,8 @@ pub(crate) enum ApiError {
     ClientHeaderRequired,
     #[error("the worker running the request stopped")]
     Worker(#[from] JoinError),
+    #[error("too many writes are waiting, try again")]
+    Saturated,
 }
 
 impl ApiError {
@@ -48,6 +50,7 @@ impl ApiError {
             Self::CrossSite => (StatusCode::FORBIDDEN, "cross_site"),
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+            Self::Saturated => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
         }
     }
 }
@@ -65,7 +68,7 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         ) => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_image"),
         BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         BankError::Conflict { .. } => (StatusCode::CONFLICT, "conflict"),
-        BankError::Busy(_) => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+        BankError::Busy(_) | BankError::Held { .. } => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
         BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => {
             (StatusCode::INTERNAL_SERVER_ERROR, "internal")
         }

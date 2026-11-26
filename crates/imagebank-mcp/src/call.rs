@@ -1,7 +1,5 @@
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, CollectionSummary, EntryId, EntryName, Generation,
     ImportOptions, MAX_PAGE, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
@@ -12,6 +10,7 @@ use serde_json::{Map, Value, json};
 use thiserror::Error;
 
 use crate::roots::AllowedRoots;
+use crate::rpc::{Answer, ImageReply};
 
 const DEFAULT_PAGE: u32 = 100;
 const DEFAULT_GENERATOR: &str = "pixellab";
@@ -104,8 +103,37 @@ struct ProjectView {
     collections: Vec<CollectionSummary>,
 }
 
-/// Runs one tool and returns its MCP content items.
+/// Runs one tool and returns its answer: JSON content, or content with a viewed image.
 pub(crate) fn call(
+    bank: &Bank,
+    roots: &AllowedRoots,
+    actor: &Actor,
+    name: &str,
+    arguments: Value,
+) -> Result<Answer, ToolError> {
+    match name {
+        "bank_get" => get(bank, arguments),
+        _ => call_json(bank, roots, actor, name, arguments)
+            .map(|content| Answer::Json(json!({"content": content, "isError": false}))),
+    }
+}
+
+fn get(bank: &Bank, arguments: Value) -> Result<Answer, ToolError> {
+    let args: GetArgs = parse(arguments)?;
+    let entry = bank.get(args.id)?;
+    let content = vec![text(&entry)];
+    if !args.view {
+        return Ok(Answer::Json(json!({"content": content, "isError": false})));
+    }
+    let (format, file) = bank.open_image(&entry.image.hash)?;
+    Ok(Answer::Image(ImageReply {
+        content,
+        media_type: format.media_type(),
+        file,
+    }))
+}
+
+fn call_json(
     bank: &Bank,
     roots: &AllowedRoots,
     actor: &Actor,
@@ -128,20 +156,6 @@ pub(crate) fn call(
         "bank_search" => {
             let args: SearchArgs = parse(arguments)?;
             Ok(vec![text(&bank.search(&search_query(args))?)])
-        }
-        "bank_get" => {
-            let args: GetArgs = parse(arguments)?;
-            let entry = bank.get(args.id)?;
-            let mut content = vec![text(&entry)];
-            if args.view {
-                let (format, bytes) = bank.image(&entry.image.hash)?;
-                content.push(json!({
-                    "type": "image",
-                    "data": STANDARD.encode(bytes),
-                    "mimeType": format.media_type()
-                }));
-            }
-            Ok(content)
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;

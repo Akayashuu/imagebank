@@ -49,6 +49,7 @@ impl Catalog {
                 Ok(value.map(|text| text.to_lowercase()))
             },
         )?;
+        connection.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(connection)
     }
 
