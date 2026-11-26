@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use self::linker::Manifest;
+use self::secrets::Findings;
 use self::source::SourceError;
 use crate::Report;
 use crate::annotation::AnnotationChange;
@@ -47,6 +48,17 @@ pub struct ImportReport {
     pub failures: Vec<ImportFailure>,
     /// Keys dropped, and keys whose text held a credential that was redacted.
     pub dropped_secrets: Vec<String>,
+    /// Keys dropped per file, counted for each manifest and image (not a failure).
+    pub dropped_keys: Vec<DroppedKeys>,
+}
+
+/// How many manifest keys were dropped for one file, its path relative to the import folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DroppedKeys {
+    /// The manifest or image the keys were dropped for.
+    pub path: PathBuf,
+    /// Keys dropped outside the allowlist, with their values.
+    pub count: u64,
 }
 
 /// A file the import could not take, its path relative to the import folder.
@@ -122,8 +134,10 @@ impl Bank {
         if let Some(manifest) = &manifest
             && !options.dry_run
         {
-            let metadata = manifest.metadata(&mut report.dropped_secrets);
-            let purpose = manifest.purpose(&mut report.dropped_secrets);
+            let mut findings = Findings::default();
+            let metadata = manifest.metadata(&mut findings);
+            let purpose = manifest.purpose(&mut findings);
+            record_findings(report, batch.relative.join(MANIFEST_FILE), &findings);
             self.catalog
                 .describe_collection(&options.project, &batch.collection, &purpose, &metadata)?;
         }
@@ -149,9 +163,11 @@ impl Bank {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
-            let generation = manifest.as_ref().and_then(|manifest| {
-                manifest.generation(&relative_path, &options.generator, &mut report.dropped_secrets)
-            });
+            let mut findings = Findings::default();
+            let generation = manifest
+                .as_ref()
+                .and_then(|manifest| manifest.generation(&relative_path, &options.generator, &mut findings));
+            record_findings(report, batch.relative.join(&relative_path), &findings);
             if generation.is_some() {
                 report.linked = report.linked.saturating_add(1);
             }
@@ -264,4 +280,14 @@ fn without_extension(path: &str) -> &str {
 fn stem_of(path: &str) -> &str {
     let file_name = path.rsplit('/').next().unwrap_or(path);
     without_extension(file_name)
+}
+
+fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Findings) {
+    if !findings.dropped.is_empty() {
+        report.dropped_keys.push(DroppedKeys {
+            path,
+            count: u64::try_from(findings.dropped.len()).unwrap_or(u64::MAX),
+        });
+    }
+    report.dropped_secrets.extend(findings.names());
 }

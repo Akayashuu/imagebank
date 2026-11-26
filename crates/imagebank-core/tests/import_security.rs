@@ -182,7 +182,7 @@ fn camel_case_and_value_secrets_are_dropped_or_redacted_everywhere() {
         "secretKey": "camel-3",
         "githubToken": "camel-4",
         "notes": "run with Authorization: Bearer ghp_VALUELEAK",
-        "endpoint": "https://user:hunter2@example.com/x",
+        "description": "https://user:hunter2@example.com/x",
         "env": "OPENAI_API_KEY=sk-live-VALUELEAK",
         "nested": {"items": [{"password": "x", "keep": {"github_token": ["ghp_ARRAYLEAK"]}}]},
         "jobs": [{"name": "photo", "description": "d", "clientSecret": "job-camel"}]
@@ -212,10 +212,8 @@ fn camel_case_and_value_secrets_are_dropped_or_redacted_everywhere() {
         "accessToken",
         "secretKey",
         "githubToken",
-        "password",
-        "github_token",
+        "nested",
         "notes",
-        "endpoint",
         "env",
     ] {
         assert!(

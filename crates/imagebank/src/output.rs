@@ -158,6 +158,14 @@ impl Printable for ImportReport {
         if !self.dropped_secrets.is_empty() {
             writeln!(sink, "dropped secret keys\t{}", self.dropped_secrets.join(" "))?;
         }
+        for dropped in &self.dropped_keys {
+            writeln!(
+                sink,
+                "dropped keys\t{}\t{}",
+                dropped.path.display(),
+                dropped.count
+            )?;
+        }
         Ok(())
     }
 }

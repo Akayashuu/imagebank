@@ -145,7 +145,7 @@ fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
     let report = bank.import(&incoming, &options, &owner()).unwrap();
     assert_eq!((report.collections, report.added, report.linked), (1, 3, 2));
     assert_eq!(report.failures.len(), 1);
-    assert_eq!(report.dropped_secrets, ["api_key"]);
+    assert_eq!(report.dropped_secrets, ["api_key", "output"]);
     let collection = slug("2026-11-21-octopus-pet");
     let summary = bank.collections(&slug("enderbot")).unwrap();
     assert_eq!(summary.first().unwrap().purpose, "octopus pet");

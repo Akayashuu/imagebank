@@ -82,39 +82,34 @@ An image with no match is imported without a generation record.
 ## Secrets
 
 Nothing secret is stored, in the metadata or in a generation's `options`.
-A key is folded before it is compared: letters are lowercased and every
-separator (`_`, `-`, spaces, camelCase boundaries) is removed, so
-`clientSecret`, `client-secret`, `CLIENT_SECRET` and `clientsecret` are the
-same key, and so are `dbPassword` and `dbpassword`.
+The manifest is an allowlist, not a denylist: only the keys below are kept.
+Every other key is dropped at any depth, together with its whole value, so a
+secret never has to be guessed by its name. The keys are:
 
-A digit does not hide a secret word. A key is also checked without its digits
-and with the common leet digits read as letters (`0` as `o`, `1` as `i` or
-`l`, `3` as `e`, `4` as `a`, `5` as `s`, `7` as `t`), so `api2key`, `tok3n`,
-`p4ssword` and `pa55word` are dropped like `apikey`, `token` and `password`.
+`action`, `description`, `detail`, `direction`, `frame`, `guidance`, `height`,
+`imagesize`, `model`, `modelname`, `name`, `negative`, `negativedescription`,
+`outline`, `outputsize`, `palette`, `prompt`, `purpose`, `seed`, `shading`,
+`size`, `steps`, `style`, `subject`, `view`, `width`.
 
-A folded key is dropped, at any depth, with its value, whatever the value is,
-when it is one of the exact names `secret`, `token`, `password`, `passwd`,
-`apikey`, `privatekey`, `accesskey`, `secretkey`, `clientsecret`,
-`accesstoken`, `refreshtoken`, `authtoken`, `bearertoken`, `idtoken`,
-`sessiontoken`, `apitoken`, `authorization` or `cookie`, or when it contains
-one of the stems `password`, `passwd`, `passphrase`, `secret`, `credential`,
-`apikey`, `privatekey`, `signingkey`, `accesskey` or `cookie`, or the stem
-`auth` (except inside `author` and `authority`). A key named `pwd` is dropped
-too; `pwd` is only matched as a whole key, so `pwdx` is not a secret stem.
+They are the fields the import reads, and the generator fields it stores. A
+key is folded before it is compared: only ASCII letters and digits are kept,
+lowercased, so `image_size`, `image-size`, `ImageSize` and `IMAGESIZE` are
+all `imagesize`, and `negative-description` is `negativedescription`. A key
+with any non-ASCII character is never folded into an allowed key, so a
+Cyrillic `р` or `а`, or a fullwidth `ｐａｓｓｗｏｒｄ`, is dropped even when it
+looks like an allowed name. NFKC normalisation is deliberately not applied:
+it would only turn non-ASCII keys into ASCII ones, and dropping them is safer.
 
-A key that contains `token` or `session` (`githubtoken`, `tokenvalue`,
-`sessionid`) is dropped when its value holds text: a string, or an array with a
-string in it. The same key is kept when its value is a number, a boolean or
-`null`, so `prompt_token: 5` and `max_tokens: 256` reach the metadata. A few
-counter keys skip the key rule: `tokens`, `max_tokens`, `tokens_used`,
-`tokens_count`, `prompt_token(s)`, `stop_token`, `cache_token`,
-`sampling_token`. Their value must be a number or a numeric string; any other
-value, including an opaque string such as `Zq8LmPw7RtYv9BnKx3Hd`, is dropped
-as unexpected. Their string values still go through the credential shapes
-below.
+Keys outside the list, such as `auth`, `authMode`, `session`, `sessionId`,
+`tokenCount`, `max_tokens`, `password`, `api_key`, `p@ssw0rd`, `$ecret` or
+`seed2`, are dropped with their values, whatever those values are. A
+`seed` key is kept whatever its value, and so are `steps`, `width` and the other
+listed keys, but their string values still go through the credential rules
+below. Each dropped key is counted per file in the report (see Report); a drop
+is not a failure, and the rest of the file is imported.
 
-Every string value is also scanned for credential shapes, whatever its key.
-A match is redacted and the key is recorded as holding a credential:
+Every string value is scanned for credential shapes, whatever its key. A match
+is redacted and the key is recorded as holding a credential:
 
 - an `Authorization:` header of any scheme (`Basic`, `Digest`, `Token`,
   `Negotiate`, `AWS4-HMAC-SHA256`, in any case) keeps the word `Authorization`
@@ -127,13 +122,13 @@ A match is redacted and the key is recorded as holding a credential:
   least nine characters that holds a digit is redacted too. Prose such as
   "a bearer carrying a sword" is left alone;
 - a whole string value that is an opaque token is replaced, whatever its key:
-  a hex digest of 32 or more characters, or a base64 or base64url blob of 24 or
-  more characters with no space, a lowercase letter, an uppercase letter and a
-  digit (`9f86d081...`, `wJalrXUtnFEMI/K7MDENG/...`). The counter keys listed
-  above are exempt, so their numeric strings are kept. Accepted consequence: a
-  manifest field holding a sha256 hex digest, or an all-digit identifier of 32
-  characters or more, is redacted under any other key, and an opaque value of
-  fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
+  a hex digest of 32 or more characters that holds an `a` to `f` letter, or a
+  base64 or base64url blob of 24 or more characters with no space, a lowercase
+  letter, an uppercase letter and a digit (`9f86d081...`,
+  `wJalrXUtnFEMI/K7MDENG/...`). A string made only of digits is exempt, so a
+  long numeric `seed` is kept. Accepted consequence: a prompt or description
+  that is only a sha256 hex digest or a base64 blob is redacted, and an opaque
+  value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word and
@@ -190,6 +185,11 @@ The import answers with the number of collections seen, images added,
 images linked to a job, images skipped, and `failures`: files with an image
 extension whose bytes are not a readable image, listed with the reason and
 left out without stopping the import.
+
+`dropped_keys` lists, for each manifest and each image that had keys dropped
+by the allowlist, its path and the number of keys dropped. The CLI prints one
+`dropped keys` line per file. `dropped_secrets` names every dropped or redacted
+key, once each.
 
 ## Idempotence
 

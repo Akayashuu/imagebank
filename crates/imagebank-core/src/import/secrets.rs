@@ -5,52 +5,33 @@ use serde_json::{Map, Value};
 
 const REDACTED: &str = "[redacted]";
 
-const EXACT_NAMES: &[&str] = &[
-    "secret",
-    "token",
-    "password",
-    "passwd",
-    "apikey",
-    "privatekey",
-    "accesskey",
-    "secretkey",
-    "clientsecret",
-    "accesstoken",
-    "refreshtoken",
-    "authtoken",
-    "bearertoken",
-    "idtoken",
-    "sessiontoken",
-    "apitoken",
-    "authorization",
-    "cookie",
-];
-
-const ALWAYS_STEMS: &[&str] = &[
-    "password",
-    "passwd",
-    "passphrase",
-    "secret",
-    "credential",
-    "apikey",
-    "privatekey",
-    "signingkey",
-    "accesskey",
-    "cookie",
-];
-
-const TEXT_STEMS: &[&str] = &["token", "session"];
-
-const HARMLESS_KEYS: &[&str] = &[
-    "tokens",
-    "maxtokens",
-    "tokensused",
-    "tokenscount",
-    "prompttoken",
-    "prompttokens",
-    "stoptoken",
-    "cachetoken",
-    "samplingtoken",
+const ALLOWED_KEYS: &[&str] = &[
+    "action",
+    "description",
+    "detail",
+    "direction",
+    "frame",
+    "guidance",
+    "height",
+    "imagesize",
+    "model",
+    "modelname",
+    "name",
+    "negative",
+    "negativedescription",
+    "outline",
+    "outputsize",
+    "palette",
+    "prompt",
+    "purpose",
+    "seed",
+    "shading",
+    "size",
+    "steps",
+    "style",
+    "subject",
+    "view",
+    "width",
 ];
 
 const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
@@ -96,133 +77,78 @@ static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new
         .collect()
 });
 
-/// Whether the key and value of a manifest entry must be dropped.
-pub(super) fn is_secret(key: &str, value: &Value) -> bool {
-    let folded = fold(key);
-    if HARMLESS_KEYS.contains(&folded.as_str()) {
-        return !is_numeric(value);
+/// What a manifest lost: the keys dropped with their values, and the keys whose text was redacted.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Findings {
+    pub(super) dropped: Vec<String>,
+    pub(super) redacted: Vec<String>,
+}
+
+impl Findings {
+    pub(super) fn names(&self) -> Vec<String> {
+        self.dropped.iter().chain(&self.redacted).cloned().collect()
     }
-    spellings(&folded)
-        .iter()
-        .any(|spelling| names_secret(spelling, value))
 }
 
-fn names_secret(spelling: &str, value: &Value) -> bool {
-    if EXACT_NAMES.contains(&spelling)
-        || spelling == "pwd"
-        || names_auth(spelling)
-        || ALWAYS_STEMS.iter().any(|stem| spelling.contains(*stem))
-    {
-        return true;
-    }
-    TEXT_STEMS.iter().any(|stem| spelling.contains(*stem)) && holds_text(value)
+pub(super) fn is_allowed_key(key: &str) -> bool {
+    folded_key(key).is_some_and(|folded| ALLOWED_KEYS.contains(&folded.as_str()))
 }
 
-fn spellings(folded: &str) -> Vec<String> {
-    vec![
-        folded.to_owned(),
-        folded
-            .chars()
-            .filter(|character| !character.is_ascii_digit())
-            .collect(),
-        unleet(folded, 'i'),
-        unleet(folded, 'l'),
-    ]
+fn folded_key(key: &str) -> Option<String> {
+    key.is_ascii().then(|| {
+        key.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .map(|character| character.to_ascii_lowercase())
+            .collect()
+    })
 }
 
-fn unleet(folded: &str, one: char) -> String {
-    folded
-        .chars()
-        .filter_map(|character| match character {
-            '0' => Some('o'),
-            '1' => Some(one),
-            '3' => Some('e'),
-            '4' => Some('a'),
-            '5' => Some('s'),
-            '7' => Some('t'),
-            digit if digit.is_ascii_digit() => None,
-            letter => Some(letter),
-        })
-        .collect()
-}
-
-/// Removes every secret key at any depth and redacts credential shapes in every string.
-pub(super) fn strip_object(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
-    let secret_keys: Vec<String> = object
-        .iter()
-        .filter(|(key, value)| is_secret(key, value))
-        .map(|(key, _)| key.clone())
+pub(super) fn strip_object(object: &mut Map<String, Value>, findings: &mut Findings) {
+    let unknown: Vec<String> = object
+        .keys()
+        .filter(|key| !is_allowed_key(key))
+        .cloned()
         .collect();
-    for key in secret_keys {
+    for key in unknown {
         object.remove(&key);
-        dropped.push(key);
+        findings.dropped.push(key);
     }
     for (key, value) in object.iter_mut() {
-        strip_value(value, key, dropped);
+        strip_value(value, key, findings);
     }
 }
 
 /// Redacts the credential shapes in a text field such as a prompt, recording its key when it changes.
-pub(super) fn scrub_text(text: &str, key: &str, dropped: &mut Vec<String>) -> String {
-    match redact(text, key) {
+pub(super) fn scrub_text(text: &str, key: &str, findings: &mut Findings) -> String {
+    match redact(text) {
         Some(clean) => {
-            dropped.push(key.to_owned());
+            findings.redacted.push(key.to_owned());
             clean
         }
         None => text.to_owned(),
     }
 }
 
-fn fold(key: &str) -> String {
-    key.chars()
-        .filter(|character| character.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect()
-}
-
-fn names_auth(folded: &str) -> bool {
-    folded.match_indices("auth").any(|(index, _)| {
-        let after = folded.get(index.saturating_add(4)..).unwrap_or_default();
-        !after.starts_with("or") || after.starts_with("orization")
-    })
-}
-
-fn is_numeric(value: &Value) -> bool {
-    match value {
-        Value::Number(_) => true,
-        Value::String(text) => text.parse::<f64>().is_ok_and(f64::is_finite),
-        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => false,
-    }
-}
-
-fn holds_text(value: &Value) -> bool {
-    match value {
-        Value::String(_) => true,
-        Value::Array(items) => items.iter().any(holds_text),
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_) => false,
-    }
-}
-
-fn strip_value(value: &mut Value, key: &str, dropped: &mut Vec<String>) {
+fn strip_value(value: &mut Value, key: &str, findings: &mut Findings) {
     match value {
         Value::String(text) => {
-            if let Some(clean) = redact(text, key) {
+            if let Some(clean) = redact(text) {
                 *text = clean;
-                dropped.push(key.to_owned());
+                findings.redacted.push(key.to_owned());
             }
         }
         Value::Array(items) => {
             for item in items {
-                strip_value(item, key, dropped);
+                strip_value(item, key, findings);
             }
         }
-        Value::Object(object) => strip_object(object, dropped),
+        Value::Object(object) => strip_object(object, findings),
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
     }
 }
 
-fn redact(text: &str, key: &str) -> Option<String> {
-    let mut clean = if is_opaque_value(text) && !is_counter_key(key) {
+fn redact(text: &str) -> Option<String> {
+    let mut clean = if is_opaque_value(text) {
         REDACTED.to_owned()
     } else {
         text.to_owned()
@@ -233,16 +159,14 @@ fn redact(text: &str, key: &str) -> Option<String> {
     (clean != text).then_some(clean)
 }
 
-fn is_counter_key(key: &str) -> bool {
-    HARMLESS_KEYS.contains(&fold(key).as_str())
-}
-
 fn is_opaque_value(text: &str) -> bool {
     is_hex_digest(text) || is_base64_blob(text)
 }
 
 fn is_hex_digest(text: &str) -> bool {
-    text.len() >= 32 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+    text.len() >= 32
+        && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && text.bytes().any(|byte| byte.is_ascii_alphabetic())
 }
 
 fn is_base64_blob(text: &str) -> bool {

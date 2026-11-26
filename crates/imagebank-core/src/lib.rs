@@ -42,7 +42,7 @@ pub use image::{
     ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     UnsupportedImage,
 };
-pub use import::{ImportFailure, ImportOptions, ImportReport};
+pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
     CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
 };

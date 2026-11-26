@@ -2,11 +2,69 @@ use serde_json::json;
 
 use super::*;
 
-fn stripped(value: &Value) -> (Value, Vec<String>) {
+const SHA256_HEX: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+const AWS_STYLE_BASE64: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
+
+const UNKNOWN_KEYS: &[&str] = &[
+    "clientSecret",
+    "accessToken",
+    "secretKey",
+    "APIKey",
+    "dbPassword",
+    "password",
+    "passwd",
+    "api_key",
+    "authorization",
+    "cookie",
+    "private_key",
+    "x-api-key",
+    "openai_api_key",
+    "db_secret",
+    "root_password",
+    "tokens",
+    "max_tokens",
+    "tokens_used",
+    "prompt_token",
+    "cache_token",
+    "auth",
+    "authMode",
+    "authentication",
+    "oauth",
+    "session",
+    "sessionId",
+    "tokenCount",
+    "authors",
+    "author_name",
+    "pwd",
+    "credentials",
+    "signing_key",
+    "keyboard",
+    "monkey",
+    "version",
+    "api2key",
+    "tok3n",
+    "p4ssword",
+    "t0kens",
+    "p@ssw0rd",
+    "$ecret",
+    "p\u{0430}ssword",
+    "\u{0430}pikey",
+    "\u{ff50}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}",
+];
+
+fn stripped(value: &Value) -> (Value, Findings) {
     let mut object = value.as_object().cloned().unwrap_or_default();
-    let mut dropped = Vec::new();
-    strip_object(&mut object, &mut dropped);
-    (Value::Object(object), dropped)
+    let mut findings = Findings::default();
+    strip_object(&mut object, &mut findings);
+    (Value::Object(object), findings)
+}
+
+fn scrubbed(text: &str) -> (String, Findings) {
+    let (clean, findings) = stripped(&json!({ "description": text }));
+    (
+        clean["description"].as_str().unwrap_or_default().to_owned(),
+        findings,
+    )
 }
 
 #[test]
@@ -16,134 +74,83 @@ fn every_pattern_compiles() {
 
 #[test]
 fn keys_are_folded_before_matching() {
-    assert_eq!(fold("clientSecret"), "clientsecret");
-    assert_eq!(fold("x-api-key"), "xapikey");
-    assert_eq!(fold("GitHub_Token"), "githubtoken");
+    assert_eq!(folded_key("Image_Size").as_deref(), Some("imagesize"));
+    assert_eq!(
+        folded_key("negative-description").as_deref(),
+        Some("negativedescription")
+    );
+    assert_eq!(folded_key("p\u{0430}ssword"), None);
 }
 
 #[test]
-fn camel_case_secret_keys_are_dropped_whatever_their_value() {
-    for key in ["clientSecret", "accessToken", "secretKey", "APIKey", "dbPassword"] {
-        assert!(is_secret(key, &json!("x")), "{key} should be dropped");
-        assert!(
-            is_secret(key, &json!(null)),
-            "{key} should be dropped whatever its value"
-        );
-    }
-    assert!(is_secret("githubToken", &json!("ghp_x")));
-}
-
-#[test]
-fn exact_secret_names_are_dropped_in_any_case_and_spelling() {
+fn allowed_keys_are_kept_in_any_spelling() {
     for key in [
-        "secret",
-        "token",
-        "password",
-        "passwd",
-        "api_key",
-        "apikey",
-        "authorization",
-        "cookie",
-        "private_key",
-        "access_key",
-        "secret_key",
-        "client_secret",
-        "API-Key",
-        "Secret_Key",
-        "Cookie",
+        "Seed",
+        "image_size",
+        "negative-description",
+        "modelName",
+        "PROMPT",
+        "Steps",
     ] {
-        assert!(is_secret(key, &Value::Null), "{key} should be dropped");
+        assert!(is_allowed_key(key), "{key} should be kept");
+    }
+    let (clean, findings) = stripped(&json!({"Seed": 7, "image_size": "512x512", "modelName": "v3"}));
+    assert_eq!(
+        clean,
+        json!({"Seed": 7, "image_size": "512x512", "modelName": "v3"})
+    );
+    assert_eq!(findings, Findings::default());
+}
+
+#[test]
+fn every_key_outside_the_allowlist_is_dropped_whatever_its_value() {
+    for key in UNKNOWN_KEYS {
+        for value in [json!("x"), json!(null), json!(5), json!(["a"])] {
+            let (clean, findings) = stripped(&json!({ *key: value }));
+            assert!(clean.get(*key).is_none(), "{key} was kept");
+            assert_eq!(findings.dropped, [*key]);
+        }
     }
 }
 
 #[test]
-fn secret_suffixes_are_dropped() {
-    for key in [
-        "db_secret",
-        "root_password",
-        "openai_api_key",
-        "ssh_private_key",
-        "aws_access_key",
-        "x-api-key",
-    ] {
-        assert!(is_secret(key, &Value::Null), "{key} should be dropped");
-    }
+fn unknown_keys_are_dropped_at_any_depth_and_in_arrays() {
+    let (clean, findings) = stripped(&json!({"prompt": "pets", "steps": [{"password": "x", "seed": 3}]}));
+    assert_eq!(clean, json!({"prompt": "pets", "steps": [{"seed": 3}]}));
+    assert_eq!(findings.dropped, ["password"]);
 }
 
 #[test]
-fn token_names_are_dropped_exactly() {
-    for key in [
-        "access_token",
-        "refresh_token",
-        "auth_token",
-        "bearer_token",
-        "id_token",
-        "session_token",
-        "api_token",
-    ] {
-        assert!(is_secret(key, &Value::Null), "{key} should be dropped");
-    }
+fn a_nested_object_under_an_unknown_key_goes_with_it() {
+    let (clean, findings) = stripped(&json!({"options": {"seed": 3}}));
+    assert_eq!(clean, json!({}));
+    assert_eq!(findings.dropped, ["options"]);
 }
 
 #[test]
-fn provider_tokens_holding_text_are_dropped_including_arrays() {
-    assert!(is_secret("github_token", &json!("ghp_x")));
-    assert!(is_secret("github_token", &json!(["ghp_x"])));
-    assert!(is_secret("gitlabToken", &json!("g")));
-}
-
-#[test]
-fn token_counts_and_flags_are_kept_whatever_the_key() {
-    for (key, value) in [
-        ("prompt_token", json!(5)),
-        ("max_tokens", json!(256)),
-        ("tokens_used", json!(3)),
-        ("keyframe", json!(true)),
-        ("cache_token", json!(0)),
-        ("stop_token", json!("7")),
-        ("sampling_token", json!(1.5)),
-    ] {
-        assert!(!is_secret(key, &value), "{key} should be kept");
-    }
-}
-
-#[test]
-fn ordinary_keys_are_kept() {
-    for key in ["prompt", "seed", "keyboard", "monkey", "description"] {
-        assert!(!is_secret(key, &json!("value")), "{key} should be kept");
-    }
-}
-
-#[test]
-fn secret_keys_are_dropped_at_any_depth_and_in_arrays() {
-    let (clean, dropped) = stripped(&json!({
-        "purpose": "pets",
-        "nested": {"items": [{"password": "x", "keep": {"github_token": ["ghp_ARRAYLEAK"]}}]}
-    }));
-    let text = clean.to_string();
-    assert!(!text.contains("password"));
-    assert!(!text.contains("github_token"));
-    assert_eq!(dropped, ["password", "github_token"]);
+fn a_digit_only_seed_is_kept_whatever_its_length() {
+    let (clean, findings) = stripped(&json!({ "seed": "1".repeat(34), "steps": "2".repeat(40) }));
+    assert_eq!(clean, json!({ "seed": "1".repeat(34), "steps": "2".repeat(40) }));
+    assert_eq!(findings.names(), Vec::<String>::new());
 }
 
 #[test]
 fn bearer_tokens_are_redacted_in_values() {
-    let (clean, dropped) = stripped(&json!({"notes": "run with Authorization: Bearer ghp_VALUELEAK"}));
-    assert!(!clean.to_string().contains("VALUELEAK"));
-    assert_eq!(dropped, ["notes"]);
+    let (clean, findings) = scrubbed("run with Authorization: Bearer ghp_VALUELEAK");
+    assert!(!clean.contains("VALUELEAK"));
+    assert_eq!(findings.names(), ["description"]);
 }
 
 #[test]
 fn userinfo_is_removed_from_urls_and_the_url_is_kept() {
-    let (clean, _) = stripped(&json!({"endpoint": "https://user:hunter2@example.com/x"}));
-    assert_eq!(clean["endpoint"], "https://example.com/x");
+    let (clean, _) = scrubbed("https://user:hunter2@example.com/x");
+    assert_eq!(clean, "https://example.com/x");
 }
 
 #[test]
-fn key_value_pairs_with_secret_keys_are_redacted() {
-    let (clean, _) = stripped(&json!({"env": "OPENAI_API_KEY=sk-live-VALUELEAK"}));
-    assert!(!clean.to_string().contains("VALUELEAK"));
-    assert_eq!(clean["env"], "OPENAI_API_KEY=[redacted]");
+fn key_value_pairs_with_secret_names_are_redacted() {
+    let (clean, _) = scrubbed("OPENAI_API_KEY=sk-live-VALUELEAK");
+    assert_eq!(clean, "OPENAI_API_KEY=[redacted]");
 }
 
 #[test]
@@ -160,56 +167,26 @@ fn well_known_token_prefixes_are_redacted_in_values() {
         "AKIAABCDEFGHIJKLMNOP",
         "AIzaSyABCDEFGHIJKLMNOPQRSTU",
     ] {
-        let (clean, dropped) = stripped(&json!({"note": format!("use {token} now")}));
-        assert!(!clean.to_string().contains(token), "{token} should be redacted");
-        assert_eq!(dropped, ["note"]);
+        let (clean, findings) = scrubbed(&format!("use {token} now"));
+        assert!(!clean.contains(token), "{token} should be redacted");
+        assert_eq!(findings.names(), ["description"]);
     }
 }
 
 #[test]
 fn plain_prose_and_counts_are_not_redacted() {
-    let (clean, dropped) = stripped(&json!({"note": "a task-manager with max_tokens=256 and desk lamps"}));
-    assert_eq!(clean["note"], "a task-manager with max_tokens=256 and desk lamps");
-    assert_eq!(dropped, Vec::<String>::new());
+    let (clean, findings) = scrubbed("a task-manager with max_tokens=256 and desk lamps");
+    assert_eq!(clean, "a task-manager with max_tokens=256 and desk lamps");
+    assert_eq!(findings.names(), Vec::<String>::new());
 }
 
 #[test]
 fn scrub_text_redacts_a_prompt_and_records_its_key() {
-    let mut dropped = Vec::new();
-    let clean = scrub_text("Authorization: Bearer ghp_VALUELEAK", "prompt", &mut dropped);
+    let mut findings = Findings::default();
+    let clean = scrub_text("Authorization: Bearer ghp_VALUELEAK", "prompt", &mut findings);
     assert!(!clean.contains("VALUELEAK"));
-    assert_eq!(dropped, ["prompt"]);
-    assert_eq!(scrub_text("purple dice", "prompt", &mut dropped), "purple dice");
-}
-
-#[test]
-fn compound_keys_without_word_breaks_are_dropped() {
-    for key in [
-        "dbpassword",
-        "githubtoken",
-        "clientsecret",
-        "SECRETKEY",
-        "tokenvalue",
-        "passphrase",
-        "credentials",
-        "pwd",
-        "signing_key",
-        "DBPASSWORD",
-        "GitHubToken",
-        "PWD",
-    ] {
-        assert!(is_secret(key, &json!("LEAK-1")), "{key} should be dropped");
-    }
-}
-
-#[test]
-fn harmless_token_counts_and_authors_survive_the_stems() {
-    for key in ["tokens", "max_tokens", "tokens_used", "tokens_count"] {
-        assert!(!is_secret(key, &json!(3)), "{key} should be kept");
-    }
-    for key in ["authors", "author_name", "authority"] {
-        assert!(!is_secret(key, &json!("kept")), "{key} should be kept");
-    }
+    assert_eq!(findings.names(), ["prompt"]);
+    assert_eq!(scrub_text("purple dice", "prompt", &mut findings), "purple dice");
 }
 
 #[test]
@@ -225,9 +202,9 @@ fn jwts_provider_keys_and_cookie_headers_are_redacted_in_values() {
         ("key rk_live_4eC39HqLyjWDarjtT1zdp7dc", "4eC39HqLyjWDarjtT1zdp7dc"),
         ("Cookie: session=abc123; theme=dark", "abc123"),
     ] {
-        let (clean, dropped) = stripped(&json!({"note": text}));
-        assert!(!clean.to_string().contains(leaked), "{text} should be redacted");
-        assert_eq!(dropped, ["note"]);
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text} should be redacted");
+        assert_eq!(findings.names(), ["description"]);
     }
 }
 
@@ -239,74 +216,17 @@ fn english_prose_with_secret_words_is_left_intact() {
         "my db password is hunter2",
         "the cookie: a chocolate chip on a plate",
     ] {
-        let (clean, dropped) = stripped(&json!({"prompt": text}));
-        assert_eq!(clean["prompt"], text);
-        assert!(dropped.is_empty(), "{text} should not be recorded");
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert!(findings.names().is_empty(), "{text} should not be recorded");
     }
 }
 
 #[test]
 fn a_bearer_header_with_a_token_shaped_value_is_still_redacted() {
-    let (clean, dropped) = stripped(&json!({"prompt": "Authorization: Bearer abc123def456ghi789"}));
-    assert!(!clean.to_string().contains("abc123def456"));
-    assert_eq!(dropped, ["prompt"]);
-}
-
-#[test]
-fn digits_inside_secret_words_do_not_hide_them() {
-    for key in [
-        "api2key", "tok3n", "p4ssword", "pa55word", "s3cr3t", "api_k3y", "passw0rd",
-    ] {
-        assert!(is_secret(key, &json!("LEAK-1")), "{key} should be dropped");
-    }
-}
-
-#[test]
-fn harmless_keys_short_circuit_only_on_the_exact_folded_key() {
-    assert!(!is_secret("tokens", &json!(3)));
-    assert!(
-        is_secret("t0kens", &json!("LEAK-1")),
-        "a leet spelling of tokens is not exempt"
-    );
-}
-
-#[test]
-fn allowed_counter_keys_drop_an_opaque_string_value() {
-    for key in ["prompttoken", "tokens", "maxtokens", "prompt_tokens"] {
-        let (clean, dropped) = stripped(&json!({ key: "Zq8LmPw7RtYv9BnKx3Hd" }));
-        assert!(
-            !clean.to_string().contains("Zq8LmPw7RtYv9BnKx3Hd"),
-            "{key} leaked"
-        );
-        assert_eq!(dropped, [key]);
-    }
-}
-
-#[test]
-fn allowed_counter_keys_keep_numbers_and_numeric_strings() {
-    for (key, value) in [
-        ("prompttoken", json!(5)),
-        ("tokens", json!("42")),
-        ("maxtokens", json!(256.5)),
-        ("prompt_tokens", json!("1e3")),
-    ] {
-        let (clean, dropped) = stripped(&json!({ key: value.clone() }));
-        assert_eq!(clean[key], value, "{key} should be kept");
-        assert_eq!(dropped, Vec::<String>::new());
-    }
-}
-
-#[test]
-fn allowed_counter_keys_drop_non_numeric_values_whatever_their_type() {
-    for value in [
-        json!(null),
-        json!(true),
-        json!([1]),
-        json!({"n": 1}),
-        json!("inf"),
-    ] {
-        assert!(is_secret("tokens", &value), "{value} should be dropped");
-    }
+    let (clean, findings) = scrubbed("Authorization: Bearer abc123def456ghi789");
+    assert!(!clean.contains("abc123def456"));
+    assert_eq!(findings.names(), ["description"]);
 }
 
 #[test]
@@ -318,9 +238,9 @@ fn a_secret_word_before_a_single_token_redacts_it_whatever_its_length() {
         ("api_key: ab; done", "ab"),
         ("note token: X9\n", "X9"),
     ] {
-        let (clean, dropped) = stripped(&json!({ "memo": text }));
-        assert!(!clean.to_string().contains(leaked), "{text} leaked {leaked}");
-        assert_eq!(dropped, ["memo"]);
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(findings.names(), ["description"]);
     }
 }
 
@@ -330,9 +250,9 @@ fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
         "a token: a gold coin on a table",
         "password: the gold key is here",
     ] {
-        let (clean, dropped) = stripped(&json!({ "prompt": text }));
-        assert_eq!(clean["prompt"], text);
-        assert_eq!(dropped, Vec::<String>::new());
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert_eq!(findings.names(), Vec::<String>::new());
     }
 }
 
@@ -354,56 +274,43 @@ fn authorization_headers_with_any_scheme_are_redacted() {
             "AKIDEXAMPLE",
         ),
     ] {
-        let (clean, dropped) = stripped(&json!({ "note": text }));
-        assert!(!clean.to_string().contains(leaked), "{text} leaked {leaked}");
-        assert_eq!(dropped, ["note"]);
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(findings.names(), ["description"]);
     }
 }
 
-const SHA256_HEX: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
-const AWS_STYLE_BASE64: &str = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
-
 #[test]
-fn an_opaque_hex_digest_is_redacted_under_an_innocent_key() {
-    let (clean, dropped) = stripped(&json!({ "config": SHA256_HEX }));
-    assert_eq!(clean, json!({ "config": "[redacted]" }));
-    assert_eq!(dropped, ["config"]);
+fn an_opaque_hex_digest_is_redacted_under_an_allowed_key() {
+    let (clean, findings) = scrubbed(SHA256_HEX);
+    assert_eq!(clean, "[redacted]");
+    assert_eq!(findings.names(), ["description"]);
 }
 
 #[test]
-fn an_opaque_base64_value_is_redacted_under_an_innocent_key() {
-    let (clean, dropped) = stripped(&json!({ "config": AWS_STYLE_BASE64 }));
-    assert_eq!(clean, json!({ "config": "[redacted]" }));
-    assert_eq!(dropped, ["config"]);
+fn an_opaque_base64_value_is_redacted_under_an_allowed_key() {
+    let (clean, _) = scrubbed(AWS_STYLE_BASE64);
+    assert_eq!(clean, "[redacted]");
 }
 
 #[test]
 fn a_bearer_value_without_any_digit_is_redacted_whole() {
-    let (clean, dropped) = stripped(&json!({ "bearerx": "Bearer LEAK-NODIGITabcdefghijk" }));
-    assert!(!clean.to_string().contains("NODIGIT"), "{clean}");
-    assert_eq!(dropped, ["bearerx"]);
-}
-
-#[test]
-fn an_opaque_value_under_a_counter_key_keeps_its_numeric_string() {
-    let digits = "1".repeat(40);
-    let (clean, dropped) = stripped(&json!({ "maxtokens": digits }));
-    assert_eq!(clean, json!({ "maxtokens": "1".repeat(40) }));
-    assert_eq!(dropped, Vec::<String>::new());
+    let (clean, findings) = scrubbed("Bearer LEAK-NODIGITabcdefghijk");
+    assert!(!clean.contains("NODIGIT"), "{clean}");
+    assert_eq!(findings.names(), ["description"]);
 }
 
 #[test]
 fn words_and_short_identifiers_are_not_opaque_tokens() {
-    let untouched = [
+    for text in [
         "internationalization",
         "Zq8LmPw7RtYv9BnKx3Hd",
         "a bearer carrying a sword across the hall",
         "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
         "abcdefabcdefabcdefabcdefabcdefab-x",
-    ];
-    for text in untouched {
-        let (clean, dropped) = stripped(&json!({ "name": text }));
-        assert_eq!(clean, json!({ "name": text }), "{text} was changed");
-        assert!(dropped.is_empty(), "{text} was dropped");
+    ] {
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text, "{text} was changed");
+        assert!(findings.names().is_empty(), "{text} was recorded");
     }
 }

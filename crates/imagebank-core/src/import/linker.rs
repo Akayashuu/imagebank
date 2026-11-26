@@ -3,7 +3,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use super::secrets;
+use super::secrets::{self, Findings};
 use super::source::{self, SourceError};
 use crate::entry::Generation;
 use crate::image::ImageFormat;
@@ -60,19 +60,19 @@ impl Manifest {
         Ok(Self { root, jobs })
     }
 
-    pub(super) fn purpose(&self, dropped: &mut Vec<String>) -> String {
+    pub(super) fn purpose(&self, findings: &mut Findings) -> String {
         let purpose = first_text(&self.root, &["purpose", "subject"]).unwrap_or_default();
-        secrets::scrub_text(&purpose, "purpose", dropped)
+        secrets::scrub_text(&purpose, "purpose", findings)
     }
 
-    pub(super) fn metadata(&self, dropped: &mut Vec<String>) -> Map<String, Value> {
+    pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
             .root
             .iter()
             .filter(|(_, value)| !holds_objects(value))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        secrets::strip_object(&mut metadata, dropped);
+        secrets::strip_object(&mut metadata, findings);
         metadata
     }
 
@@ -80,30 +80,31 @@ impl Manifest {
         &self,
         relative_path: &str,
         generator: &Slug,
-        dropped: &mut Vec<String>,
+        findings: &mut Findings,
     ) -> Option<Generation> {
         let job = self.job_for(relative_path)?;
         let mut options = job.clone();
-        secrets::strip_object(&mut options, dropped);
+        secrets::strip_object(&mut options, findings);
         let batch_model = self
             .root
             .get("api")
             .and_then(Value::as_object)
             .and_then(|api| first_text(api, &["model_name", "model"]))
             .or_else(|| first_text(&self.root, &["model"]))
-            .map(|model| secrets::scrub_text(&model, "model", dropped));
+            .map(|model| secrets::scrub_text(&model, "model", findings));
         Some(Generation {
             generator: generator.clone(),
-            model: scrubbed(first_text(&options, &["model", "model_name"]), "model", dropped).or(batch_model),
+            model: scrubbed(first_text(&options, &["model", "model_name"]), "model", findings)
+                .or(batch_model),
             prompt: scrubbed(
                 first_text(&options, &["description", "prompt", "action"]),
                 "prompt",
-                dropped,
+                findings,
             ),
             negative: scrubbed(
                 first_text(&options, &["negative", "negative_description"]),
                 "negative",
-                dropped,
+                findings,
             ),
             seed: options.get("seed").and_then(Value::as_i64),
             size: ["size", "image_size", "output_size"]
@@ -128,8 +129,8 @@ impl Manifest {
     }
 }
 
-fn scrubbed(text: Option<String>, key: &str, dropped: &mut Vec<String>) -> Option<String> {
-    text.map(|text| secrets::scrub_text(&text, key, dropped))
+fn scrubbed(text: Option<String>, key: &str, findings: &mut Findings) -> Option<String> {
+    text.map(|text| secrets::scrub_text(&text, key, findings))
 }
 
 fn collect_objects(value: &Value, into: &mut Vec<Map<String, Value>>) {
@@ -249,7 +250,11 @@ mod tests {
                  "output":"sources/concepts/casino_a.png"}]}"#,
         );
         let generation = batch
-            .generation("sources/concepts/casino_a.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/concepts/casino_a.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
         assert_eq!(generation.seed, Some(11));
@@ -265,7 +270,11 @@ mod tests {
                 {"name":"walk_north","description":"north walk","output":"sources/anim/north"}]}]}"#,
         );
         let generation = batch
-            .generation("sources/anim/north/frame_0.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/anim/north/frame_0.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("north walk"));
     }
@@ -276,7 +285,11 @@ mod tests {
             r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
         );
         let generation = batch
-            .generation("sources/animations/eating/f000.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/animations/eating/f000.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
     }
@@ -285,12 +298,12 @@ mod tests {
     fn a_job_named_after_the_stem_is_the_last_resort() {
         let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
         let generation = batch
-            .generation("out/hero.png", &pixellab(), &mut Vec::new())
+            .generation("out/hero.png", &pixellab(), &mut Findings::default())
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a knight"));
         assert!(
             batch
-                .generation("out/villain.png", &pixellab(), &mut Vec::new())
+                .generation("out/villain.png", &pixellab(), &mut Findings::default())
                 .is_none()
         );
     }
@@ -301,28 +314,28 @@ mod tests {
             r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
                 "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
         );
-        let mut dropped = Vec::new();
-        let generation = batch.generation("hero.png", &pixellab(), &mut dropped).unwrap();
-        let metadata = batch.metadata(&mut dropped);
+        let mut findings = Findings::default();
+        let generation = batch.generation("hero.png", &pixellab(), &mut findings).unwrap();
+        let metadata = batch.metadata(&mut findings);
         assert!(!Value::Object(generation.options).to_string().contains("password"));
         assert!(!Value::Object(metadata.clone()).to_string().contains("api_key"));
         assert!(!metadata.contains_key("jobs"));
-        assert!(metadata.contains_key("api"));
-        assert_eq!(batch.purpose(&mut dropped), "pets");
-        assert_eq!(dropped, ["auth", "api_key", "token"]);
+        assert!(!metadata.contains_key("api"));
+        assert_eq!(batch.purpose(&mut findings), "pets");
+        assert_eq!(findings.names(), ["auth", "api", "api_key"]);
     }
 
     #[test]
     fn camel_case_secrets_of_a_job_never_reach_its_options() {
         let batch = manifest(r#"{"jobs":[{"name":"photo","description":"d","clientSecret":"job-camel"}]}"#);
-        let mut dropped = Vec::new();
-        let generation = batch.generation("photo.png", &pixellab(), &mut dropped).unwrap();
+        let mut findings = Findings::default();
+        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
         assert!(
             !Value::Object(generation.options)
                 .to_string()
                 .contains("job-camel")
         );
-        assert_eq!(dropped, ["clientSecret"]);
+        assert_eq!(findings.names(), ["clientSecret"]);
     }
 
     #[test]
@@ -330,19 +343,19 @@ mod tests {
         let batch = manifest(
             r#"{"jobs":[{"name":"photo","description":"with Authorization: Bearer ghp_LEAK1234"}]}"#,
         );
-        let mut dropped = Vec::new();
-        let generation = batch.generation("photo.png", &pixellab(), &mut dropped).unwrap();
+        let mut findings = Findings::default();
+        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
         assert!(!generation.prompt.unwrap_or_default().contains("LEAK1234"));
-        assert_eq!(dropped, ["description"]);
+        assert_eq!(findings.names(), ["description"]);
     }
 
     #[test]
     fn ordinary_prompts_and_seeds_are_untouched() {
         let batch = manifest(r#"{"jobs":[{"name":"photo","description":"a red fox","seed":7}]}"#);
-        let mut dropped = Vec::new();
-        let generation = batch.generation("photo.png", &pixellab(), &mut dropped).unwrap();
+        let mut findings = Findings::default();
+        let generation = batch.generation("photo.png", &pixellab(), &mut findings).unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a red fox"));
         assert_eq!(generation.seed, Some(7));
-        assert_eq!(dropped, Vec::<String>::new());
+        assert_eq!(findings.names(), Vec::<String>::new());
     }
 }
