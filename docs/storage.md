@@ -16,8 +16,7 @@ Resolved in this order: `--data <dir>`, then `IMAGEBANK_DATA`, then
 The directory is created with mode `0700` on first use.
 
 Links inside the data directory are never followed. A symbolic link at the
-root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`), or at
-`gc.lock` is refused with a link refusal, and so is a path that is not the
+root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`) is refused with a link refusal, and so is a path that is not the
 folder or file the bank needs, or a folder owned by another user. Nothing is
 read or written through a link. The bank checks the root and `blobs/` without
 following links each time it opens.
@@ -61,8 +60,8 @@ following links each time it opens.
   27 s after; 500 images took 6.8 to 13.8 s before and 3.4 to 3.6 s after.
   Peak resident memory was 85 MB on the large files, because a chunk is written
   and released before the next one is read.
-- The index (`imagebank.db`, with its `-wal` and `-shm` files) and `gc.lock`
-  are created mode 0600, and a wider file found on open is tightened to 0600.
+- The index (`imagebank.db`, with its `-wal` and `-shm` files) is created
+  mode 0600, and a wider file found on open is tightened to 0600.
   The data directory's own mode is left as it is.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
@@ -87,16 +86,21 @@ following links each time it opens.
   a symlink, is neither followed nor removed. The walk holds each folder open
   and removes entries relative to that handle, so a folder swapped for a link
   during the walk is not followed either.
-- A file `gc.lock` in the data directory, created when the bank opens,
-  serialises collection against writes. The bank pins that file when it opens; if it is later replaced, each add and `gc` refuses with a `Replaced` refusal instead of locking a file no other writer shares. Each add, and each chunk of an import,
-  holds a shared lock from the blob write until its catalog rows are committed. `gc` waits up to 10 seconds
-  for the exclusive lock before each batch and fails with a held error if it
+- The lock that serialises collection against writes is an advisory `flock` on
+  the data directory itself. The bank opens that directory once, when it opens,
+  and every add and `gc` takes the lock on that descriptor, so no file name
+  takes part in locking: renaming, replacing or removing any file in the folder
+  cannot split the lock. Every process that opens the same data directory takes
+  the same lock. If the data directory path later names another folder, each add
+  and `gc` refuses with a `Replaced` refusal, because the bank holds the old one.
+  A `gc.lock` file left by an older version is never opened. Each add, and each chunk of an import, holds a shared lock from the blob write until its
+  catalog rows are committed. `gc` waits up to 10 seconds for the exclusive lock before each batch and fails with a held error if it
   does not get it. It walks the folders without the lock. It then removes the
   candidates in batches of 256 files, taking the exclusive lock for each batch
   and releasing it before the next. Each candidate is checked against the index
   again under the lock, so a blob written by an add is never removed before its
-  row exists, and an add in flight is never swept. The lock is an advisory
-  `flock`, released when the process ends.
+  row exists, and an add in flight is never swept. The lock is released when the
+  process ends.
 - The handover between batches is what lets a waiting add in. `flock` gives no
   queue, so without it a sweep that takes the lock again straight after each
   batch starves the adds. A write that waits for the lock announces itself with

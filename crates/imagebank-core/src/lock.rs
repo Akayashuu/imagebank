@@ -7,13 +7,12 @@ use std::sync::{Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::fs::{AtFlags, Mode, OFlags, open as open_directory, openat, statat};
+use rustix::fs::{Mode, OFlags, fstat, open as open_directory, openat};
 use rustix::io::Errno;
 
 use crate::error::{BankError, FileAction, Refusal};
-use crate::private_file::{ensure_owned, open_error, open_private, refused};
+use crate::private_file::{ensure_owned, open_error, refused};
 
-pub(crate) const GC_LOCK_FILE: &str = "gc.lock";
 const GC_INTENT_FILE: &str = "gc.intent";
 const LOCK_POLL: Duration = Duration::from_millis(5);
 const HANDOVER_GAP: Duration = Duration::from_millis(10);
@@ -23,7 +22,6 @@ static LIVE_ANCHORS: Mutex<Vec<(PathBuf, u64, u64)>> = Mutex::new(Vec::new());
 #[derive(Debug)]
 pub(crate) struct LockAnchor {
     root: OwnedFd,
-    _pinned: fs::File,
     path: PathBuf,
     device: u64,
     inode: u64,
@@ -31,23 +29,19 @@ pub(crate) struct LockAnchor {
 
 impl LockAnchor {
     pub(crate) fn pin(root: &Path) -> Result<Self, BankError> {
-        let path = root.join(GC_LOCK_FILE);
-        let pinned = open_private(&path, FileAction::Lock)?;
-        let metadata = pinned
-            .metadata()
-            .map_err(BankError::io(FileAction::Lock, &path))?;
         let directory = open_directory(
             root,
             OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(lock_failure(root))?;
+        let stat = fstat(&directory).map_err(lock_failure(root))?;
+        ensure_owned(root, stat.st_uid)?;
         let anchor = Self {
             root: directory,
-            _pinned: pinned,
-            path,
-            device: metadata.dev(),
-            inode: metadata.ino(),
+            path: root.to_path_buf(),
+            device: stat.st_dev,
+            inode: stat.st_ino,
         };
         anchor.register()?;
         Ok(anchor)
@@ -68,8 +62,8 @@ impl LockAnchor {
     fn open(&self) -> Result<fs::File, BankError> {
         let descriptor = openat(
             &self.root,
-            GC_LOCK_FILE,
-            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            ".",
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(|errno| open_error(&self.path, FileAction::Lock, io::Error::from(errno)))?;
@@ -82,14 +76,18 @@ impl LockAnchor {
         let opened = file
             .metadata()
             .map_err(BankError::io(FileAction::Lock, &self.path))?;
-        let named =
-            statat(&self.root, GC_LOCK_FILE, AtFlags::SYMLINK_NOFOLLOW).map_err(lock_failure(&self.path))?;
         ensure_owned(&self.path, opened.uid())?;
-        if self.is(opened.dev(), opened.ino()) && self.is(named.st_dev, named.st_ino) {
+        let named_is_same =
+            fs::symlink_metadata(&self.path).is_ok_and(|named| self.is(named.dev(), named.ino()));
+        if self.is(opened.dev(), opened.ino()) && named_is_same {
             Ok(())
         } else {
             Err(refused(&self.path, Refusal::Replaced))
         }
+    }
+
+    pub(crate) fn ensure_current(&self) -> Result<(), BankError> {
+        self.open().map(drop)
     }
 
     pub(crate) fn directory(&self) -> BorrowedFd<'_> {
@@ -97,7 +95,7 @@ impl LockAnchor {
     }
 
     fn intent(&self) -> Result<(PathBuf, fs::File), BankError> {
-        let path = self.path.with_file_name(GC_INTENT_FILE);
+        let path = self.path.join(GC_INTENT_FILE);
         let descriptor = openat(
             &self.root,
             GC_INTENT_FILE,

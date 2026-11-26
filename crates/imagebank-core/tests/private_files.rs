@@ -1,4 +1,4 @@
-//! The index and the lock file stay private, even under a data directory that others can read.
+//! The index stays private, even under a data directory that others can read.
 
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -13,14 +13,13 @@ fn mode(path: &Path) -> u32 {
 }
 
 #[test]
-fn the_index_and_the_lock_are_private_under_a_wider_existing_root() {
+fn the_index_is_private_under_a_wider_existing_root() {
     let directory = TempDir::new().unwrap();
     let root = directory.path().join("data");
     fs::create_dir(&root).unwrap();
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     let _bank = Bank::open(root.clone()).unwrap();
     assert_eq!(mode(&root.join("imagebank.db")), 0o600);
-    assert_eq!(mode(&root.join("gc.lock")), 0o600);
     for sidecar in ["imagebank.db-wal", "imagebank.db-shm"] {
         let path = root.join(sidecar);
         if path.exists() {
@@ -30,21 +29,18 @@ fn the_index_and_the_lock_are_private_under_a_wider_existing_root() {
 }
 
 #[test]
-fn a_wider_index_and_lock_left_by_an_older_version_are_tightened() {
+fn a_wider_index_left_by_an_older_version_is_tightened() {
     let directory = TempDir::new().unwrap();
     let root = directory.path().join("data");
     fs::create_dir(&root).unwrap();
-    for name in ["imagebank.db", "gc.lock"] {
-        fs::write(root.join(name), b"").unwrap();
-        fs::set_permissions(root.join(name), fs::Permissions::from_mode(0o644)).unwrap();
-    }
+    fs::write(root.join("imagebank.db"), b"").unwrap();
+    fs::set_permissions(root.join("imagebank.db"), fs::Permissions::from_mode(0o644)).unwrap();
     let _bank = Bank::open(root.clone()).unwrap();
     assert_eq!(mode(&root.join("imagebank.db")), 0o600);
-    assert_eq!(mode(&root.join("gc.lock")), 0o600);
 }
 
 #[test]
-fn a_symlinked_lock_file_is_refused_and_its_target_is_left_alone() {
+fn a_leftover_symlinked_lock_name_is_never_opened() {
     let directory = TempDir::new().unwrap();
     let root = directory.path().join("data");
     fs::create_dir(&root).unwrap();
@@ -52,13 +48,7 @@ fn a_symlinked_lock_file_is_refused_and_its_target_is_left_alone() {
     fs::write(&target, b"outside").unwrap();
     fs::set_permissions(&target, fs::Permissions::from_mode(0o644)).unwrap();
     symlink(&target, root.join("gc.lock")).unwrap();
-    assert!(matches!(
-        Bank::open(root),
-        Err(BankError::Refused {
-            refusal: Refusal::Link,
-            ..
-        })
-    ));
+    let _bank = Bank::open(root).unwrap();
     assert_eq!(mode(&target), 0o644);
     assert_eq!(fs::read(&target).unwrap(), b"outside");
 }
