@@ -1,15 +1,22 @@
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use crate::error::{BankError, FileAction, InvalidInput};
 
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+const NO_FOLLOW_OR_BLOCK: i32 = 0o400_000 | 0o4_000;
+
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+const NO_FOLLOW_OR_BLOCK: i32 = 0;
+
 pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
-    let listed = fs::metadata(path).map_err(BankError::io(FileAction::Read, path))?;
+    let listed = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
     if !listed.is_file() {
         return Err(not_regular(path));
     }
-    let file = File::open(path).map_err(BankError::io(FileAction::Read, path))?;
+    let file = open_without_following(path)?;
     let opened = file.metadata().map_err(BankError::io(FileAction::Read, path))?;
     if !opened.is_file() {
         return Err(not_regular(path));
@@ -28,6 +35,14 @@ pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Bank
     Ok(bytes)
 }
 
+fn open_without_following(path: &Path) -> Result<File, BankError> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(NO_FOLLOW_OR_BLOCK)
+        .open(path)
+        .map_err(BankError::io(FileAction::Read, path))
+}
+
 fn not_regular(path: &Path) -> BankError {
     InvalidInput::NotARegularFile {
         path: path.to_owned(),
@@ -37,6 +52,8 @@ fn not_regular(path: &Path) -> BankError {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::symlink;
+
     use super::*;
 
     #[test]
@@ -56,6 +73,17 @@ mod tests {
             read_regular_file(&path, 4),
             Err(BankError::Input(InvalidInput::FileTooLarge { limit: 4, .. }))
         ));
+    }
+
+    #[test]
+    fn opening_a_link_without_following_it_fails() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("target.bin");
+        fs::write(&target, b"abcd").unwrap();
+        let link = directory.path().join("link.bin");
+        symlink(&target, &link).unwrap();
+        open_without_following(&link).unwrap_err();
+        open_without_following(&target).unwrap();
     }
 
     #[test]

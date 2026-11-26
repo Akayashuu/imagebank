@@ -1,6 +1,7 @@
 //! Reads of user-named files stay bounded: a device, a pipe or an oversized file is refused, never read whole.
 
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 
@@ -92,4 +93,17 @@ fn a_manifest_over_its_byte_cap_fails_its_batch() {
         .unwrap();
     assert_eq!((report.added, report.failures.len()), (0, 1));
     assert!(report.failures.first().unwrap().reason.contains("byte limit"));
+}
+
+#[test]
+fn a_symlink_to_an_image_is_refused_at_read_time() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside.png");
+    fs::write(&outside, b"not really an image, but a regular file").unwrap();
+    let link = directory.path().join("linked.png");
+    symlink(&outside, &link).unwrap();
+    assert!(matches!(
+        Bank::read_image_file(&link),
+        Err(BankError::Input(InvalidInput::NotARegularFile { .. }))
+    ));
 }
