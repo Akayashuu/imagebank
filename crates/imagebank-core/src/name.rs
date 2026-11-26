@@ -45,6 +45,25 @@ impl fmt::Display for NameKind {
     }
 }
 
+impl NameKind {
+    fn rule(self) -> &'static str {
+        match self {
+            Self::Slug => "must start with a letter or a digit and hold only a-z, 0-9, '-', '_' and '.'",
+            Self::EntryName => {
+                "must hold no '/', no control character, no invisible format character and no space at either end"
+            }
+            Self::Actor => "must hold only visible ASCII characters",
+        }
+    }
+
+    fn refused(self) -> InvalidName {
+        InvalidName::Character {
+            kind: self,
+            rule: self.rule(),
+        }
+    }
+}
+
 /// Why a piece of text is not a valid name.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InvalidName {
@@ -69,12 +88,12 @@ pub enum InvalidName {
         kind: NameKind,
     },
     /// The text holds a character the kind refuses.
-    #[error("{kind} cannot hold {character:?}")]
+    #[error("{kind} {rule}")]
     Character {
         /// The kind of name that was expected.
         kind: NameKind,
-        /// The first refused character.
-        character: char,
+        /// The rule the text breaks.
+        rule: &'static str,
     },
 }
 
@@ -93,7 +112,7 @@ fn check(kind: NameKind, text: &str, allowed: impl Fn(usize, char) -> bool) -> R
         .enumerate()
         .find(|&(position, character)| !allowed(position, character))
     {
-        Some((_, character)) => Err(InvalidName::Character { kind, character }),
+        Some(_) => Err(kind.refused()),
         None => Ok(()),
     }
 }
@@ -270,10 +289,7 @@ impl FromStr for EntryName {
                 && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
-            return Err(InvalidName::Character {
-                kind: NameKind::EntryName,
-                character: ' ',
-            });
+            return Err(NameKind::EntryName.refused());
         }
         Ok(Self(text.to_owned()))
     }
@@ -351,7 +367,7 @@ mod tests {
         let text = format!("{}E", "a".repeat(40));
         let message = text.parse::<Slug>().unwrap_err().to_string();
         assert!(!message.contains(&text), "{message}");
-        assert!(message.contains("'E'"), "{message}");
+        assert!(message.contains("a-z, 0-9"), "{message}");
     }
 
     #[test]
