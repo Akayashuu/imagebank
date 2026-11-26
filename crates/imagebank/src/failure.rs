@@ -1,7 +1,7 @@
 use std::io;
 
 use imagebank_core::BankError;
-use imagebank_mcp::McpError;
+use imagebank_mcp::{McpError, RootError};
 use imagebank_server::ServeError;
 use thiserror::Error;
 
@@ -27,6 +27,8 @@ pub(crate) enum Failure {
     Serve(#[source] io::Error),
     #[error("the MCP session failed")]
     Mcp(#[from] McpError),
+    #[error("cannot use an --allow-root")]
+    Roots(#[source] RootError),
 }
 
 impl Failure {
@@ -43,7 +45,8 @@ impl Failure {
             | Self::Encode(_)
             | Self::Runtime(_)
             | Self::Serve(_)
-            | Self::Mcp(_) => false,
+            | Self::Mcp(_)
+            | Self::Roots(_) => false,
         }
     }
 }

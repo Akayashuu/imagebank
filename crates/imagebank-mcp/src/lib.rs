@@ -6,11 +6,11 @@
 //!
 //! ```
 //! use imagebank_core::Bank;
-//! use imagebank_mcp::McpServer;
+//! use imagebank_mcp::{AllowedRoots, McpServer};
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let directory = tempfile::tempdir()?;
-//! let mut server = McpServer::new(Bank::open(directory.path())?);
+//! let mut server = McpServer::new(Bank::open(directory.path())?, AllowedRoots::default());
 //! let input = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
 //! let mut output = Vec::new();
 //! server.run(&input[..], &mut output)?;
@@ -22,7 +22,10 @@
 mod call;
 mod catalogue;
 mod frame;
+mod roots;
 mod rpc;
+
+pub use roots::{AllowedRoots, RootError};
 
 use std::io::{self, BufRead, Write};
 
@@ -56,6 +59,7 @@ pub enum McpError {
 #[derive(Debug)]
 pub struct McpServer {
     bank: Bank,
+    roots: AllowedRoots,
     client: Option<Actor>,
 }
 
@@ -81,9 +85,15 @@ struct CallParams {
 
 impl McpServer {
     /// A session whose writes are journaled as `agent:unknown` until the client says its name.
+    ///
+    /// Local files are read only when `roots` admits them; the default admits none.
     #[must_use]
-    pub const fn new(bank: Bank) -> Self {
-        Self { bank, client: None }
+    pub const fn new(bank: Bank, roots: AllowedRoots) -> Self {
+        Self {
+            bank,
+            roots,
+            client: None,
+        }
     }
 
     /// Answers every message of `input` on `output` until the input ends.
@@ -192,7 +202,7 @@ impl McpServer {
         let outcome = self
             .actor()
             .map_err(call::ToolError::from)
-            .and_then(|actor| call::call(&self.bank, &actor, name, arguments));
+            .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
         match outcome {
             Ok(content) => json!({"content": content, "isError": false}),
             Err(error) => call::failure(&error),

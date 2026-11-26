@@ -73,3 +73,11 @@ fn a_terminal_escape_in_a_path_reaches_stderr_as_text() {
     assert!(!stderr.contains('\u{1b}'), "raw escape on stderr: {stderr}");
     assert!(stderr.contains("missing\\u{1b}[2J.png"), "{stderr}");
 }
+
+#[test]
+fn an_allow_root_that_is_not_a_folder_exits_78() {
+    let data = TempDir::new().unwrap();
+    let missing = data.path().join("absent");
+    let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(78));
+}

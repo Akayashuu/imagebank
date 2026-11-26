@@ -1,11 +1,11 @@
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, InvalidInput, NewEntry, Origin,
     SearchQuery,
 };
-use imagebank_mcp::McpServer;
+use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
 
 use crate::cli::{AddArgs, AnnotationArgs, Command, GenerationArgs, SearchArgs};
@@ -65,8 +65,13 @@ impl<Sink: Write> Session<Sink> {
                 .show(&self.bank.export(&project, &collection, &directory)?),
             Command::Gc => self.output.show(&self.bank.collect_garbage()?),
             Command::Serve { listen } => serve::run(self.bank, listen),
-            Command::Mcp => Ok(McpServer::new(self.bank).run(io::stdin().lock(), io::stdout().lock())?),
+            Command::Mcp { allow_root } => self.mcp(allow_root),
         }
+    }
+
+    fn mcp(self, allow_root: Vec<PathBuf>) -> Result<(), Failure> {
+        let roots = AllowedRoots::new(allow_root).map_err(Failure::Roots)?;
+        Ok(McpServer::new(self.bank, roots).run(io::stdin().lock(), io::stdout().lock())?)
     }
 
     fn add(&mut self, args: AddArgs) -> Result<(), Failure> {

@@ -88,7 +88,11 @@ pub(crate) enum Command {
         listen: SocketAddr,
     },
     /// Runs the MCP server on stdin and stdout.
-    Mcp,
+    Mcp {
+        /// A folder whose files `bank_add` and `bank_import` may read; repeatable.
+        #[arg(long = "allow-root", value_name = "DIR")]
+        allow_root: Vec<PathBuf>,
+    },
 }
 
 #[derive(Debug, Args)]

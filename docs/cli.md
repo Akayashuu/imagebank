@@ -23,7 +23,7 @@ terminal. `--actor` defaults to `owner`.
 | `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
 | `serve [--listen <addr>]` | runs the HTTP API |
-| `mcp` | runs the MCP server on stdio |
+| `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.

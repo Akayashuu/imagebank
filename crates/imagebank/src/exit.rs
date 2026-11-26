@@ -52,7 +52,9 @@ impl From<&Failure> for Exit {
         match failure {
             Failure::Bank(error) => Self::of_bank(error),
             Failure::Options(_) => Self::DataError,
-            Failure::NoDataDirectory | Failure::Open(_) | Failure::Listen(_) => Self::Config,
+            Failure::NoDataDirectory | Failure::Open(_) | Failure::Listen(_) | Failure::Roots(_) => {
+                Self::Config
+            }
             Failure::Write(_)
             | Failure::Encode(_)
             | Failure::Runtime(_)

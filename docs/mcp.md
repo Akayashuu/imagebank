@@ -57,8 +57,19 @@ each request as its own line.
 
 `bank_add` reads the image file at the path it is given, and `bank_import`
 reads the folder it is given, with the privileges of the process that runs
-`imagebank mcp`. The server cannot tell which paths an agent should reach, so
-the client is trusted with every local file it can name.
+`imagebank mcp`. Each of them admits only a path inside a folder named with
+`--allow-root` when the server starts (see the `mcp` command in `cli.md`). The
+flag is repeatable. With no `--allow-root`, both tools refuse every path.
+
+The check resolves the path first, following links, and compares the real
+location, so a link inside an allowed folder that points outside it is refused.
+A path with a `..` component is refused even when it would end inside the
+folder. A folder that does not exist, or is not a folder, stops the server with
+exit status 78 before it reads any message.
+
+Files that `bank_import` finds inside an allowed folder are read as the import
+discovers them. The check covers the folder the client names, not each file the
+import walks into.
 
 ## Guidance for agents
 

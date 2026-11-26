@@ -4,7 +4,7 @@ use std::fs;
 use std::iter::repeat_n;
 
 use imagebank_core::Bank;
-use imagebank_mcp::McpServer;
+use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -41,7 +41,8 @@ fn session(directory: &TempDir, messages: &[Value]) -> Vec<Value> {
 fn raw_session(directory: &TempDir, input: &[u8]) -> Vec<Value> {
     let bank = Bank::open(directory.path().join("bank")).unwrap();
     let mut output = Vec::new();
-    McpServer::new(bank).run(input, &mut output).unwrap();
+    let roots = AllowedRoots::new(vec![directory.path().to_path_buf()]).unwrap();
+    McpServer::new(bank, roots).run(input, &mut output).unwrap();
     String::from_utf8(output)
         .unwrap()
         .lines()

@@ -1,3 +1,4 @@
+use std::io;
 use std::path::{Path, PathBuf};
 
 use base64::Engine;
@@ -10,6 +11,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use thiserror::Error;
+
+use crate::roots::AllowedRoots;
 
 const DEFAULT_PAGE: u32 = 100;
 const DEFAULT_GENERATOR: &str = "pixellab";
@@ -25,6 +28,10 @@ pub(crate) enum ToolError {
     Unexpected { key: String },
     #[error("`{name}` is not a tool of this server")]
     Unknown { name: String },
+    #[error("this server reads local files only from its allowed folders")]
+    Outside,
+    #[error("cannot resolve the path")]
+    Path(#[source] io::Error),
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,6 +110,7 @@ struct ProjectView {
 /// Runs one tool and returns its MCP content items.
 pub(crate) fn call(
     bank: &Bank,
+    roots: &AllowedRoots,
     actor: &Actor,
     name: &str,
     arguments: Value,
@@ -140,7 +148,7 @@ pub(crate) fn call(
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let bytes = Bank::read_image_file(&args.path)?;
+            let bytes = Bank::read_image_file(&roots.admit(&args.path)?)?;
             let entry = new_entry(args)?;
             Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
         }
@@ -169,7 +177,8 @@ pub(crate) fn call(
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            Ok(vec![text(&bank.import(&args.path, &options, actor)?)])
+            let directory = roots.admit(&args.path)?;
+            Ok(vec![text(&bank.import(&directory, &options, actor)?)])
         }
         _unknown => Err(ToolError::Unknown {
             name: name.to_owned(),
