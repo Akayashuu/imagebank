@@ -33,3 +33,24 @@ async fn a_body_that_does_not_fit_is_answered_without_its_text() {
         assert_quiet(status, &bytes);
     }
 }
+
+#[tokio::test]
+async fn a_bad_entry_id_is_answered_without_its_text() {
+    let (_directory, app) = app();
+    let annotate = Request::patch(format!("/v1/entries/{MARKER}/annotation"))
+        .header("host", HOST)
+        .header("content-type", "application/json")
+        .header("x-imagebank-actor", "agent:test")
+        .header(CLIENT, "test-client")
+        .body(Body::from("{}"))
+        .unwrap();
+    let requests = [
+        get(&format!("/v1/entries/{MARKER}")),
+        get(&format!("/v1/entries/{MARKER}/history")),
+        annotate,
+    ];
+    for request in requests {
+        let (status, bytes) = send(&app, request).await;
+        assert_quiet(status, &bytes);
+    }
+}

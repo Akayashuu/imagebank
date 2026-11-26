@@ -34,11 +34,8 @@ impl fmt::Display for EntryId {
 
 /// Why a piece of text is not an [`EntryId`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("`{text}` is not an entry id: a positive number is expected")]
-pub struct InvalidEntryId {
-    /// The refused text.
-    pub text: String,
-}
+#[error("an entry id is a positive number")]
+pub struct InvalidEntryId;
 
 impl FromStr for EntryId {
     type Err = InvalidEntryId;
@@ -48,9 +45,7 @@ impl FromStr for EntryId {
             .ok()
             .filter(|&id| id > 0)
             .map(Self)
-            .ok_or_else(|| InvalidEntryId {
-                text: text.to_owned(),
-            })
+            .ok_or(InvalidEntryId)
     }
 }
 
