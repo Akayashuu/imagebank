@@ -1,6 +1,6 @@
 //! Helpers shared by the integration tests of the bank.
 
-use imagebank_core::{Actor, AnnotationChange, Bank, Generation, NewEntry, Origin, Slug};
+use imagebank_core::{Actor, Bank, Slug};
 use tempfile::TempDir;
 
 #[cfg(test)]
@@ -19,23 +19,6 @@ pub(crate) fn slug(text: &str) -> Slug {
 #[cfg(test)]
 pub(crate) fn owner() -> Actor {
     "owner".parse().unwrap()
-}
-
-#[cfg(test)]
-pub(crate) fn new_entry(name: &str) -> NewEntry {
-    NewEntry {
-        project: slug("enderbot"),
-        collection: slug("pets"),
-        name: name.parse().unwrap(),
-        origin: Origin::Uploaded,
-        source_path: None,
-        generation: Some(Generation {
-            prompt: Some(format!("a purple {name}")),
-            seed: Some(7),
-            ..Generation::by(slug("pixellab"))
-        }),
-        annotation: AnnotationChange::default(),
-    }
 }
 
 #[cfg(test)]

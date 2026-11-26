@@ -52,9 +52,11 @@ API, the MCP tools, the command line, the import format and the decisions.
 then its own greps. Clippy enforces the workspace lints: `unsafe_code` is
 forbidden, and `unwrap_used`, `expect_used`, `panic` and `missing_docs` are
 denied with `-D warnings` (unwrap, expect and panic are allowed in tests
-only, through `clippy.toml`). The greps reject plain `//` comments, `#[allow]`
-and `#[expect]`, files over 500 lines, and en or em dashes in `.rs`, `.md` and
-`.toml` files. Typed errors are held by review, not by a tool.
+only, through `clippy.toml`). `scripts/plain-comments.pl` rejects plain `//`
+comments, skipping string, char and same-line block comment spans; a multi-line
+string or block comment is not tracked. The greps reject `#[allow]` and
+`#[expect]`, files over 500 lines, and en or em dashes in `.rs`, `.md`, `.toml`,
+`.sh` and `.pl` files and in `.githooks`. Typed errors are held by review, not by a tool.
 
 The gate is local: there is no hosted CI. Enable the pre-push hook once per
 clone:
