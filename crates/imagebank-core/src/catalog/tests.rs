@@ -347,6 +347,22 @@ fn a_failed_search_names_the_operation_without_the_statement() {
 }
 
 #[test]
+fn a_failed_status_filter_names_the_count_operation() {
+    let (_directory, catalog) = catalog();
+    catalog
+        .write(IndexAction::Add, |transaction| {
+            Ok(transaction.execute_batch("DROP TABLE annotation;")?)
+        })
+        .unwrap();
+    let query = SearchQuery {
+        statuses: vec!["keep".parse().unwrap()],
+        ..SearchQuery::default()
+    };
+    let message = catalog.search(&query).unwrap_err().to_string();
+    assert_eq!(message, "the index failed to count");
+}
+
+#[test]
 fn a_failed_write_names_its_operation() {
     let (_directory, catalog) = catalog();
     catalog
