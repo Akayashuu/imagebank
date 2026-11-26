@@ -95,9 +95,9 @@ Only `generator` is required. `prompt`, `negative`, `seed`, `size` and
 `model` are columns because people search on them. Everything else the
 generator received or produced (grid, kept candidate, style flags,
 post-processing, the job as written in a manifest) goes into `options`, a
-JSON object kept verbatim. Nothing secret is kept there: the import drops
-the keys that look like a secret and redacts credential-shaped values
-([import.md](import.md)).
+JSON object kept verbatim. Nothing secret is kept there: every add path (import,
+the CLI `add`, `POST /v1/entries` and MCP) drops the keys that look like a
+secret and redacts credential-shaped values ([import.md](import.md)).
 
 ## Annotation
 
