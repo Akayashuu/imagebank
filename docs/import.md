@@ -232,11 +232,14 @@ is redacted and the key is recorded as holding a credential:
   value after a secret word is redacted by the next bullet, whatever its
   length; prose such as "a token: a gold coin" is left alone;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
-  `credential`, `authorization`, `api_key`, `private_key`, `access_key`)
-  followed by `:` or `=` and one token with no space, which ends the value or
-  is followed by `,`, `;`, a newline or a quote, loses that token whatever its
-  length: `password: hunter2` and `db password: LEAK-HUNTER` keep their word
-  and lose the value. A token followed by more words is prose, so
+  `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
+  `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
+  may be wrapped in quotes and may have spaces before its `:` or `=`. It is
+  followed by one token with no space, which ends the value or is followed by
+  `,`, `;`, a newline or a quote, and loses that token whatever its length:
+  `password: hunter2` and `db password: LEAK-HUNTER` keep their word and lose
+  the value. A quoted value (`"password": "two words"`, `token = 'a b'`) loses
+  everything between its quotes. A token followed by more words is prose, so
   "a token: a gold coin on a table" is left intact;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;

@@ -366,3 +366,25 @@ fn a_quoted_secret_name_with_an_unquoted_short_value_is_redacted() {
     let (clean, _) = scrubbed(r"'api_key' = VALUELEAK");
     assert!(!clean.contains("VALUELEAK"), "{clean}");
 }
+
+#[test]
+fn pwd_and_pass_are_secret_words_when_they_are_whole_words() {
+    for (text, leaked) in [
+        ("pwd: LEAKPWD", "LEAKPWD"),
+        ("db_pass=LEAKPASS", "LEAKPASS"),
+        ("pass: LEAKPASS2, next", "LEAKPASS2"),
+    ] {
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(findings.dropped + findings.redacted, 1);
+    }
+}
+
+#[test]
+fn words_that_only_contain_pass_are_left_intact() {
+    for text in ["passage: the gold key", "compass: north", "compass=north"] {
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert_eq!(findings.dropped + findings.redacted, 0);
+    }
+}

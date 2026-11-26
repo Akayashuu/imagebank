@@ -80,7 +80,7 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
-        r"(?i)([a-z0-9_.-]*(?:secret|token|password|passwd|authorization|api[_-]?key|private[_-]?key|access[_-]?key))\s*[=:]\s*[A-Za-z0-9._~+/=-]{16,}",
+        r"(?i)((?:[a-z0-9_.-]*(?:secret|token|password|passwd|passphrase|authorization|api[_-]?key|private[_-]?key|access[_-]?key)|(?:^|[^a-z])(?:pwd|pass)))\s*[=:]\s*[A-Za-z0-9._~+/=-]{16,}",
         "$1=[redacted]",
     ),
     (
@@ -88,7 +88,7 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         "$1[redacted]",
     ),
     (
-        r#"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)["']?[ \t]*[=:][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;"'\n]+([,;"'\n]|$))"#,
+        r#"(?i)((?:(?:^|[^a-z])(?:pwd|pass)|secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)["']?[ \t]*[=:][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;"'\n]+([,;"'\n]|$))"#,
         "$1[redacted]$2",
     ),
     (
