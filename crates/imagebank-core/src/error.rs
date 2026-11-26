@@ -128,6 +128,8 @@ pub enum Refusal {
     NotADirectory,
     /// The path belongs to another user than the one running the bank.
     NotOwned,
+    /// The path was replaced after the bank opened it, so its lock would not exclude the bank's own.
+    Replaced,
 }
 
 impl fmt::Display for Refusal {
@@ -136,6 +138,7 @@ impl fmt::Display for Refusal {
             Self::Link => "is a symbolic link",
             Self::NotADirectory => "is not a directory",
             Self::NotOwned => "is not owned by the current user",
+            Self::Replaced => "was replaced while the bank was open",
         })
     }
 }

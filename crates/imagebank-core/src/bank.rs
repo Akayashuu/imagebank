@@ -1,10 +1,10 @@
 use std::env;
-use std::fs::{self, DirBuilder, TryLockError};
+use std::fs::{self, DirBuilder};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, GcReport};
@@ -14,8 +14,9 @@ use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
+use crate::lock::{LockAnchor, lock_exclusive, lock_shared_within};
 use crate::name::{Actor, Slug};
-use crate::private_file::{open_private, refused};
+use crate::private_file::refused;
 use rustix::process::geteuid;
 
 #[derive(Debug)]
@@ -27,11 +28,9 @@ pub(crate) struct ChunkOutcome {
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
-const GC_LOCK_FILE: &str = "gc.lock";
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
 /// The longest an add waits for a running `gc`, kept under the HTTP request timeout.
 pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(10);
-const LOCK_POLL: Duration = Duration::from_millis(20);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
@@ -42,10 +41,7 @@ pub struct Bank {
     root: PathBuf,
     pub(crate) catalog: Catalog,
     pub(crate) blobs: BlobStore,
-}
-
-fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
-    open_private(&root.join(GC_LOCK_FILE), FileAction::Lock)
+    anchor: Arc<LockAnchor>,
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
@@ -70,32 +66,6 @@ fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
     }
 }
 
-fn lock_shared_within(root: &Path, wait: Duration) -> Result<fs::File, BankError> {
-    let file = open_lock_file(root)?;
-    let started = Instant::now();
-    loop {
-        match file.try_lock_shared() {
-            Ok(()) => return Ok(file),
-            Err(TryLockError::WouldBlock) if started.elapsed() < wait => thread::sleep(LOCK_POLL),
-            Err(TryLockError::WouldBlock) => return Err(BankError::Held { waited: wait }),
-            Err(TryLockError::Error(source)) => {
-                return Err(BankError::Io {
-                    action: FileAction::Lock,
-                    path: root.join(GC_LOCK_FILE),
-                    source,
-                });
-            }
-        }
-    }
-}
-
-fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
-    let file = open_lock_file(root)?;
-    file.lock()
-        .map_err(BankError::io(FileAction::Lock, root.join(GC_LOCK_FILE)))?;
-    Ok(file)
-}
-
 pub(crate) struct StagedImage {
     pub(crate) path: PathBuf,
     pub(crate) entry: NewEntry,
@@ -115,10 +85,11 @@ impl Bank {
         let blob_root = root.join(BLOB_DIR);
         ensure_private_dir(&root)?;
         ensure_private_dir(&blob_root)?;
-        open_lock_file(&root)?;
+        let anchor = Arc::new(LockAnchor::pin(&root)?);
         Ok(Self {
             catalog: Catalog::open(&root.join(INDEX_FILE))?,
             blobs: BlobStore::new(blob_root),
+            anchor,
             root,
         })
     }
@@ -152,7 +123,7 @@ impl Bank {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
         entry.annotation.check_limits()?;
-        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        let writing = lock_shared_within(&self.anchor, SHARED_LOCK_WAIT)?;
         self.catalog.check_name_free(entry)?;
         let mut written = Vec::new();
         let outcome = self
@@ -170,7 +141,7 @@ impl Bank {
     }
 
     pub(crate) fn add_chunk(&self, chunk: &[StagedImage], actor: &Actor) -> Result<ChunkOutcome, BankError> {
-        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        let writing = lock_shared_within(&self.anchor, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
             .map(|staged| (&staged.entry, &staged.image))
@@ -206,7 +177,7 @@ impl Bank {
         if written.is_empty() {
             return Vec::new();
         }
-        let Ok(_sweeping) = lock_exclusive(&self.root) else {
+        let Ok(_sweeping) = lock_exclusive(&self.anchor) else {
             return written.iter().map(|info| info.hash.clone()).collect();
         };
         written
@@ -391,7 +362,7 @@ impl Bank {
     ///
     /// Returns [`BankError::Io`] when a file cannot be listed or removed.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
-        let _sweeping = lock_exclusive(&self.root)?;
+        let _sweeping = lock_exclusive(&self.anchor)?;
         let referenced = self.catalog.image_hashes()?;
         self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
     }

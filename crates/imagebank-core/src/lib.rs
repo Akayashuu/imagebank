@@ -29,6 +29,7 @@ mod file;
 mod image;
 mod import;
 mod listing;
+mod lock;
 mod name;
 mod private_file;
 mod report;
