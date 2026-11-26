@@ -76,3 +76,36 @@ fn keep<T>(list: &mut Vec<T>, omitted: &mut u64, item: T) {
         *omitted = omitted.saturating_add(1);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::{DroppedKeys, ImportReport, MAX_LISTED};
+
+    const FLOOD: usize = MAX_LISTED + 100;
+
+    #[test]
+    fn a_flood_of_cleanup_messages_lists_the_first_1000_and_counts_the_rest() {
+        let mut report = ImportReport::default();
+        for index in 0..FLOOD {
+            report.leave_for_gc(format!("blob {index}: left for garbage collection"));
+        }
+        assert_eq!(report.cleanup_failures.len(), MAX_LISTED);
+        assert_eq!(report.cleanup_failures_omitted, 100);
+    }
+
+    #[test]
+    fn a_flood_of_dropped_key_records_lists_the_first_1000_and_counts_the_rest() {
+        let mut report = ImportReport::default();
+        for index in 0..FLOOD {
+            report.drop_keys(DroppedKeys {
+                path: PathBuf::from(format!("batch/{index}.json")),
+                dropped: 1,
+                redacted: 0,
+            });
+        }
+        assert_eq!(report.dropped_keys.len(), MAX_LISTED);
+        assert_eq!(report.dropped_keys_omitted, 100);
+    }
+}
