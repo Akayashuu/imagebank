@@ -115,6 +115,18 @@ impl Bank {
         read_regular_file(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
     }
 
+    /// Checks that an image file would be accepted, without storing anything.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Io`] when the file cannot be read and
+    /// [`BankError::Image`] when its bytes are not an accepted image.
+    pub fn check_image_file(path: &Path) -> Result<(), BankError> {
+        let bytes = Self::read_image_file(path)?;
+        ImageInfo::read(&bytes)?;
+        Ok(())
+    }
+
     /// One entry in full.
     ///
     /// # Errors

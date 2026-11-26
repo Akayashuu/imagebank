@@ -76,6 +76,12 @@ allowed folder could replace a folder on the path with a link between the two.
 The final file is still opened without following links. The MCP client cannot
 create links, so this residual needs a process running as the same user.
 
+`bank_import` resolves the folder it is given, because the caller named it, so
+a link given as that folder is followed. It never follows a symbolic link found
+under that folder. A link to a file, a link to a folder, and a batch folder that
+is a link to another place are each listed in the report's `failures` with the
+reason "a link is not followed", and nothing behind them is read or imported.
+
 ## Guidance for agents
 
 The tool descriptions carry the rules an agent needs:
