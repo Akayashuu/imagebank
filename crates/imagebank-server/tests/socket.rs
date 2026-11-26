@@ -110,3 +110,14 @@ async fn making_a_directory_private_closes_it_to_others() {
     assert_eq!(mode_of(directory.path()).unwrap(), 0o700);
     let _listener = bind(&socket_in(&directory)).await.unwrap();
 }
+
+#[tokio::test]
+async fn dropping_a_listener_keeps_a_socket_another_one_bound_at_its_path() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = private_socket_in(&directory).unwrap();
+    let first = bind(&path).await.unwrap();
+    fs::remove_file(&path).unwrap();
+    let _second = bind(&path).await.unwrap();
+    drop(first);
+    assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
+}

@@ -22,6 +22,26 @@ pub struct SocketListener {
     listener: UnixListener,
     path: PathBuf,
     owner: u32,
+    identity: FileIdentity,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FileIdentity {
+    device: u64,
+    inode: u64,
+}
+
+impl FileIdentity {
+    fn of(metadata: &fs::Metadata) -> Self {
+        Self {
+            device: metadata.dev(),
+            inode: metadata.ino(),
+        }
+    }
+
+    fn at(path: &Path) -> Option<Self> {
+        fs::symlink_metadata(path).ok().as_ref().map(Self::of)
+    }
 }
 
 impl SocketListener {
@@ -39,6 +59,9 @@ impl SocketListener {
 
 impl Drop for SocketListener {
     fn drop(&mut self) {
+        if FileIdentity::at(&self.path) != Some(self.identity) {
+            return;
+        }
         if let Err(error) = fs::remove_file(&self.path) {
             tracing::warn!(path = %self.path.display(), %error, "cannot remove the socket file");
         }
@@ -85,10 +108,15 @@ pub async fn bind(path: &Path) -> Result<SocketListener, ServeError> {
         source,
     })?;
     restrict(path, OWNER_ONLY_SOCKET)?;
+    let identity = FileIdentity::at(path).ok_or_else(|| ServeError::Socket {
+        path: path.to_owned(),
+        source: io::Error::from(io::ErrorKind::NotFound),
+    })?;
     Ok(SocketListener {
         listener,
         path: path.to_owned(),
         owner,
+        identity,
     })
 }
 
