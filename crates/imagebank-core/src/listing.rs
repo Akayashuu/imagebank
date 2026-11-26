@@ -83,11 +83,7 @@ impl FromStr for Cursor {
             text: text.to_owned(),
         };
         let (millis, id) = text.split_once('.').ok_or_else(refused)?;
-        let (negative, digits) = match millis.strip_prefix('-') {
-            Some(digits) => (true, digits),
-            None => (false, millis),
-        };
-        if !is_canonical_digits(digits) || (negative && digits == "0") || !is_canonical_digits(id) {
+        if !is_canonical_digits(millis) || !is_canonical_digits(id) {
             return Err(refused());
         }
         let created_at = millis
@@ -218,7 +214,7 @@ mod tests {
 
     #[test]
     fn a_canonical_cursor_reads_back_as_the_same_text() {
-        for text in ["0.1", "1795695318810.1", "-1.1", "-1795695318810.9"] {
+        for text in ["0.1", "1795695318810.1"] {
             let cursor = Cursor::from_str(text).unwrap_or_else(|error| panic!("{text}: {error}"));
             assert_eq!(cursor.to_string(), text);
         }
@@ -232,6 +228,8 @@ mod tests {
             "01795695318810.1",
             "1795695318810.01",
             "-0.1",
+            "-1.1",
+            "-1795695318810.9",
             "1795695318810.-1",
             "--1.1",
             "+.1",
