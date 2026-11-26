@@ -163,6 +163,14 @@ accepting and drains open requests, each bounded by that timeout; blocking work
 still running 15 seconds later is abandoned, so a parked lock wait cannot keep
 the process alive.
 
+Pooled connections must never be used across a `fork`. A forked child inherits
+the parent's open file descriptors, but SQLite's unix VFS keeps its lock and
+WAL-index state per process, so a connection carried into the child would act on
+locks the child does not own. Closing any descriptor on a file drops the POSIX
+locks the process holds on that file, so a child that closes its copy can
+release the parent's locks. A child opens its own catalog after the fork and
+never reuses an idle connection from the pool the parent holds.
+
 Under 1,000 text searches at 256 concurrent clients on the 200,000-entry
 fixture, the default pool of 512 threads grew to 289 threads and a peak resident
 size of 656 to 678 MB, with p95 at 4.0 to 5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
