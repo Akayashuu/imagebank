@@ -1,7 +1,8 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
 
 use tempfile::TempDir;
 
@@ -13,7 +14,7 @@ use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::lock_exclusive_within;
 use crate::name::{Actor, Slug};
 use serde_json::Value;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn lock_is_free(bank: &Bank) {
     lock_exclusive_within(&bank.anchor, Duration::ZERO).unwrap();
@@ -114,6 +115,60 @@ fn a_relative_xdg_data_home_falls_back_to_an_absolute_home() {
         data_base(Some(os("relative/data")), Some(os("/home/someone"))),
         Some(PathBuf::from("/home/someone/.local/share"))
     );
+}
+
+static BATCHES_RUN: AtomicUsize = AtomicUsize::new(0);
+static BATCHES_BEFORE_WRITE: AtomicUsize = AtomicUsize::new(usize::MAX);
+static WRITER_GO: AtomicBool = AtomicBool::new(false);
+
+fn queue_a_writer_behind_the_first_batch(bank: &Bank) {
+    if BATCHES_RUN.fetch_add(1, Ordering::SeqCst) != 0 {
+        return;
+    }
+    let holding = lock_exclusive_within(&bank.anchor, Duration::from_secs(5)).unwrap();
+    WRITER_GO.store(true, Ordering::SeqCst);
+    let started = Instant::now();
+    while !bank.anchor.writers_waiting().unwrap() {
+        assert!(started.elapsed() < Duration::from_secs(5), "no writer queued");
+        thread::sleep(Duration::from_millis(1));
+    }
+    drop(holding);
+}
+
+#[test]
+fn a_write_queued_behind_a_sweep_passes_within_two_batches() {
+    BATCHES_RUN.store(0, Ordering::SeqCst);
+    BATCHES_BEFORE_WRITE.store(usize::MAX, Ordering::SeqCst);
+    WRITER_GO.store(false, Ordering::SeqCst);
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let mut bank = Bank::open(&data).unwrap();
+    bank.between_batches = Some(queue_a_writer_behind_the_first_batch);
+    let shard = data.join("blobs").join("00");
+    let orphans = GARBAGE_BATCH_FILES * 100;
+    for index in 0..orphans {
+        old_file(&shard.join(format!("{index:064x}.png")), b"stored");
+    }
+    let writer_data = data.clone();
+    let writer = thread::spawn(move || {
+        while !WRITER_GO.load(Ordering::SeqCst) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        let writer = Bank::open(&writer_data).unwrap();
+        writer
+            .add(
+                fixture::png(8, 8, 9),
+                &entry_named("handover"),
+                &"owner".parse::<Actor>().unwrap(),
+            )
+            .unwrap();
+        BATCHES_BEFORE_WRITE.store(BATCHES_RUN.load(Ordering::SeqCst), Ordering::SeqCst);
+    });
+    let report = bank.collect_garbage().unwrap();
+    writer.join().unwrap();
+    assert_eq!(report.blobs_removed, u64::try_from(orphans).unwrap());
+    let waited = BATCHES_BEFORE_WRITE.load(Ordering::SeqCst);
+    assert!(waited <= 2, "the write waited through {waited} batches");
 }
 
 static LATE_ENTRIES: AtomicUsize = AtomicUsize::new(0);
