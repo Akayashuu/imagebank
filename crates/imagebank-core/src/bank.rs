@@ -17,6 +17,12 @@ use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, Se
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
 
+#[derive(Debug)]
+pub(crate) struct ChunkOutcome {
+    pub(crate) outcomes: Vec<Result<Option<Entry>, BankError>>,
+    pub(crate) cleanup: Option<BankError>,
+}
+
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
@@ -138,17 +144,13 @@ impl Bank {
         match outcome {
             Ok(added) => Ok(added),
             Err(error) => {
-                self.discard_unreferenced(&written)?;
+                let _leftover = self.discard_unreferenced(&written);
                 Err(error)
             }
         }
     }
 
-    pub(crate) fn add_chunk(
-        &self,
-        chunk: &[StagedImage],
-        actor: &Actor,
-    ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
+    pub(crate) fn add_chunk(&self, chunk: &[StagedImage], actor: &Actor) -> Result<ChunkOutcome, BankError> {
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
@@ -167,13 +169,15 @@ impl Bank {
         drop(writing);
         match outcomes {
             Ok(outcomes) => {
-                if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
-                    self.discard_unreferenced(&written)?;
-                }
-                Ok(outcomes)
+                let cleanup = if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
+                    self.discard_unreferenced(&written).err()
+                } else {
+                    None
+                };
+                Ok(ChunkOutcome { outcomes, cleanup })
             }
             Err(error) => {
-                self.discard_unreferenced(&written)?;
+                let _leftover = self.discard_unreferenced(&written);
                 Err(error)
             }
         }

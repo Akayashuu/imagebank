@@ -131,3 +131,20 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
     assert!(report.failures[0].reason.contains("cop"));
 }
+
+#[test]
+fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    bank.blobs.refuse_removal = true;
+    let mut chunk = vec![staged_image("fresh", 2), staged_image("cop", 3)];
+    let mut report = ImportReport::default();
+    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    assert_eq!((report.added, report.skipped), (1, 1));
+    assert_eq!(report.failures, Vec::new());
+    assert_eq!(report.cleanup_failures.len(), 1);
+    let page = bank.search(&SearchQuery::default()).unwrap();
+    assert_eq!(page.total, 2);
+}

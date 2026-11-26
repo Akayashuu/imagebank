@@ -177,6 +177,9 @@ impl Printable for ImportReport {
                 Visible(&failure.reason)
             )?;
         }
+        for cleanup in &self.cleanup_failures {
+            writeln!(sink, "cleanup\tleftover blobs kept for gc\t{}", Visible(cleanup))?;
+        }
         for dropped in &self.dropped_keys {
             writeln!(
                 sink,

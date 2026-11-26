@@ -99,6 +99,11 @@ images it would have added, in batch order. When another writer takes the
 clashing name between that check and the write, the image is listed in
 `failures` with the same reason.
 
+When the rows of a batch are stored but removing an unreferenced blob fails
+afterwards, the images stay stored and counted as added. The failure is listed
+in `cleanup_failures` (a `cleanup` line in the text output) and the blob is left
+for `gc`, not listed in `failures`.
+
 ## Linking an image to its job
 
 A manifest is free-form JSON: the importer does not require a schema. For

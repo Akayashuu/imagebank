@@ -16,6 +16,8 @@ const TEMP_PREFIX: &str = ".tmp";
 #[derive(Debug, Clone)]
 pub(crate) struct BlobStore {
     root: PathBuf,
+    #[cfg(test)]
+    pub(crate) refuse_removal: bool,
 }
 
 /// What a garbage collection removed.
@@ -31,7 +33,11 @@ pub struct GcReport {
 
 impl BlobStore {
     pub(crate) fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            #[cfg(test)]
+            refuse_removal: false,
+        }
     }
 
     pub(crate) fn path(&self, hash: &ImageHash, format: ImageFormat) -> PathBuf {
@@ -64,6 +70,12 @@ impl BlobStore {
 
     pub(crate) fn remove(&self, info: &ImageInfo) -> Result<(), BankError> {
         let path = self.path(&info.hash, info.format);
+        #[cfg(test)]
+        if self.refuse_removal {
+            return Err(BankError::io(FileAction::Remove, path)(io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            )));
+        }
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),

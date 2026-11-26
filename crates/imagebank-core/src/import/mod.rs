@@ -51,6 +51,8 @@ pub struct ImportReport {
     pub skipped: u64,
     /// Files that look like images but are not.
     pub failures: Vec<ImportFailure>,
+    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure).
+    pub cleanup_failures: Vec<String>,
     /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure).
     pub dropped_keys: Vec<DroppedKeys>,
 }
@@ -325,8 +327,11 @@ impl Bank {
         if staged.is_empty() {
             return Ok(());
         }
-        let outcomes = self.add_chunk(&staged, actor)?;
-        for (item, outcome) in staged.into_iter().zip(outcomes) {
+        let stored = self.add_chunk(&staged, actor)?;
+        if let Some(cleanup) = stored.cleanup {
+            report.cleanup_failures.push(cleanup.to_string());
+        }
+        for (item, outcome) in staged.into_iter().zip(stored.outcomes) {
             match outcome {
                 Ok(Some(_)) => {
                     report.added = report.added.saturating_add(1);
