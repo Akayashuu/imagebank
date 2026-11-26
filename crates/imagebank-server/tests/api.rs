@@ -6,6 +6,7 @@ use axum::Router;
 use axum::body::{self, Body};
 use axum::http::{Method, Request, StatusCode};
 use imagebank_core::Bank;
+use imagebank_server::MAX_BODY_BYTES;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tower::ServiceExt;
@@ -138,6 +139,29 @@ async fn an_upload_is_found_served_annotated_and_journaled() {
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
     assert_eq!(actors, ["agent:test", "agent:test", "api", "api"]);
+}
+
+#[tokio::test]
+async fn a_body_over_the_limit_is_refused_as_too_large() {
+    let (_directory, app) = app();
+    let mut payload =
+        format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"padding\"\r\n\r\n").into_bytes();
+    payload.resize(payload.len() + MAX_BODY_BYTES, b'x');
+    payload.extend_from_slice(format!("\r\n--{BOUNDARY}--\r\n").as_bytes());
+    let request = Request::post("/v1/entries")
+        .header("host", HOST)
+        .header(
+            "content-type",
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .header("x-imagebank-actor", "agent:test")
+        .header(CLIENT, "test-client")
+        .body(Body::from(payload))
+        .unwrap();
+    assert_eq!(
+        error_of(&app, request).await,
+        (StatusCode::PAYLOAD_TOO_LARGE, "too_large".to_owned())
+    );
 }
 
 #[tokio::test]
