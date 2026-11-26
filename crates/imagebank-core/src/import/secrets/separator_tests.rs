@@ -33,3 +33,31 @@ fn every_spacing_mark_after_a_secret_key_is_a_separator() {
         );
     }
 }
+
+#[test]
+fn the_colon_and_equals_look_alikes_with_an_alphabetic_name_separate_a_secret_key() {
+    let look_alikes = [
+        '\u{2d0}',
+        '\u{903}',
+        '\u{a83}',
+        '\u{a4fd}',
+        '\u{a60c}',
+        '\u{1015b}',
+        '\u{11002}',
+        '\u{11053}',
+        '\u{11082}',
+        '\u{11182}',
+        '\u{115be}',
+        '\u{116ac}',
+        '\u{11838}',
+        '\u{11dd9}',
+    ];
+    for look_alike in look_alikes {
+        let text = format!("password{look_alike}{MARKER}, next");
+        assert!(
+            !scrubbed(&text).contains(MARKER),
+            "U+{:04X} leaks as a key tail: {text:?}",
+            u32::from(look_alike)
+        );
+    }
+}
