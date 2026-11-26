@@ -216,7 +216,7 @@ impl McpServer {
         match outcome {
             Ok(answer) => answer,
             Err(error) => {
-                _ = writeln!(io::stderr().lock(), "imagebank-mcp: `{name}` failed: {error:?}");
+                _ = writeln!(io::stderr().lock(), "{}", failure_line(name, &error));
                 Answer::Json(call::failure(&error))
             }
         }
@@ -227,5 +227,21 @@ impl McpServer {
             Some(actor) => Ok(actor.clone()),
             None => Ok(UNKNOWN_CLIENT.parse()?),
         }
+    }
+}
+
+fn failure_line(name: &str, error: &call::ToolError) -> String {
+    format!("imagebank-mcp: tool {name:?} failed: {error:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{call, failure_line};
+
+    #[test]
+    fn a_tool_name_with_a_line_break_is_logged_on_one_line() {
+        let line = failure_line("bank_add\nimagebank-mcp: forged", &call::ToolError::Outside);
+        assert!(!line.contains('\n'));
+        assert!(line.contains("bank_add\\nimagebank-mcp: forged"));
     }
 }
