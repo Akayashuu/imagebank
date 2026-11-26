@@ -11,7 +11,7 @@ use rustix::fs::{AtFlags, Mode, OFlags, open as open_directory, openat, statat};
 use rustix::io::Errno;
 
 use crate::error::{BankError, FileAction, Refusal};
-use crate::private_file::{open_error, open_private, refused};
+use crate::private_file::{ensure_owned, open_error, open_private, refused};
 
 pub(crate) const GC_LOCK_FILE: &str = "gc.lock";
 const LOCK_POLL: Duration = Duration::from_millis(20);
@@ -82,6 +82,7 @@ impl LockAnchor {
             .map_err(BankError::io(FileAction::Lock, &self.path))?;
         let named =
             statat(&self.root, GC_LOCK_FILE, AtFlags::SYMLINK_NOFOLLOW).map_err(lock_failure(&self.path))?;
+        ensure_owned(&self.path, opened.uid())?;
         if self.is(opened.dev(), opened.ino()) && self.is(named.st_dev, named.st_ino) {
             Ok(())
         } else {

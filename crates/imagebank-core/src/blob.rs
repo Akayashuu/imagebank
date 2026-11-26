@@ -5,11 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use serde::Serialize;
+use std::os::unix::fs::MetadataExt;
+
 use tempfile::NamedTempFile;
 
 use crate::error::{BankError, FileAction, Refusal};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
-use crate::private_file::{ensure_free_space, open_no_follow, refused};
+use crate::private_file::{ensure_free_space, ensure_owned, open_no_follow, refused};
 
 mod gc;
 
@@ -172,7 +174,7 @@ fn plain_dir(path: &Path) -> Result<(), BankError> {
     if metadata.file_type().is_symlink() {
         Err(refused(path, Refusal::Link))
     } else if metadata.is_dir() {
-        Ok(())
+        ensure_owned(path, metadata.uid())
     } else {
         Err(refused(path, Refusal::NotADirectory))
     }

@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, open, openat, statat, unlinkat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, statat, unlinkat};
 use rustix::io::Errno;
 
 use super::{BlobStore, GcReport, TEMP_PREFIX};
 use crate::error::{BankError, FileAction};
-use crate::private_file::errno_error;
+use crate::private_file::{ensure_owned, errno_error};
 
 pub(crate) struct Garbage {
     shard: Rc<OwnedFd>,
@@ -87,13 +87,18 @@ impl BlobStore {
     }
 }
 
+fn ensure_owned_fd(path: &Path, fd: &OwnedFd) -> Result<(), BankError> {
+    let stat = fstat(fd).map_err(|errno| errno_error(path, errno))?;
+    ensure_owned(path, stat.st_uid)
+}
+
 fn directory_flags() -> OFlags {
     OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY
 }
 
 fn open_root(root: &Path) -> Result<Option<OwnedFd>, BankError> {
     match open(root, directory_flags(), Mode::empty()) {
-        Ok(fd) => Ok(Some(fd)),
+        Ok(fd) => ensure_owned_fd(root, &fd).map(|()| Some(fd)),
         Err(Errno::NOENT) => Ok(None),
         Err(errno) => Err(errno_error(root, errno)),
     }
@@ -109,7 +114,7 @@ fn open_shard(blobs: &OwnedFd, shard: &str, path: &Path) -> Result<Option<OwnedF
         return Ok(None);
     }
     match openat(blobs, shard, directory_flags(), Mode::empty()) {
-        Ok(fd) => Ok(Some(fd)),
+        Ok(fd) => ensure_owned_fd(path, &fd).map(|()| Some(fd)),
         Err(Errno::NOENT | Errno::LOOP | Errno::NOTDIR) => Ok(None),
         Err(errno) => Err(errno_error(path, errno)),
     }

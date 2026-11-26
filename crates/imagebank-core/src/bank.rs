@@ -17,8 +17,7 @@ use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::lock::{LockAnchor, lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
-use crate::private_file::refused;
-use rustix::process::geteuid;
+use crate::private_file::{ensure_owned, refused};
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -65,10 +64,8 @@ fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
         Err(refused(path, Refusal::Link))
     } else if !metadata.is_dir() {
         Err(refused(path, Refusal::NotADirectory))
-    } else if metadata.uid() != geteuid().as_raw() {
-        Err(refused(path, Refusal::NotOwned))
     } else {
-        Ok(())
+        ensure_owned(path, metadata.uid())
     }
 }
 

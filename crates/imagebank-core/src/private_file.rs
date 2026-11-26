@@ -1,10 +1,11 @@
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rustix::fs::statvfs;
 use rustix::io::Errno;
+use rustix::process::geteuid;
 
 use crate::error::{BankError, FileAction, Refusal};
 
@@ -50,12 +51,9 @@ pub(crate) fn open_private(path: &Path, action: FileAction) -> Result<File, Bank
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
         .map_err(|source| open_error(path, action, source))?;
-    let mode = file
-        .metadata()
-        .map_err(BankError::io(action, path))?
-        .permissions()
-        .mode()
-        & PERMISSION_BITS;
+    let metadata = file.metadata().map_err(BankError::io(action, path))?;
+    ensure_owned(path, metadata.uid())?;
+    let mode = metadata.permissions().mode() & PERMISSION_BITS;
     if mode & !PRIVATE_MODE != 0 {
         file.set_permissions(Permissions::from_mode(PRIVATE_MODE))
             .map_err(BankError::io(action, path))?;
@@ -63,12 +61,23 @@ pub(crate) fn open_private(path: &Path, action: FileAction) -> Result<File, Bank
     Ok(file)
 }
 
+pub(crate) fn ensure_owned(path: &Path, owner: u32) -> Result<(), BankError> {
+    if owner == geteuid().as_raw() {
+        Ok(())
+    } else {
+        Err(refused(path, Refusal::NotOwned))
+    }
+}
+
 pub(crate) fn open_no_follow(path: &Path, action: FileAction) -> Result<File, BankError> {
-    OpenOptions::new()
+    let file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW)
         .open(path)
-        .map_err(|source| open_error(path, action, source))
+        .map_err(|source| open_error(path, action, source))?;
+    let metadata = file.metadata().map_err(BankError::io(action, path))?;
+    ensure_owned(path, metadata.uid())?;
+    Ok(file)
 }
 
 pub(crate) fn open_error(path: &Path, action: FileAction, source: io::Error) -> BankError {
@@ -124,8 +133,23 @@ mod tests {
     use std::io;
     use std::path::Path;
 
-    use super::{FREE_SPACE_RESERVE, check_reserve, create_private_new};
+    use rustix::process::geteuid;
+
+    use super::{FREE_SPACE_RESERVE, check_reserve, create_private_new, ensure_owned};
     use crate::error::BankError;
+    use crate::error::Refusal;
+
+    #[test]
+    fn a_file_owned_by_another_user_is_refused() {
+        let foreign = geteuid().as_raw().wrapping_add(1);
+        assert!(matches!(
+            ensure_owned(Path::new("bank"), foreign),
+            Err(BankError::Refused {
+                refusal: Refusal::NotOwned,
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn a_disk_below_the_reserve_is_refused_as_storage_full() {
