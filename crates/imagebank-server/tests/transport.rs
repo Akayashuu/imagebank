@@ -9,7 +9,7 @@ use imagebank_server::{bind, make_private, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 const CONNECTION_CAP: usize = 256;
 const CLOSE_BOUND: Duration = Duration::from_secs(30);
@@ -17,6 +17,8 @@ const PROBE_WAIT: Duration = Duration::from_secs(1);
 const IDLE_BOUND: Duration = Duration::from_secs(15);
 const STALL_BOUND: Duration = Duration::from_secs(45);
 const PROGRESS_BOUND: Duration = Duration::from_secs(20);
+const WRITE_SLOTS: usize = 4;
+const TRICKLE_STEPS: usize = 20;
 const IMAGE_STREAM_CAP: usize = 128;
 const LARGE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -211,4 +213,45 @@ async fn an_upload_that_goes_quiet_mid_part_is_answered_408_within_the_progress_
         .await
         .expect("a quiet upload is answered before the request timeout");
     assert!(answer.starts_with(b"HTTP/1.1 408"));
+}
+
+#[tokio::test]
+async fn a_write_past_the_slots_is_refused_503_with_retry_after() {
+    let (_directory, path) = start().await;
+    let mut trickles = Vec::new();
+    for _ in 0..WRITE_SLOTS {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(
+                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
+            )
+            .await
+            .unwrap();
+        trickles.push(tokio::spawn(async move {
+            for _ in 0..TRICKLE_STEPS {
+                sleep(Duration::from_secs(1)).await;
+                if stream.write_all(b" ").await.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    sleep(Duration::from_millis(500)).await;
+    let mut refused = UnixStream::connect(&path).await.unwrap();
+    refused
+        .write_all(
+            b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n--x\r\n",
+        )
+        .await
+        .unwrap();
+    let answer = timeout(CLOSE_BOUND, read_to_end(&mut refused))
+        .await
+        .expect("a write past the slots is refused once the admission wait passes");
+    let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    assert!(answer.starts_with(b"HTTP/1.1 503"));
+    assert!(head.contains("\r\nretry-after: 10\r\n"));
+    assert!(head.contains("at capacity, retry in 10 seconds"));
+    for trickle in trickles {
+        trickle.abort();
+    }
 }

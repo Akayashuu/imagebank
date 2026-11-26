@@ -3,7 +3,7 @@ use std::fmt::Display;
 use axum::Json;
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
 use imagebank_core::{BankError, Report, UnsupportedImage};
 use serde::Serialize;
@@ -29,7 +29,7 @@ pub(crate) enum ApiError {
     ClientHeaderRequired,
     #[error("the worker running the request stopped")]
     Worker(#[from] JoinError),
-    #[error("too many writes are waiting, try again")]
+    #[error("the server is at capacity, retry in 10 seconds")]
     Saturated,
     #[error("the upload stopped arriving, send it again")]
     Stalled,
@@ -93,7 +93,8 @@ struct ErrorDetail {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = self.status();
-        let message = if status.is_server_error() {
+        let retry = matches!(self, Self::Saturated);
+        let message = if status.is_server_error() && !retry {
             tracing::error!(error = %Report(&self), "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
@@ -102,7 +103,13 @@ impl IntoResponse for ApiError {
         let body = ErrorBody {
             error: ErrorDetail { code, message },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if retry {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("10"));
+        }
+        response
     }
 }
 
