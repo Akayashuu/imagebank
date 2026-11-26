@@ -145,8 +145,12 @@ read; writers queue on the SQLite lock for up to five seconds, after which
 the call fails with a `busy` error the caller may retry.
 
 The server runs its blocking work, which is every catalog read and write, on at
-most 32 threads (`MAX_BLOCKING_THREADS` in `crates/imagebank/src/serve.rs`), so
-at most 32 connections are open at once. Under 1,000 text searches at 256
+most 32 threads (`MAX_BLOCKING_THREADS` in `crates/imagebank/src/serve.rs`).
+This is separate from the cap of 256 connections served at once
+(`MAX_CONNECTIONS` in `crates/imagebank-server/src/transport.rs`). A request
+that runs past the 60-second timeout answers 408, but the timeout cannot stop a
+blocking closure that is already running, so an abandoned slow call keeps its
+thread until it ends. Under 1,000 text searches at 256
 concurrent clients on the 200,000-entry fixture, the default pool of 512 threads
 grew to 289 threads and a peak resident size of 656 to 678 MB, with p95 at 4.0 to
 5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
