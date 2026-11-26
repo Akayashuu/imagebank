@@ -64,9 +64,9 @@ Clippy enforces the workspace lints: `unsafe_code` is forbidden, and
 `clippy.toml`). The `rules` check runs `scripts/plain-comments.pl`, which
 rejects plain `//` comments, skipping string, char and same-line block comment
 spans; a multi-line string or block comment is not tracked. It also rejects
-`#[allow]` and `#[expect]`, files over 500 lines, and en or em dashes in `.rs`,
-`.md`, `.toml`, `.sh` and `.pl` files and in `.githooks`. Typed errors are held
-by review, not by a tool.
+`#[allow]` and `#[expect]`, files over 500 lines, and en or em dashes in any
+text file of the repository (YAML, Markdown, TOML, shell and the rest). Typed
+errors are held by review, not by a tool.
 
 The cargo checks run under `systemd-run --user` with a 6 GB memory cap. If the
 cap cannot be set up, `check.sh` exits with an error instead of running

@@ -63,12 +63,13 @@ run_rules() {
         echo "lints are fixed, never silenced" >&2
         status=1
     fi
-    if grep -rnP '[\x{2013}\x{2014}]' --include='*.rs' --include='*.md' --include='*.toml' --include='*.sh' --include='*.pl' --exclude-dir=.git .; then
+    grep_status=0
+    LC_ALL=C.UTF-8 grep -rnIP --exclude-dir=.git --exclude-dir=target '[\x{2013}\x{2014}]' . || grep_status=$?
+    if (( grep_status == 0 )); then
         echo "no en or em dash as punctuation" >&2
         status=1
-    fi
-    if grep -rnP '[\x{2013}\x{2014}]' .githooks; then
-        echo "no en or em dash as punctuation" >&2
+    elif (( grep_status > 1 )); then
+        echo "the dash check could not run (grep exit $grep_status)" >&2
         status=1
     fi
     return "$status"
