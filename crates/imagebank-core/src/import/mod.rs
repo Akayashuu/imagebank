@@ -168,7 +168,7 @@ impl Bank {
         if manifest_path.is_symlink() {
             return Ok(());
         }
-        let manifest = match Manifest::load(&manifest_path) {
+        let manifest = match Manifest::load(base, &manifest_path) {
             Ok(manifest) => manifest,
             Err(error) => {
                 report.failures.push(ImportFailure {
