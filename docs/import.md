@@ -134,13 +134,15 @@ matched fall back to step 3.
 Jobs are read at most 16 levels deep, counting objects and arrays from the
 top of the manifest. An object nested deeper is not a job and is never matched;
 it is listed in `failures` with its JSON pointer, and the images it would have
-matched fall back to the other objects. Each job keeps only its own key or
-position and a link to its parent, so the memory held for the jobs grows with
-the manifest, not with its depth times its key lengths. The locations are
-budgeted: a manifest may hold at most 1048576 objects and arrays, and the keys
-those locations store may total at most 16777216 bytes. A manifest past either
-budget is refused whole, with its path and the reason, and the images of the
-batch are still imported without its jobs.
+matched fall back to the other objects. A key outside the allowlist is written
+as `?` in such a pointer, so no key name that is not allowed reaches the report.
+Each job keeps only its own key or position and a link to its parent, so the
+memory held for the jobs grows with the manifest, not with its depth times its
+key lengths. The locations are budgeted: a manifest may hold at most 1048576
+objects and arrays, and the keys those locations store may total at most
+16777216 bytes. A manifest past either budget is refused whole, with its path
+and the reason, and the images of the batch are still imported without its
+jobs.
 
 From the matched job it fills the generation columns with the first field
 present among:
