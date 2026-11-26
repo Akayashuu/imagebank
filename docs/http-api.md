@@ -52,16 +52,18 @@ reserved from `Content-Length`. A body whose next bytes do not fit answers
 503 `busy` with `Retry-After: 10` and `Connection: close`. The server then
 reads and discards what the client still sends, for at most 40 MiB and 5 seconds,
 without charging the budget, so the client receives the 503 instead of a reset.
-The drain keeps the connection's slot, so drains count against the 256
+The drain keeps the connection's slot, so drains count against the 256 general
 connections. A body cut by the stall rule answers 408 with `Connection: close`
-and is drained the same way.
+and is drained the same way. An upload refused on a reserved slot is drained
+too, against the 8 reserved slots, so at most 256 plus 8, that is 264
+connections, are open at once.
 A write keeps the size of its body charged
 until the write finishes, so bodies waiting for a write slot count against the
 budget too, and a write whose body no longer fits answers the same 503.
 
 The budget bounds the bytes charged, not the memory the process holds. Measured
 on a release build on Linux (glibc), one burst of 256 connections each sending a
-0.8 MiB image at once (204.8 MiB sent) peaked at 240 to 254 MiB resident (VmHWM),
+0.8 MiB image at once (204.8 MiB sent) peaked at 240 to 307 MiB resident (VmHWM),
 against 324 to 331 MiB before the body was copied once into an exact-size buffer.
 Across 20 consecutive bursts of that workload (valid PNG, unique names each time),
 VmRSS rose from 84 MiB after the first burst to a plateau of about 228 to 238 MiB
@@ -91,8 +93,8 @@ residual, which is not closed by this rule.
 
 Measured for this residual: 255 connections, each sending 16 KiB per second
 (about 4 MiB per second in total), fill the 128 MiB budget at about 33 seconds.
-Of those connections, 138 were answered 408 at the 60 second limit and 113 were
-refused 503 with `Retry-After: 10`. A per-peer cap does not close it. The
+In the measured run, 136 connections were answered 408 at the 60 second limit and
+119 were refused 503 with `Retry-After: 10`; the split varies between runs. A per-peer cap does not close it. The
 socket is private to the owning uid, and `SO_PEERCRED` admits only that uid, so
 every client is the same peer, and a cap per peer would count all of them as one.
 
@@ -100,7 +102,7 @@ Memory stays bounded in its structure: body bytes are capped by the 128 MiB
 budget, connections by 256 plus 8 reserved, and a drain holds one 64 KiB buffer,
 so no client input grows the process without limit. The resident figures above
 come from the burst workload, not from this residual, and the peak measured
-there (292 MiB) is the figure to plan with, not 128 MiB.
+there (307 MiB) is the figure to plan with, not 128 MiB.
 Every request has a 60 second limit, the write slot wait included, and a request
 that runs past it answers 408 without a JSON body. The 60 second limit is the
 binding bound for a large body: the largest accepted body, 40 MiB, must arrive at
