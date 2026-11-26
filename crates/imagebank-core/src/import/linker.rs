@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::io;
 use std::path::Path;
 use std::string::FromUtf8Error;
@@ -38,6 +39,18 @@ pub(super) struct Manifest {
     document: Value,
     locations: Locations,
     index: Index,
+    scrubbed: Vec<OnceCell<Option<ScrubbedJob>>>,
+}
+
+#[derive(Debug)]
+struct ScrubbedJob {
+    model: Option<String>,
+    prompt: Option<String>,
+    negative: Option<String>,
+    seed: Option<i64>,
+    size: Option<u32>,
+    options: Map<String, Value>,
+    scrub: Findings,
 }
 
 impl Manifest {
@@ -63,10 +76,12 @@ impl Manifest {
             let job = locations.value_at(&document, node)?.as_object()?;
             Some((position, job))
         }))?;
+        let scrubbed = (0..locations.jobs.len()).map(|_| OnceCell::new()).collect();
         Ok(Self {
             document,
             locations,
             index,
+            scrubbed,
         })
     }
 
@@ -100,23 +115,52 @@ impl Manifest {
         generator: &Slug,
         findings: &mut Findings,
     ) -> Result<Option<Generation>, IndexOverflow> {
-        let Some(job) = self.job_for(relative_path)? else {
+        let Some(position) = self.position_for(relative_path)? else {
             return Ok(None);
         };
-        let mut options = job.clone();
-        secrets::strip_object(&mut options, findings);
+        let Some(job) = self.scrubbed_job(position) else {
+            return Ok(None);
+        };
+        findings.dropped = findings.dropped.saturating_add(job.scrub.dropped);
+        findings.redacted = findings.redacted.saturating_add(job.scrub.redacted);
         Ok(Some(Generation {
             generator: generator.clone(),
-            model: scrubbed(first_text(job, &["model", "model_name"]), findings)
-                .or_else(|| self.batch_model(findings)),
-            prompt: scrubbed(first_text(job, &["description", "prompt", "action"]), findings),
-            negative: scrubbed(first_text(job, &["negative", "negative_description"]), findings),
+            model: job.model.clone(),
+            prompt: job.prompt.clone(),
+            negative: job.negative.clone(),
+            seed: job.seed,
+            size: job.size,
+            options: job.options.clone(),
+        }))
+    }
+
+    fn scrubbed_job(&self, position: usize) -> Option<&ScrubbedJob> {
+        self.scrubbed
+            .get(position)?
+            .get_or_init(|| self.scrub(position))
+            .as_ref()
+    }
+
+    fn scrub(&self, position: usize) -> Option<ScrubbedJob> {
+        let job = self.job(position)?;
+        let mut scrub = Findings::default();
+        let mut options = job.clone();
+        secrets::strip_object(&mut options, &mut scrub);
+        let model = scrubbed(first_text(job, &["model", "model_name"]), &mut scrub)
+            .or_else(|| self.batch_model(&mut scrub));
+        let prompt = scrubbed(first_text(job, &["description", "prompt", "action"]), &mut scrub);
+        let negative = scrubbed(first_text(job, &["negative", "negative_description"]), &mut scrub);
+        Some(ScrubbedJob {
+            model,
+            prompt,
+            negative,
             seed: job.get("seed").and_then(Value::as_i64),
             size: ["size", "image_size", "output_size"]
                 .iter()
                 .find_map(|key| job.get(*key).and_then(pixel_size)),
             options,
-        }))
+            scrub,
+        })
     }
 
     fn batch_model(&self, findings: &mut Findings) -> Option<String> {
@@ -151,12 +195,11 @@ impl Manifest {
         references.chain(nested).collect()
     }
 
-    fn job_for(&self, relative_path: &str) -> Result<Option<&Map<String, Value>>, IndexOverflow> {
-        let position = match self.index.best_reference(relative_path)? {
-            Some(position) => Some(position),
-            None => self.index.named(file_stem(relative_path))?,
-        };
-        Ok(position.and_then(|position| self.job(position)))
+    fn position_for(&self, relative_path: &str) -> Result<Option<usize>, IndexOverflow> {
+        match self.index.best_reference(relative_path)? {
+            Some(position) => Ok(Some(position)),
+            None => self.index.named(file_stem(relative_path)),
+        }
     }
 
     fn job(&self, position: usize) -> Option<&Map<String, Value>> {
@@ -333,6 +376,42 @@ mod tests {
         assert!(!Value::Object(metadata).to_string().contains("api_key"));
         assert_eq!(batch.purpose(&mut findings), "pets");
         assert!(findings.dropped > 0);
+    }
+
+    fn notes_job(count: usize) -> String {
+        let notes: Vec<String> = (0..count).map(|index| format!("note {index}")).collect();
+        serde_json::json!({
+            "jobs": [{
+                "name": "walk",
+                "description": "walk cycle",
+                "output": "sources/anim",
+                "notes": notes,
+            }]
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn a_job_is_scrubbed_once_for_all_of_its_images() {
+        let batch = manifest(&notes_job(200));
+        let mut findings = Findings::default();
+        for index in 0..200 {
+            let generation = batch
+                .generation(
+                    &format!("sources/anim/frame_{index}.png"),
+                    &pixellab(),
+                    &mut findings,
+                )
+                .unwrap()
+                .unwrap();
+            assert_eq!(generation.prompt.as_deref(), Some("walk cycle"));
+            assert!(!generation.options.contains_key("notes"));
+        }
+        assert_eq!(
+            batch.scrubbed.iter().filter(|cell| cell.get().is_some()).count(),
+            1
+        );
+        assert_eq!(findings.dropped, 200);
     }
 }
 

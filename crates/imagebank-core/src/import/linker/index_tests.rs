@@ -2,10 +2,16 @@ use std::iter;
 
 use serde_json::{Map, Value};
 
-use super::Manifest;
+use super::{IndexOverflow, Manifest};
 use crate::image::ImageFormat;
 
 type Job = Map<String, Value>;
+
+fn job_for<'a>(manifest: &'a Manifest, relative_path: &str) -> Result<Option<&'a Job>, IndexOverflow> {
+    Ok(manifest
+        .position_for(relative_path)?
+        .and_then(|position| manifest.job(position)))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
@@ -223,7 +229,7 @@ fn the_index_picks_the_job_the_linear_scan_picks() {
         let jobs = linear_jobs(&text);
         for path in image_paths(seed) {
             let expected = linear_job_for(&jobs, &path).cloned();
-            let actual = manifest.job_for(&path).unwrap().cloned();
+            let actual = job_for(&manifest, &path).unwrap().cloned();
             assert_eq!(actual, expected, "{path}, fixture seed {seed}");
             total = total.saturating_add(1);
             if expected.is_some() {
@@ -299,7 +305,7 @@ fn a_dense_manifest_picks_the_job_the_linear_scan_picks() {
         let linear = linear_jobs(&text);
         for path in dense_paths(seed, 4000) {
             let expected = linear_job_for(&linear, &path).cloned();
-            let actual = manifest.job_for(&path).unwrap().cloned();
+            let actual = job_for(&manifest, &path).unwrap().cloned();
             assert_eq!(actual, expected, "{path}, dense seed {seed}");
             lookups = lookups.saturating_add(1);
         }
@@ -321,7 +327,7 @@ fn ten_thousand_frames_link_to_their_own_job_among_two_thousand() {
     for position in 0..2000 {
         for frame in 0..5 {
             let path = format!("sources/concepts/job_{position}/frame_{frame}.png");
-            let job = manifest.job_for(&path).unwrap().unwrap();
+            let job = job_for(&manifest, &path).unwrap().unwrap();
             assert_eq!(job.get("name"), Some(&Value::String(format!("job_{position}"))));
         }
     }
@@ -333,7 +339,11 @@ fn a_reference_deeper_than_the_cap_takes_no_index_keys() {
     let text = format!(r#"{{"jobs":[{{"output":"{deep}"}}]}}"#);
     let manifest = Manifest::parse(&text).unwrap();
     assert_eq!(manifest.unlinkable().len(), 1);
-    assert!(manifest.job_for(&format!("{deep}/frame.png")).unwrap().is_none());
+    assert!(
+        job_for(&manifest, &format!("{deep}/frame.png"))
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]
@@ -343,8 +353,7 @@ fn a_reference_at_the_cap_still_links_its_images() {
         format!(r#"{{"api":{{"model_name":"m"}},"jobs":[{{"name":"capped","output":"{reference}"}}]}}"#);
     let manifest = Manifest::parse(&text).unwrap();
     assert_eq!(manifest.unlinkable(), Vec::<String>::new());
-    let job = manifest
-        .job_for(&format!("{reference}/frame.png"))
+    let job = job_for(&manifest, &format!("{reference}/frame.png"))
         .unwrap()
         .unwrap();
     assert_eq!(job.get("name"), Some(&Value::String("capped".to_owned())));
@@ -365,14 +374,14 @@ fn nested_job(levels: usize) -> String {
 #[test]
 fn a_job_at_the_depth_cap_still_links_its_images() {
     let manifest = Manifest::parse(&nested_job(15)).unwrap();
-    assert!(manifest.job_for("deep.png").unwrap().is_some());
+    assert!(job_for(&manifest, "deep.png").unwrap().is_some());
     assert_eq!(manifest.unlinkable(), Vec::<String>::new());
 }
 
 #[test]
 fn an_object_past_the_depth_cap_is_reported_with_its_pointer_and_not_linked() {
     let manifest = Manifest::parse(&nested_job(16)).unwrap();
-    assert!(manifest.job_for("deep.png").unwrap().is_none());
+    assert!(job_for(&manifest, "deep.png").unwrap().is_none());
     let reasons = manifest.unlinkable();
     assert_eq!(reasons.len(), 1);
     assert!(reasons[0].contains(&"/?".repeat(17)));
