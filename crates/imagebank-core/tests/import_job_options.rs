@@ -97,3 +97,32 @@ fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
     assert_eq!(report.added, 1000, "{:?}", report.failures);
     assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
 }
+
+#[test]
+fn a_job_whose_canonical_options_are_exactly_at_the_cap_is_accepted() {
+    let fixture = one_job_with_notes(65_462, 3);
+    let report = import(&fixture);
+    assert_eq!(report.added, 3, "{:?}", report.failures);
+    assert_eq!(stored_count(&fixture.bank), 3);
+    assert!(
+        report.failures.iter().all(|failure| !failure.reason.contains("options")),
+        "{:?}",
+        report.failures
+    );
+}
+
+#[test]
+fn a_job_whose_canonical_options_are_one_byte_over_the_cap_is_refused() {
+    let fixture = one_job_with_notes(65_463, 3);
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
+    assert_eq!(report.added, 0);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|failure| failure.reason.contains("options of 65537 bytes")),
+        "{:?}",
+        report.failures
+    );
+}
