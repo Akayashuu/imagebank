@@ -12,6 +12,7 @@ use tempfile::TempDir;
 
 use crate::annotation::Annotation;
 use crate::bank::{Bank, PRIVATE_DIR_MODE};
+use crate::confusables::casefold;
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
@@ -189,14 +190,17 @@ struct SourcePlan {
 
 impl SourcePlan {
     fn place(&mut self, entry: &Entry) -> String {
-        let mut parts: Vec<&str> = entry.name.as_str().split(':').map(sanitize_part).collect();
+        self.place_name(entry.name.as_str(), entry.image.format.extension())
+    }
+
+    fn place_name(&mut self, name: &str, extension: &str) -> String {
+        let mut parts: Vec<&str> = name.split(':').map(sanitize_part).collect();
         let stem = parts.pop().unwrap_or_default();
         let mut folders = String::new();
         for folder in &parts {
             folders.push_str(truncate_bytes(folder, FILE_NAME_MAX_BYTES));
             folders.push('/');
         }
-        let extension = entry.image.format.extension();
         let mut counter: u64 = 1;
         loop {
             let candidate = format!("{SOURCES_DIR}/{folders}{}", file_name(stem, counter, extension));
@@ -209,16 +213,18 @@ impl SourcePlan {
     }
 
     fn is_free(&self, candidate: &str) -> bool {
-        !self.files.contains(candidate)
-            && !self.dirs.contains(candidate)
-            && ancestors(candidate).all(|dir| !self.files.contains(dir))
+        let key = casefold(candidate);
+        !self.files.contains(&key)
+            && !self.dirs.contains(&key)
+            && ancestors(&key).all(|dir| !self.files.contains(dir))
     }
 
     fn claim(&mut self, candidate: &str) {
-        self.files.insert(candidate.to_owned());
-        for dir in ancestors(candidate) {
+        let key = casefold(candidate);
+        for dir in ancestors(&key) {
             self.dirs.insert(dir.to_owned());
         }
+        self.files.insert(key);
     }
 }
 
@@ -257,8 +263,15 @@ fn ancestors(path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::publish;
+    use super::{SourcePlan, publish};
     use std::fs;
+
+    #[test]
+    fn names_differing_only_by_case_get_distinct_sources() {
+        let mut plan = SourcePlan::default();
+        assert_eq!(plan.place_name("Octopus", "png"), "sources/Octopus.png");
+        assert_eq!(plan.place_name("octopus", "png"), "sources/octopus_2.png");
+    }
 
     #[test]
     fn publish_never_replaces_a_target_that_appeared_meanwhile() {
