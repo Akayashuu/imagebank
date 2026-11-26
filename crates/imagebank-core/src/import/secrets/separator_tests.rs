@@ -70,7 +70,11 @@ fn the_colon_and_equals_look_alikes_with_an_alphabetic_name_separate_a_secret_ke
 #[test]
 fn every_default_ignorable_code_point_inside_a_secret_key_is_ignored() {
     let default_ignorables = CodePointSetData::new::<DefaultIgnorableCodePoint>();
-    for filler in code_points_where(|character| default_ignorables.contains(character)) {
+    let variation_selectors = ['\u{fe0f}', '\u{e0100}'];
+    for filler in code_points_where(|character| default_ignorables.contains(character))
+        .into_iter()
+        .chain(variation_selectors)
+    {
         for text in [
             format!("pa{filler}ss{filler}word: {MARKER}"),
             format!("password{filler}: {MARKER}"),

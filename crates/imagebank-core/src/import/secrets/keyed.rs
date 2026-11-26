@@ -1,4 +1,4 @@
-use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, VariationSelector};
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 
@@ -104,7 +104,6 @@ fn is_ignorable(character: char) -> bool {
         return false;
     }
     CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
-        || CodePointSetData::new::<VariationSelector>().contains(character)
         || matches!(
             CodePointMapData::<GeneralCategory>::new().get(character),
             GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
