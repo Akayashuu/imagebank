@@ -13,6 +13,7 @@ use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::name::{Actor, Slug};
+use crate::private_file::open_private;
 
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
@@ -39,12 +40,7 @@ enum LockKind {
 
 fn open_lock_file(root: &Path) -> Result<fs::File, BankError> {
     let path = root.join(GC_LOCK_FILE);
-    fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(&path)
-        .map_err(BankError::io(FileAction::Lock, path))
+    open_private(&path).map_err(BankError::io(FileAction::Lock, path))
 }
 
 fn lock_file(root: &Path, kind: LockKind) -> Result<fs::File, BankError> {

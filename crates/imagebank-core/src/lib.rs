@@ -29,6 +29,7 @@ mod image;
 mod import;
 mod listing;
 mod name;
+mod private_file;
 mod report;
 
 pub use annotation::{Annotation, AnnotationChange, Rating, Status};

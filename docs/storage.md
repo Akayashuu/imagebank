@@ -31,6 +31,9 @@ The directory is created with mode `0700` on first use.
   PNG chunk checksums are not verified.
   A file the bank reads must be a regular file: a device, a pipe or a folder
   is refused, and a file over the limit is refused without being read whole.
+- The index (`imagebank.db`, with its `-wal` and `-shm` files) and `gc.lock`
+  are created mode 0600, and a wider file found on open is tightened to 0600.
+  The data directory's own mode is left as it is.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
