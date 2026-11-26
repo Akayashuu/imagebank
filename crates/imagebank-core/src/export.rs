@@ -12,7 +12,7 @@ use tempfile::TempDir;
 
 use crate::annotation::Annotation;
 use crate::bank::{Bank, PRIVATE_DIR_MODE};
-use crate::confusables::casefold;
+use crate::confusables::collision_key;
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
@@ -241,14 +241,14 @@ impl SourcePlan {
     }
 
     fn is_free(&self, candidate: &str) -> bool {
-        let key = casefold(candidate);
+        let key = collision_key(candidate);
         !self.files.contains(&key)
             && !self.dirs.contains(&key)
             && ancestors(&key).all(|dir| !self.files.contains(dir))
     }
 
     fn claim(&mut self, candidate: &str) {
-        let key = casefold(candidate);
+        let key = collision_key(candidate);
         for dir in ancestors(&key) {
             self.dirs.insert(dir.to_owned());
         }
@@ -335,6 +335,13 @@ mod tests {
         let mut plan = SourcePlan::default();
         assert_eq!(plan.place_name("Octopus", "png"), "sources/Octopus.png");
         assert_eq!(plan.place_name("octopus", "png"), "sources/octopus_2.png");
+    }
+
+    #[test]
+    fn names_differing_only_by_unicode_normalization_get_distinct_sources() {
+        let mut plan = SourcePlan::default();
+        assert_eq!(plan.place_name("caf\u{e9}", "png"), "sources/caf\u{e9}.png");
+        assert_eq!(plan.place_name("cafe\u{301}", "png"), "sources/cafe\u{301}_2.png");
     }
 
     #[test]

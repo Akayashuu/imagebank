@@ -535,6 +535,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "thiserror",
+ "unicode-normalization",
  "unicode-script",
  "unicode-security",
  "walkdir",
