@@ -59,8 +59,10 @@ present among:
 | `size` | `size`, `image_size`, `output_size` |
 | `model` | `model`, `model_name`, then the batch's `api.model_name`, `model` |
 
-The whole job object goes into `options`. The manifest minus its arrays of
-jobs becomes the collection's `metadata`, and `purpose` or `subject` its
+The whole job object goes into `options`. The collection's `metadata` is the
+manifest's top-level keys, minus each top-level array that holds a JSON
+object (the job lists). An object that contains a job list, such as
+`api: {jobs: [...]}`, stays in `metadata`. `purpose` or `subject` becomes its
 `purpose`. The generator is `--generator`, default `pixellab`.
 
 An image with no match is imported without a generation record.
