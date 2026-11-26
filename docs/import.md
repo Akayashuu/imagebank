@@ -154,7 +154,7 @@ An image with no match is imported without a generation record.
 
 ## Secrets
 
-Nothing secret is stored, in the metadata or in a generation's `options`.
+The import stores no secret, in the metadata or in a generation's `options`.
 The manifest is an allowlist, not a denylist: only the keys below are kept.
 Every other key is dropped at any depth, together with its whole value, so a
 secret never has to be guessed by its name. The keys are:
