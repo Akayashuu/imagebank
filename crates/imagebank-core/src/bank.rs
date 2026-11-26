@@ -92,18 +92,18 @@ impl Bank {
     fn open_checked(root: &Path, after_check: impl FnOnce(&Path)) -> Result<Self, BankError> {
         let root = PinnedDir::open_root(root)?;
         after_check(root.display_path());
-        let blob_dir = root.open_child(BLOB_DIR)?;
+        let blob_dir = Arc::new(root.open_child(BLOB_DIR)?);
         let anchor = Arc::new(LockAnchor::pin(&root)?);
         Ok(Self {
             catalog: Catalog::open(&root.pinned_path().join(INDEX_FILE))?,
-            blobs: BlobStore::new(blob_dir.pinned_path().to_path_buf()),
+            blobs: BlobStore::new(Arc::clone(&blob_dir)),
             anchor,
             #[cfg(test)]
             between_batches: None,
             #[cfg(test)]
             between_export_pages: None,
             root: Arc::new(root),
-            blob_dir: Arc::new(blob_dir),
+            blob_dir,
         })
     }
 

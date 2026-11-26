@@ -85,8 +85,8 @@ impl PinnedDir {
     }
 }
 
-fn refuse_link_named(parent: &OwnedFd, name: &str, display: &Path) -> Result<(), BankError> {
-    match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+pub(crate) fn refuse_link_named(parent: &impl AsFd, name: &str, display: &Path) -> Result<(), BankError> {
+    match statat(parent.as_fd(), name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(listed) if FileType::from_raw_mode(listed.st_mode) == FileType::Symlink => {
             Err(refused(display, Refusal::Link))
         }

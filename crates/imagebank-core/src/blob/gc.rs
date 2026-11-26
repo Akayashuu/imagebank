@@ -65,8 +65,8 @@ impl BlobStore {
         blobs: BorrowedFd<'_>,
     ) -> Result<Vec<Garbage>, BankError> {
         let mut found = Vec::new();
-        for shard in names(&blobs, &self.root)? {
-            let shard_path = self.root.join(&shard);
+        for shard in names(&blobs, self.root())? {
+            let shard_path = self.root().join(&shard);
             let Some(shard_dir) = open_shard(blobs, &shard, &shard_path)? else {
                 continue;
             };
@@ -207,7 +207,7 @@ mod tests {
         let outside = directory.path().join("outside");
         fs::create_dir(&outside).unwrap();
         fs::write(outside.join("abcdef.png"), b"outside").unwrap();
-        let mut store = BlobStore::new(blobs.clone());
+        let mut store = BlobStore::open_at(&blobs);
         store.after_shard_open = Some(swap_shard_for_link_to_outside);
         let mut report = GcReport::default();
         let held = held_directory(&blobs);
@@ -229,7 +229,7 @@ mod tests {
         let held = held_directory(&data.join("blobs"));
         fs::rename(&data, directory.path().join("moved")).unwrap();
         fs::create_dir_all(data.join("blobs").join("ab")).unwrap();
-        let store = BlobStore::new(data.join("blobs"));
+        let store = BlobStore::open_at(&data.join("blobs"));
         let found = store
             .find_garbage(&HashSet::new(), Duration::ZERO, held.as_fd())
             .unwrap();

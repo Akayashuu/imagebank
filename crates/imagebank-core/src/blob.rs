@@ -1,18 +1,20 @@
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use serde::Serialize;
-use std::os::unix::fs::MetadataExt;
 
-use tempfile::NamedTempFile;
-
-use crate::error::{BankError, FileAction, Refusal};
+use crate::error::{BankError, FileAction};
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
-use crate::private_file::{ensure_free_space, ensure_owned, open_no_follow, refused};
+use crate::private_file::ensure_free_space;
+use crate::root::PinnedDir;
 
+mod dirfd;
 mod gc;
 
 pub(crate) use gc::Garbage;
@@ -21,11 +23,13 @@ const TEMP_PREFIX: &str = ".tmp";
 
 #[derive(Debug, Clone)]
 pub(crate) struct BlobStore {
-    root: PathBuf,
+    directory: Arc<PinnedDir>,
     #[cfg(test)]
     pub(crate) refuse_removal: bool,
     #[cfg(test)]
     pub(crate) after_shard_open: Option<fn(&Path)>,
+    #[cfg(test)]
+    pub(crate) after_shard_check: Option<fn(&Path)>,
 }
 
 /// What a garbage collection removed.
@@ -40,20 +44,29 @@ pub struct GcReport {
 }
 
 impl BlobStore {
-    pub(crate) fn new(root: PathBuf) -> Self {
+    pub(crate) fn new(directory: Arc<PinnedDir>) -> Self {
         Self {
-            root,
+            directory,
             #[cfg(test)]
             refuse_removal: false,
             #[cfg(test)]
             after_shard_open: None,
+            #[cfg(test)]
+            after_shard_check: None,
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn open_at(root: &Path) -> Self {
+        Self::new(Arc::new(PinnedDir::open_root(root).unwrap()))
+    }
+
+    pub(crate) fn root(&self) -> &Path {
+        self.directory.display_path()
+    }
+
     pub(crate) fn path(&self, hash: &ImageHash, format: ImageFormat) -> PathBuf {
-        self.root
-            .join(hash.shard())
-            .join(format!("{hash}.{}", format.extension()))
+        self.root().join(hash.shard()).join(file_name(hash, format))
     }
 
     pub(crate) fn put_all<'a>(
@@ -61,24 +74,36 @@ impl BlobStore {
         images: impl IntoIterator<Item = (&'a ImageInfo, &'a [u8])>,
         written: &mut Vec<ImageInfo>,
     ) -> Result<(), BankError> {
-        let mut shards = BTreeSet::new();
+        let root = self.directory.descriptor();
+        let mut shards: BTreeMap<String, OwnedFd> = BTreeMap::new();
+        let mut synced = BTreeSet::new();
         let mut created_shard = false;
         for (info, bytes) in images {
-            if let Some(created) = self.write_new(info, bytes)? {
-                shards.insert(info.hash.shard());
-                created_shard |= created;
+            let name = info.hash.shard();
+            let shard = match shards.entry(name.clone()) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let (descriptor, created) = dirfd::open_shard_for_write(root, self.root(), &name)?;
+                    created_shard |= created;
+                    #[cfg(test)]
+                    if let Some(hook) = self.after_shard_check {
+                        hook(&self.root().join(&name));
+                    }
+                    entry.insert(descriptor)
+                }
+            };
+            if self.write_new(root, shard.as_fd(), &name, info, bytes)? {
+                synced.insert(name);
                 written.push(info.clone());
             }
         }
-        for directory in directories_to_sync(&self.root, &shards, created_shard) {
-            let folder = if directory == self.root {
-                fs::File::open(&directory).map_err(BankError::io(FileAction::Write, &directory))?
-            } else {
-                open_no_follow(&directory, FileAction::Write)?
-            };
-            folder
-                .sync_all()
-                .map_err(BankError::io(FileAction::Write, &directory))?;
+        for name in &synced {
+            if let Some(shard) = shards.get(name) {
+                dirfd::sync(shard.as_fd(), &self.root().join(name))?;
+            }
+        }
+        if created_shard {
+            dirfd::sync(root, self.root())?;
         }
         Ok(())
     }
@@ -98,28 +123,28 @@ impl BlobStore {
         }
     }
 
-    fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<Option<bool>, BankError> {
-        let path = self.path(&info.hash, info.format);
-        let shard = self.root.join(info.hash.shard());
-        fs::create_dir_all(&self.root).map_err(BankError::io(FileAction::CreateDir, &self.root))?;
-        let created_shard = ensure_shard(&shard)?;
-        if stored_intact(&path, &info.hash)? {
-            return Ok(None);
+    fn write_new(
+        &self,
+        root: BorrowedFd<'_>,
+        shard: BorrowedFd<'_>,
+        name: &str,
+        info: &ImageInfo,
+        bytes: &[u8],
+    ) -> Result<bool, BankError> {
+        let file = file_name(&info.hash, info.format);
+        let shard_path = self.root().join(name);
+        let path = shard_path.join(&file);
+        if stored_intact(shard, &file, &info.hash, &path)? {
+            return Ok(false);
         }
-        ensure_free_space(&self.root, bytes.len())?;
-        let mut temp = tempfile::Builder::new()
-            .prefix(TEMP_PREFIX)
-            .tempfile_in(&shard)
-            .map_err(BankError::io(FileAction::Write, &shard))?;
-        write_synced(&mut temp, bytes).map_err(BankError::io(FileAction::Write, temp.path()))?;
-        temp.persist(&path)
-            .map_err(|failure| BankError::io(FileAction::Write, &path)(failure.error))?;
-        Ok(Some(created_shard))
+        ensure_free_space(self.directory.pinned_path(), bytes.len())?;
+        dirfd::store(root, shard, name, &file, bytes, &shard_path)?;
+        Ok(true)
     }
 
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
-        let file = open_blob(&path)?;
+        let file = self.open_stored(hash, format)?;
         let bytes = read_capped(file, &path)?;
         if ImageHash::of(&bytes) == *hash {
             Ok(bytes)
@@ -130,7 +155,7 @@ impl BlobStore {
 
     pub(crate) fn open_verified(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
         let path = self.path(hash, format);
-        let mut file = open_blob(&path)?;
+        let mut file = self.open_stored(hash, format)?;
         let length = file
             .metadata()
             .map_err(BankError::io(FileAction::Read, &path))?
@@ -146,37 +171,34 @@ impl BlobStore {
             .map_err(BankError::io(FileAction::Read, &path))?;
         Ok(file)
     }
-}
 
-fn ensure_shard(shard: &Path) -> Result<bool, BankError> {
-    match fs::symlink_metadata(shard) {
-        Ok(_) => plain_dir(shard).map(|()| false),
-        Err(missing) if missing.kind() == io::ErrorKind::NotFound => create_shard(shard),
-        Err(failure) => Err(BankError::io(FileAction::Read, shard)(failure)),
+    fn open_stored(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
+        let path = self.path(hash, format);
+        let shard = dirfd::open_shard_for_read(self.directory.descriptor(), self.root(), &hash.shard())?;
+        let file = dirfd::open_file(shard.as_fd(), &file_name(hash, format), &path)?;
+        if file
+            .metadata()
+            .map_err(BankError::io(FileAction::Read, &path))?
+            .is_file()
+        {
+            Ok(file)
+        } else {
+            Err(integrity(&path))
+        }
     }
 }
 
-fn create_shard(shard: &Path) -> Result<bool, BankError> {
-    match fs::create_dir(shard) {
-        Ok(()) => Ok(true),
-        Err(taken) if taken.kind() == io::ErrorKind::AlreadyExists => plain_dir(shard).map(|()| false),
-        Err(failure) => Err(BankError::io(FileAction::CreateDir, shard)(failure)),
-    }
+fn file_name(hash: &ImageHash, format: ImageFormat) -> String {
+    format!("{hash}.{}", format.extension())
 }
 
-fn plain_dir(path: &Path) -> Result<(), BankError> {
-    let metadata = fs::symlink_metadata(path).map_err(BankError::io(FileAction::Read, path))?;
-    if metadata.file_type().is_symlink() {
-        Err(refused(path, Refusal::Link))
-    } else if metadata.is_dir() {
-        ensure_owned(path, metadata.uid())
-    } else {
-        Err(refused(path, Refusal::NotADirectory))
-    }
-}
-
-fn stored_intact(path: &Path, hash: &ImageHash) -> Result<bool, BankError> {
-    let mut file = match open_no_follow(path, FileAction::Read) {
+fn stored_intact(
+    shard: BorrowedFd<'_>,
+    file: &str,
+    hash: &ImageHash,
+    path: &Path,
+) -> Result<bool, BankError> {
+    let mut file = match dirfd::open_file(shard, file, path) {
         Ok(file) => file,
         Err(BankError::Refused { .. }) => return Ok(false),
         Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -196,15 +218,6 @@ fn stored_intact(path: &Path, hash: &ImageHash) -> Result<bool, BankError> {
     file.set_modified(SystemTime::now())
         .map_err(BankError::io(FileAction::Write, path))?;
     Ok(true)
-}
-
-fn open_blob(path: &Path) -> Result<fs::File, BankError> {
-    let file = open_no_follow(path, FileAction::Read)?;
-    let is_file = file
-        .metadata()
-        .map_err(BankError::io(FileAction::Read, path))?
-        .is_file();
-    if is_file { Ok(file) } else { Err(integrity(path)) }
 }
 
 fn integrity(path: &Path) -> BankError {
@@ -236,28 +249,15 @@ fn read_capped(reader: impl Read, path: &Path) -> Result<Vec<u8>, BankError> {
     Ok(bytes)
 }
 
-fn write_synced(temp: &mut NamedTempFile, bytes: &[u8]) -> io::Result<()> {
-    temp.write_all(bytes)?;
-    temp.as_file().sync_all()
-}
-
-fn directories_to_sync(root: &Path, shards: &BTreeSet<String>, created_shard: bool) -> Vec<PathBuf> {
-    let mut directories: Vec<PathBuf> = shards.iter().map(|shard| root.join(shard)).collect();
-    if created_shard {
-        directories.push(root.to_path_buf());
-    }
-    directories
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::os::fd::{AsFd, OwnedFd};
     use std::time::Duration;
 
     use rustix::fs::{Mode, OFlags, open};
 
     use super::*;
+    use crate::error::Refusal;
     use crate::image::fixture;
 
     fn put(store: &BlobStore, info: &ImageInfo, bytes: &[u8]) -> PathBuf {
@@ -268,7 +268,7 @@ mod tests {
     #[test]
     fn the_same_bytes_are_written_once_and_read_back() {
         let directory = tempfile::tempdir().unwrap();
-        let store = BlobStore::new(directory.path().join("blobs"));
+        let store = BlobStore::open_at(&directory.path().join("blobs"));
         let bytes = fixture::png(8, 8, 1);
         let info = ImageInfo::read(&bytes).unwrap();
         let first = put(&store, &info, &bytes);
@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn a_stored_file_over_the_limit_is_refused_as_too_large_not_as_integrity() {
         let directory = tempfile::tempdir().unwrap();
-        let store = BlobStore::new(directory.path().join("blobs"));
+        let store = BlobStore::open_at(&directory.path().join("blobs"));
         let bytes = fixture::png(8, 8, 1);
         let info = ImageInfo::read(&bytes).unwrap();
         let path = put(&store, &info, &bytes);
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn garbage_collection_keeps_referenced_blobs_only() {
         let directory = tempfile::tempdir().unwrap();
-        let store = BlobStore::new(directory.path().join("blobs"));
+        let store = BlobStore::open_at(&directory.path().join("blobs"));
         let kept = fixture::png(8, 8, 1);
         let dropped = fixture::png(8, 8, 2);
         let kept_info = ImageInfo::read(&kept).unwrap();
@@ -336,7 +336,7 @@ mod tests {
         min_age: Duration,
     ) -> Result<GcReport, BankError> {
         let mut report = GcReport::default();
-        let blobs = held_directory(&store.root);
+        let blobs = held_directory(store.root());
         for garbage in store.find_garbage(referenced, min_age, blobs.as_fd())? {
             garbage.remove(&mut report)?;
         }
@@ -346,7 +346,7 @@ mod tests {
     #[test]
     fn writing_an_existing_blob_renews_its_age() {
         let directory = tempfile::tempdir().unwrap();
-        let store = BlobStore::new(directory.path().join("blobs"));
+        let store = BlobStore::open_at(&directory.path().join("blobs"));
         let bytes = fixture::png(8, 8, 3);
         let info = ImageInfo::read(&bytes).unwrap();
         let path = put(&store, &info, &bytes);
@@ -374,7 +374,7 @@ mod tests {
         fs::create_dir(blobs.join("cd")).unwrap();
         symlink(&outside, blobs.join("ab")).unwrap();
         symlink(outside.join("keep.png"), blobs.join("cd/ef.png")).unwrap();
-        let report = sweep(&BlobStore::new(blobs.clone()), &HashSet::new(), Duration::ZERO).unwrap();
+        let report = sweep(&BlobStore::open_at(&blobs), &HashSet::new(), Duration::ZERO).unwrap();
         assert_eq!(report.blobs_removed, 0);
         assert!(outside.join("keep.png").is_file());
         assert!(
@@ -391,20 +391,32 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_chunk_that_creates_a_shard_syncs_the_bank_root_once() {
-        let root = Path::new("/blobs");
-        let shards = BTreeSet::from(["ab".to_owned(), "cd".to_owned()]);
-        assert_eq!(
-            directories_to_sync(root, &shards, true),
-            vec![root.join("ab"), root.join("cd"), root.to_path_buf()]
-        );
+    fn swap_shard_for_link_to_outside(shard: &Path) {
+        use std::os::unix::fs::symlink;
+        let Some(directory) = shard.parent().and_then(Path::parent) else {
+            return;
+        };
+        fs::rename(shard, directory.join("moved")).unwrap();
+        symlink(directory.join("outside"), shard).unwrap();
     }
 
     #[test]
-    fn a_chunk_that_writes_only_into_known_shards_leaves_the_bank_root_alone() {
-        let root = Path::new("/blobs");
-        let shards = BTreeSet::from(["ab".to_owned()]);
-        assert_eq!(directories_to_sync(root, &shards, false), vec![root.join("ab")]);
+    fn a_shard_swapped_for_a_link_before_its_write_is_refused_and_writes_nothing_behind_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = directory.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let mut store = BlobStore::open_at(&directory.path().join("blobs"));
+        store.after_shard_check = Some(swap_shard_for_link_to_outside);
+        let bytes = fixture::png(8, 8, 3);
+        let info = ImageInfo::read(&bytes).unwrap();
+        let outcome = store.put_all([(&info, bytes.as_slice())], &mut Vec::new());
+        assert!(matches!(
+            outcome,
+            Err(BankError::Refused {
+                refusal: Refusal::Link,
+                ..
+            })
+        ));
+        assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
     }
 }
