@@ -88,7 +88,7 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         "$1[redacted]",
     ),
     (
-        r"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)[ \t]*[=:][ \t]*)[^\s,;\x22'\n]+([,;\x22'\n]|$)",
+        r#"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)["']?[ \t]*[=:][ \t]*)(?:"[^"\n]*"|'[^'\n]*'|[^\s,;"'\n]+([,;"'\n]|$))"#,
         "$1[redacted]$2",
     ),
     (

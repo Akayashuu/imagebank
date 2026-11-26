@@ -348,3 +348,21 @@ fn an_object_emptied_by_filtering_is_dropped_not_stored() {
     );
     assert_eq!(findings.dropped, 7);
 }
+
+#[test]
+fn a_quoted_secret_name_with_a_quoted_value_is_redacted() {
+    let (clean, _) = scrubbed(r#""password": "hunter2 VALUELEAK""#);
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
+
+#[test]
+fn spaces_around_the_separator_and_a_single_quoted_value_are_redacted() {
+    let (clean, _) = scrubbed("token   =   'two words VALUELEAK'");
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
+
+#[test]
+fn a_quoted_secret_name_with_an_unquoted_short_value_is_redacted() {
+    let (clean, _) = scrubbed(r"'api_key' = VALUELEAK");
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
