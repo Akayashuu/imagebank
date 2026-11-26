@@ -41,9 +41,9 @@ pub(super) struct Manifest {
 }
 
 impl ManifestError {
-    pub(super) fn rebased(self, base: &Path) -> Self {
+    pub(super) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
-            Self::File(error) => Self::File(error.rebased(base)),
+            Self::File(error) => Self::File(error.rebased(base, root)),
             other @ (Self::Encoding(_) | Self::Json(_) | Self::NotAnObject | Self::Index(_)) => other,
         }
     }

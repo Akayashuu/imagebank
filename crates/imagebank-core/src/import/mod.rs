@@ -91,8 +91,9 @@ impl Bank {
         let base = root
             .canonicalize()
             .map_err(BankError::io(FileAction::List, root))?;
+        let shown = shown_root(root);
         self.import_under(&base, options, actor)
-            .map_err(|error| error.rebased(&base))
+            .map_err(|error| error.rebased(&base, &shown))
     }
 
     fn import_under(
@@ -140,7 +141,7 @@ impl Bank {
             Err(error) => {
                 report.refuse(ImportFailure {
                     path: manifest_path,
-                    reason: Report(&error.rebased(base)).to_string(),
+                    reason: Report(&error.rebased(base, base)).to_string(),
                 });
                 return Ok(());
             }
@@ -315,6 +316,14 @@ impl Bank {
             }
         }
         Ok(())
+    }
+}
+
+fn shown_root(root: &Path) -> PathBuf {
+    if root.is_absolute() {
+        root.file_name().map_or_else(|| PathBuf::from("."), PathBuf::from)
+    } else {
+        root.to_path_buf()
     }
 }
 

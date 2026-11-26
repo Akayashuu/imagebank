@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 
 use super::*;
 use crate::SearchQuery;
@@ -203,4 +205,23 @@ fn a_flood_of_refused_files_lists_the_first_1000_and_counts_the_rest() {
     let report = bank.import(&root, &options, &actor).unwrap();
     assert_eq!(report.failures.len(), 1000);
     assert_eq!(report.failures_omitted, 100);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_root_that_is_a_link_is_named_as_typed_not_by_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let target = directory.path().join("hostname.txt");
+    fs::write(&target, b"x").unwrap();
+    let link = directory.path().join("host");
+    symlink(&target, &link).unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let error = bank.import(&link, &options, &actor).unwrap_err();
+    assert_eq!(error.to_string(), "cannot list host");
 }

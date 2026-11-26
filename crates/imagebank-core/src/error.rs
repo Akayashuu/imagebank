@@ -98,14 +98,14 @@ impl BankError {
         move |source| Self::Io { action, path, source }
     }
 
-    pub(crate) fn rebased(self, base: &Path) -> Self {
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
             Self::Io { action, path, source } => Self::Io {
                 action,
-                path: path.rebased(base),
+                path: path.rebased(base, root),
                 source,
             },
-            Self::Input(input) => Self::Input(input.rebased(base)),
+            Self::Input(input) => Self::Input(input.rebased(base, root)),
             other @ (Self::Name(_)
             | Self::Hash(_)
             | Self::Image(_)
@@ -288,22 +288,22 @@ pub enum InvalidInput {
 }
 
 impl InvalidInput {
-    pub(crate) fn rebased(self, base: &Path) -> Self {
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
             Self::ExportTarget { path } => Self::ExportTarget {
-                path: path.rebased(base),
+                path: path.rebased(base, root),
             },
             Self::ExportTargetUnnamed { path } => Self::ExportTargetUnnamed {
-                path: path.rebased(base),
+                path: path.rebased(base, root),
             },
             Self::NothingToImport { path } => Self::NothingToImport {
-                path: path.rebased(base),
+                path: path.rebased(base, root),
             },
             Self::NotARegularFile { path } => Self::NotARegularFile {
-                path: path.rebased(base),
+                path: path.rebased(base, root),
             },
             Self::FileTooLarge { path, limit } => Self::FileTooLarge {
-                path: path.rebased(base),
+                path: path.rebased(base, root),
                 limit,
             },
             other @ (Self::Rating { .. }
@@ -338,9 +338,9 @@ impl ErrorPath {
         &self.full
     }
 
-    fn rebased(self, base: &Path) -> Self {
+    fn rebased(self, base: &Path, root: &Path) -> Self {
         let shown = match self.full.strip_prefix(base) {
-            Ok(relative) if relative.as_os_str().is_empty() => self.shown,
+            Ok(relative) if relative.as_os_str().is_empty() => root.to_path_buf(),
             Ok(relative) => relative.to_path_buf(),
             Err(_) => self.shown,
         };
