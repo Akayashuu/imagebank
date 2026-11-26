@@ -77,6 +77,25 @@ pub(super) fn open_shard_for_read(
     Ok(descriptor)
 }
 
+pub(super) fn remove_stored(
+    root: BorrowedFd<'_>,
+    root_path: &Path,
+    shard_name: &str,
+    file_name: &str,
+) -> Result<(), BankError> {
+    let shard_path = root_path.join(shard_name);
+    let shard = match openat(root, shard_name, directory_flags(), Mode::empty()) {
+        Ok(shard) => shard,
+        Err(Errno::NOENT) => return Ok(()),
+        Err(errno) => return Err(errno_error(&shard_path, errno)),
+    };
+    ensure_owned_directory(&shard_path, shard.as_fd())?;
+    match unlinkat(shard.as_fd(), file_name, AtFlags::empty()) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(errno) => Err(errno_error(&shard_path.join(file_name), errno)),
+    }
+}
+
 pub(super) fn open_file(shard: BorrowedFd<'_>, name: &str, path: &Path) -> Result<File, BankError> {
     let descriptor = openat(
         shard,

@@ -109,18 +109,19 @@ impl BlobStore {
     }
 
     pub(crate) fn remove(&self, info: &ImageInfo) -> Result<(), BankError> {
-        let path = self.path(&info.hash, info.format);
         #[cfg(test)]
         if self.refuse_removal {
+            let path = self.path(&info.hash, info.format);
             return Err(BankError::io(FileAction::Remove, path)(io::Error::from(
                 io::ErrorKind::PermissionDenied,
             )));
         }
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(BankError::io(FileAction::Remove, path)(error)),
-        }
+        dirfd::remove_stored(
+            self.directory.descriptor(),
+            self.root(),
+            &info.hash.shard(),
+            &file_name(&info.hash, info.format),
+        )
     }
 
     fn write_new(
@@ -392,6 +393,25 @@ mod tests {
                 .file_type()
                 .is_symlink()
         );
+    }
+
+    #[test]
+    fn a_remove_through_a_shard_swapped_for_a_link_leaves_the_victim_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let outside = directory.path().join("outside");
+        fs::create_dir(&outside).unwrap();
+        let blobs = directory.path().join("blobs");
+        let store = BlobStore::open_at(&blobs);
+        let bytes = fixture::png(8, 8, 4);
+        let info = ImageInfo::read(&bytes).unwrap();
+        store
+            .put_all([(&info, bytes.as_slice())], &mut Vec::new())
+            .unwrap();
+        let victim = outside.join(file_name(&info.hash, info.format));
+        fs::write(&victim, b"victim").unwrap();
+        swap_shard_for_link_to_outside(&blobs.join(info.hash.shard()));
+        assert!(store.remove(&info).is_err());
+        assert_eq!(fs::read(&victim).unwrap(), b"victim");
     }
 
     fn swap_shard_for_link_to_outside(shard: &Path) {
