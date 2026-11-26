@@ -160,21 +160,29 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
-The summary and every page of entries are read inside one read transaction, which
-is one snapshot of the index. An add or an annotation that lands while the export
-runs does not appear in it, and it does not make the export skip an entry. The `entry` table has no
+The summary and every entry are read inside one read transaction, which is one
+snapshot of the index. An add or an annotation that lands while the export runs
+does not appear in it, and it does not make the export skip an entry. The `entry` table has no
 `AUTOINCREMENT`, so SQLite can give a new entry the id of a deleted row only when
 that row had the highest id. Within one export this cannot skip or repeat an
 entry; across two exports the ids and their order are not a stable identity.
 
-Inside that snapshot the entries are read in pages of 500, each page a query for
-the entries after the last id of the previous one, so no single query holds the whole collection
-and no `OFFSET` is needed, whose cost grew with each page. The manifest still
-holds the metadata of every entry in memory, but never the image bytes, which
-are read one file at a time. Before paging, the export read all entries in one
-ordered query: measured on 100,000 entries (release build, three runs each), a
-full export took 33 to 39 s then and 1.3 to 3.3 s after the change to a single
-query. The paged version has not been measured.
+The entries come from one prepared statement, streamed row by row in `id`
+order inside that snapshot. The statement is prepared once, and no page boundary
+re-runs a query. The snapshot is held only while the rows are read: the image
+files are written after it is released. The manifest still holds the metadata
+of every entry in memory, but never the image bytes, which are read one file at
+a time.
+
+While the snapshot is open SQLite cannot checkpoint the WAL past its start, so
+the WAL grows by the bytes of the writes committed during the reading phase and
+no more. The bound is therefore the reading time times the commit rate. Measured
+on 100,000 entries with one writer adding entries in a loop (release build, one
+run each): the previous paged reads (one query per 500 rows) took 1.55 s and
+the WAL peaked at 194 MB while 4,458 writes landed; the single streamed statement
+took 155 ms and the WAL peaked at 20.5 MB while 479 writes landed. Seeding
+took 34 to 37 s in both runs. The WAL is not capped by the disk reserve (see
+above), so a long reading phase on a busy bank is the case to watch.
 
 ## SQLite
 

@@ -35,26 +35,27 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn collection_entries_after(
+    pub(crate) fn for_each_collection_entry(
         connection: &Connection,
         project: &Slug,
         collection: &Slug,
-        after: i64,
-        limit: usize,
-    ) -> Result<Vec<Entry>, BankError> {
-        let mut filter = Filter::from_query(&SearchQuery {
+        mut visit: impl FnMut(Entry) -> Result<(), BankError>,
+    ) -> Result<(), BankError> {
+        let filter = Filter::from_query(&SearchQuery {
             project: Some(project.clone()),
             collection: Some(collection.clone()),
             ..SearchQuery::default()
         });
-        filter.add("e.id > ?", [SqlValue::Integer(after)]);
         let sql = format!(
-            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.id LIMIT ?",
+            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.id",
             filter.clause()
         );
-        let mut values = filter.values;
-        values.push(SqlValue::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
-        read_entries(connection, &sql, &values)
+        let mut statement = connection.prepare(&sql)?;
+        let rows = statement.query_map(params_from_iter(&filter.values), RawEntry::from_row)?;
+        for raw in rows {
+            visit(raw.map_err(BankError::from).and_then(RawEntry::into_entry)?)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {

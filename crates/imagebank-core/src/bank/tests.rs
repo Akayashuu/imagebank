@@ -1,5 +1,6 @@
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -8,12 +9,14 @@ use tempfile::TempDir;
 
 use super::{Bank, GARBAGE_BATCH_FILES, data_base};
 use crate::annotation::AnnotationChange;
+use crate::catalog::Catalog;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, Refusal};
 use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::lock_exclusive_within;
 use crate::name::{Actor, Slug};
 use serde_json::Value;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 fn lock_is_free(bank: &Bank) {
@@ -247,4 +250,73 @@ fn a_root_replaced_between_its_check_and_its_open_takes_no_write() {
     ));
     assert!(!root.join("imagebank.db").exists());
     assert!(!root.join("blobs").exists());
+}
+
+#[test]
+#[ignore = "measurement: run with --release --ignored --nocapture"]
+fn measure_export_paging_with_a_writer() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let bank = Bank::open(&data).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    let bytes = fixture::png(8, 8, 3);
+    let seeding = Instant::now();
+    for index in 0..100_000 {
+        bank.add(bytes.clone(), &entry_named(&format!("entry-{index:06}")), &owner)
+            .unwrap();
+    }
+    let seeded = seeding.elapsed();
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let writer_data = data.clone();
+    let writer_stop = Arc::clone(&stop);
+    let writer = thread::spawn(move || {
+        let writer = Bank::open(&writer_data).unwrap();
+        let mut written = 0_usize;
+        while !writer_stop.load(Ordering::SeqCst) {
+            writer
+                .add(
+                    fixture::png(8, 8, 5),
+                    &entry_named(&format!("live-{written}")),
+                    &"owner".parse::<Actor>().unwrap(),
+                )
+                .unwrap();
+            written += 1;
+        }
+        written
+    });
+    let wal = data.join("imagebank.db-wal");
+    let sampling_stop = Arc::new(AtomicBool::new(false));
+    let sampler_stop = Arc::clone(&sampling_stop);
+    let sampler = thread::spawn(move || {
+        let mut peak = 0_u64;
+        while !sampler_stop.load(Ordering::SeqCst) {
+            if let Ok(metadata) = fs::metadata(&wal) {
+                peak = peak.max(metadata.len());
+            }
+            thread::sleep(Duration::from_millis(1));
+        }
+        peak
+    });
+    let paging = Instant::now();
+    let mut read = 0_usize;
+    bank.catalog
+        .snapshot(|connection| {
+            Catalog::for_each_collection_entry(connection, &project, &collection, |_| {
+                read += 1;
+                Ok(())
+            })
+        })
+        .unwrap();
+    let paged = paging.elapsed();
+    stop.store(true, Ordering::SeqCst);
+    let written = writer.join().unwrap();
+    sampling_stop.store(true, Ordering::SeqCst);
+    let wal_peak = sampler.join().unwrap();
+    writeln!(
+        io::stdout().lock(),
+        "seeded 100000 in {seeded:?}, paged {read} rows in {paged:?}, writer added {written}, wal peak {wal_peak} bytes"
+    )
+    .unwrap();
 }
