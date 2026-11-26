@@ -45,6 +45,26 @@ run_machete() {
     capped cargo machete
 }
 
+grep_rule() {
+    local label=$1
+    shift
+    local grep_status=0
+    grep "$@" || grep_status=$?
+    case $grep_status in
+        0)
+            echo "$label" >&2
+            return 1
+            ;;
+        1)
+            return 0
+            ;;
+        *)
+            echo "$label: grep exited with status $grep_status, the check could not run" >&2
+            return 1
+            ;;
+    esac
+}
+
 run_rules() {
     local status=0
     local file lines
@@ -59,17 +79,10 @@ run_rules() {
         echo "plain // comments are not allowed, rustdoc only (string, char and block comment spans are skipped; a multi-line string or block comment is not tracked)" >&2
         status=1
     fi
-    if grep -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
-        echo "lints are fixed, never silenced" >&2
+    if ! grep_rule "lints are fixed, never silenced" -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
         status=1
     fi
-    grep_status=0
-    LC_ALL=C.UTF-8 grep -rnIP --exclude-dir=.git --exclude-dir=target '[\x{2013}\x{2014}]' . || grep_status=$?
-    if (( grep_status == 0 )); then
-        echo "no en or em dash as punctuation" >&2
-        status=1
-    elif (( grep_status > 1 )); then
-        echo "the dash check could not run (grep exit $grep_status)" >&2
+    if ! LC_ALL=C.UTF-8 grep_rule "no en or em dash as punctuation" -rnIP --exclude-dir=.git --exclude-dir=target '[\x{2013}\x{2014}]' .; then
         status=1
     fi
     return "$status"
