@@ -17,8 +17,8 @@ while IFS= read -r file; do
         status=1
     fi
 done < <(find crates -name '*.rs')
-if grep -rnP '(^|[\s;{}(,])//(?:/{2}|[^/!]|$)' crates --include='*.rs'; then
-    echo "plain // comments are not allowed, rustdoc only" >&2
+if find crates -name '*.rs' -print0 | xargs -0 -r perl scripts/plain-comments.pl; then :; else
+    echo "plain // comments are not allowed, rustdoc only (string, char and block comment spans are skipped; a multi-line string or block comment is not tracked)" >&2
     status=1
 fi
 if grep -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
