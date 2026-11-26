@@ -5,6 +5,8 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use imagebank_core::{MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH};
+use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 #[cfg(test)]
@@ -197,4 +199,110 @@ fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
     assert_eq!(output.status.code(), Some(65));
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("at most 64 tags"), "{stderr}");
+}
+
+#[cfg(test)]
+fn png_file(data: &TempDir) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(png_chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(png_chunk(*b"IEND", &[]));
+    let path = data.path().join("pet.png");
+    fs::write(&path, bytes).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+#[cfg(test)]
+fn png_chunk(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(body);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[cfg(test)]
+fn add_with_options(data: &TempDir, options: &Map<String, Value>) -> Output {
+    let image = png_file(data);
+    let options = serde_json::to_string(options).unwrap();
+    imagebank(
+        data,
+        &[
+            "add",
+            &image,
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+            "--options",
+            &options,
+        ],
+    )
+}
+
+#[cfg(test)]
+fn options_of_bytes(bytes: usize) -> Map<String, Value> {
+    const OVERHEAD: usize = r#"{"description":""}"#.len();
+    Map::from_iter([(
+        "description".to_owned(),
+        Value::from(
+            "o ".repeat(bytes)
+                .chars()
+                .take(bytes.saturating_sub(OVERHEAD))
+                .collect::<String>(),
+        ),
+    )])
+}
+
+#[cfg(test)]
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(Value::Array(Vec::new()), |inner, _| Value::Array(vec![inner]))
+}
+
+#[test]
+fn options_at_the_byte_cap_are_added() {
+    let data = TempDir::new().unwrap();
+    let output = add_with_options(&data, &options_of_bytes(MAX_OPTIONS_BYTES));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn options_one_byte_over_the_byte_cap_exit_65() {
+    let data = TempDir::new().unwrap();
+    let output = add_with_options(&data, &options_of_bytes(MAX_OPTIONS_BYTES + 1));
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("options holds at most 16384 bytes"), "{stderr}");
+}
+
+#[test]
+fn options_nested_at_the_depth_cap_are_added() {
+    let data = TempDir::new().unwrap();
+    let options = Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH - 1))]);
+    let output = add_with_options(&data, &options);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn options_nested_one_level_past_the_depth_cap_exit_65() {
+    let data = TempDir::new().unwrap();
+    let options = Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH))]);
+    let output = add_with_options(&data, &options);
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("generation options nest at most 8 levels deep"),
+        "{stderr}"
+    );
 }

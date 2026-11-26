@@ -55,4 +55,7 @@ pub use listing::{
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;
 pub use secrets::Redaction;
-pub use text::{MAX_DESCRIPTION_BYTES, MAX_PROMPT_BYTES, MAX_SEARCH_TEXT_BYTES, MAX_SOURCE_PATH_BYTES};
+pub use text::{
+    MAX_DESCRIPTION_BYTES, MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH, MAX_PROMPT_BYTES, MAX_SEARCH_TEXT_BYTES,
+    MAX_SOURCE_PATH_BYTES,
+};

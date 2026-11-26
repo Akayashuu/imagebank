@@ -256,6 +256,12 @@ pub enum InvalidInput {
         /// The most the field may hold.
         max: usize,
     },
+    /// Generation options nested deeper than the bank keeps.
+    #[error("generation options nest at most {max} levels deep")]
+    OptionsTooDeep {
+        /// The deepest the options may nest.
+        max: usize,
+    },
     /// A note longer than the bank stores.
     #[error("a note holds at most {max} bytes, not {bytes}")]
     NoteTooLong {

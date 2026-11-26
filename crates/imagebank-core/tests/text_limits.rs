@@ -6,9 +6,10 @@ mod support;
 
 use entries::new_entry;
 use imagebank_core::{
-    BankError, InvalidInput, MAX_DESCRIPTION_BYTES, MAX_PROMPT_BYTES, MAX_SEARCH_TEXT_BYTES,
-    MAX_SOURCE_PATH_BYTES, NewEntry, SearchQuery,
+    BankError, InvalidInput, MAX_DESCRIPTION_BYTES, MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH, MAX_PROMPT_BYTES,
+    MAX_SEARCH_TEXT_BYTES, MAX_SOURCE_PATH_BYTES, NewEntry, SearchQuery,
 };
+use serde_json::{Map, Value};
 use support::{bank, owner, png, slug};
 
 fn with_prompt(name: &str, prompt: String) -> NewEntry {
@@ -86,5 +87,65 @@ fn a_project_description_at_the_cap_is_kept_and_one_byte_more_is_refused() {
     assert_eq!(
         too_long(&error),
         Some(("project description", MAX_DESCRIPTION_BYTES))
+    );
+}
+
+#[cfg(test)]
+fn with_options(name: &str, options: Map<String, Value>) -> NewEntry {
+    let mut entry = new_entry(name);
+    if let Some(generation) = entry.generation.as_mut() {
+        generation.options = options;
+    }
+    entry
+}
+
+#[cfg(test)]
+fn options_of_bytes(bytes: usize) -> Map<String, Value> {
+    const OVERHEAD: usize = r#"{"description":""}"#.len();
+    Map::from_iter([(
+        "description".to_owned(),
+        Value::from(
+            "o ".repeat(bytes)
+                .chars()
+                .take(bytes.saturating_sub(OVERHEAD))
+                .collect::<String>(),
+        ),
+    )])
+}
+
+#[cfg(test)]
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(Value::Array(Vec::new()), |inner, _| Value::Array(vec![inner]))
+}
+
+#[test]
+fn options_at_the_byte_cap_are_stored_and_one_byte_more_is_refused() {
+    let (_directory, bank) = bank();
+    let at_cap = with_options("one", options_of_bytes(MAX_OPTIONS_BYTES));
+    bank.add(png(8, 8, 1), &at_cap, &owner()).unwrap();
+    let over = with_options("two", options_of_bytes(MAX_OPTIONS_BYTES + 1));
+    let error = bank.add(png(8, 8, 2), &over, &owner()).unwrap_err();
+    assert_eq!(too_long(&error), Some(("options", MAX_OPTIONS_BYTES)));
+}
+
+#[test]
+fn options_nested_at_the_depth_cap_are_stored_and_one_level_more_is_refused() {
+    let (_directory, bank) = bank();
+    let at_cap = with_options(
+        "one",
+        Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH - 1))]),
+    );
+    bank.add(png(8, 8, 1), &at_cap, &owner()).unwrap();
+    let over = with_options(
+        "two",
+        Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH))]),
+    );
+    let error = bank.add(png(8, 8, 2), &over, &owner()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            BankError::Input(InvalidInput::OptionsTooDeep { max }) if max == MAX_OPTIONS_DEPTH
+        ),
+        "{error:?}"
     );
 }

@@ -10,7 +10,7 @@ use crate::error::InvalidInput;
 use crate::image::ImageInfo;
 use crate::name::{EntryName, InvalidName, Slug};
 use crate::secrets::{self, Redaction};
-use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_text};
+use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_options, check_text};
 
 /// The number that identifies an entry in the bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -224,6 +224,7 @@ impl NewEntry {
             if let Some(negative) = &generation.negative {
                 check_text("negative prompt", negative, MAX_PROMPT_BYTES)?;
             }
+            check_options(&generation.options)?;
         }
         Ok(())
     }
