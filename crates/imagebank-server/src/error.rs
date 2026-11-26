@@ -13,6 +13,8 @@ use serde::Serialize;
 use thiserror::Error;
 use tokio::task::JoinError;
 
+use crate::progress::BodyBudgetExceeded;
+
 /// Everything a route can answer instead of its result.
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
@@ -120,6 +122,8 @@ impl From<MultipartError> for ApiError {
     fn from(error: MultipartError) -> Self {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
+        } else if over_budget(&error) {
+            Self::Saturated
         } else if timed_out(&error) {
             Self::Stalled
         } else {
@@ -157,12 +161,21 @@ impl From<PathRejection> for ApiError {
 }
 
 fn timed_out(error: &(dyn StdError + 'static)) -> bool {
-    let mut current = Some(error);
-    while let Some(cause) = current {
-        if cause
+    caused_by(error, |cause| {
+        cause
             .downcast_ref::<io::Error>()
             .is_some_and(|source| source.kind() == ErrorKind::TimedOut)
-        {
+    })
+}
+
+fn over_budget(error: &(dyn StdError + 'static)) -> bool {
+    caused_by(error, <dyn StdError + 'static>::is::<BodyBudgetExceeded>)
+}
+
+fn caused_by(error: &(dyn StdError + 'static), is_cause: impl Fn(&(dyn StdError + 'static)) -> bool) -> bool {
+    let mut current = Some(error);
+    while let Some(cause) = current {
+        if is_cause(cause) {
             return true;
         }
         current = cause.source();

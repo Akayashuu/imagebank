@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use axum::body::{Body, Bytes};
 use futures_util::stream::{self, Stream, StreamExt};
+use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::{sleep, timeout_at};
 
 /// How long a connection may move no bytes in either direction before it is closed.
@@ -128,32 +130,94 @@ async fn quiet_for(activity: Activity, limit: Duration) {
 pub(crate) const BODY_FLOOR_BYTES_PER_SECOND: u64 = 16 * 1024;
 pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
 
-pub(crate) fn paced(body: Body, budget: Duration) -> Body {
+/// Request body bytes that may be received at once across the server, charged as they arrive.
+pub(crate) const MAX_IN_FLIGHT_BODY_BYTES: usize = 128 * 1024 * 1024;
+
+#[derive(Clone)]
+pub(crate) struct BodyBudget {
+    bytes: Arc<Semaphore>,
+}
+
+impl BodyBudget {
+    pub(crate) fn new() -> Self {
+        Self {
+            bytes: Arc::new(Semaphore::new(MAX_IN_FLIGHT_BODY_BYTES)),
+        }
+    }
+
+    pub(crate) fn charge(&self, amount: usize) -> Result<OwnedSemaphorePermit, BodyBudgetExceeded> {
+        u32::try_from(amount)
+            .ok()
+            .and_then(|count| Arc::clone(&self.bytes).try_acquire_many_owned(count).ok())
+            .ok_or(BodyBudgetExceeded)
+    }
+}
+
+#[derive(Debug, Error)]
+#[error("the request bodies in flight exceed the server budget")]
+pub(crate) struct BodyBudgetExceeded;
+
+pub(crate) fn paced(body: Body, budget: Duration, bodies: BodyBudget) -> Body {
     let started = Instant::now();
     let ends = started.checked_add(budget).unwrap_or(started);
-    Body::from_stream(paced_chunks(body.into_data_stream(), started, ends))
+    Body::from_stream(paced_chunks(body.into_data_stream(), started, ends, bodies))
+}
+
+struct Pacing<S> {
+    chunks: S,
+    started: Instant,
+    ends: Instant,
+    received: u64,
+    bodies: BodyBudget,
+    charged: Option<OwnedSemaphorePermit>,
 }
 
 fn paced_chunks<S>(
     chunks: S,
     started: Instant,
     ends: Instant,
+    bodies: BodyBudget,
 ) -> impl Stream<Item = Result<Bytes, axum::Error>>
 where
     S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 {
-    stream::unfold((chunks, 0_u64), move |(mut chunks, received)| async move {
-        let due = min(floor_due(started, received, ends), ends);
-        match timeout_at(due.into(), chunks.next()).await {
-            Ok(Some(Ok(chunk))) => {
-                let received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
-                Some((Ok(chunk), (chunks, received)))
+    let pacing = Pacing {
+        chunks,
+        started,
+        ends,
+        received: 0,
+        bodies,
+        charged: None,
+    };
+    stream::unfold(pacing, next_paced)
+}
+
+async fn next_paced<S>(mut pacing: Pacing<S>) -> Option<(Result<Bytes, axum::Error>, Pacing<S>)>
+where
+    S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
+{
+    let due = min(
+        floor_due(pacing.started, pacing.received, pacing.ends),
+        pacing.ends,
+    );
+    match timeout_at(due.into(), pacing.chunks.next()).await {
+        Ok(Some(Ok(chunk))) => match pacing.bodies.charge(chunk.len()) {
+            Ok(permit) => {
+                pacing.received = pacing
+                    .received
+                    .saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
+                match pacing.charged.as_mut() {
+                    Some(held) => held.merge(permit),
+                    None => pacing.charged = Some(permit),
+                }
+                Some((Ok(chunk), pacing))
             }
-            Ok(Some(Err(error))) => Some((Err(error), (chunks, received))),
-            Ok(None) => None,
-            Err(_elapsed) => Some((Err(too_slow()), (chunks, received))),
-        }
-    })
+            Err(exceeded) => Some((Err(axum::Error::new(exceeded)), pacing)),
+        },
+        Ok(Some(Err(error))) => Some((Err(error), pacing)),
+        Ok(None) => None,
+        Err(_elapsed) => Some((Err(too_slow()), pacing)),
+    }
 }
 
 fn floor_due(started: Instant, received: u64, ends: Instant) -> Instant {

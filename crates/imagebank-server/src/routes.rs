@@ -34,7 +34,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
-use crate::progress::{Activity, paced};
+use crate::progress::{Activity, BodyBudget, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
@@ -63,6 +63,13 @@ struct AppState {
     bank: Arc<Bank>,
     writes: Arc<Semaphore>,
     streams: Arc<Semaphore>,
+    bodies: BodyBudget,
+}
+
+#[derive(Clone)]
+struct Limits {
+    limit: Duration,
+    bodies: BodyBudget,
 }
 
 impl FromRef<AppState> for Arc<Bank> {
@@ -78,10 +85,12 @@ pub fn router(bank: Arc<Bank>) -> Router {
 
 /// The same API, with every request and every upload read given `timeout` instead of 60 seconds.
 pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
+    let bodies = BodyBudget::new();
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
         streams: Arc::new(Semaphore::new(MAX_IMAGE_STREAMS)),
+        bodies: bodies.clone(),
     };
     Router::new()
         .route("/v1/health", get(health))
@@ -93,7 +102,13 @@ pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
         .route("/v1/entries/{id}/history", get(history))
         .route("/v1/images/{hash}", get(image))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(timeout, deadline))
+        .layer(middleware::from_fn_with_state(
+            Limits {
+                limit: timeout,
+                bodies,
+            },
+            deadline,
+        ))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             Arc::new(Guard::localhost()),
@@ -213,10 +228,10 @@ async fn search(
     Ok(Json(blocking(bank, move |bank| bank.search(&query)).await?))
 }
 
-async fn deadline(State(limit): State<Duration>, request: Request, next: Next) -> Response {
+async fn deadline(State(limits): State<Limits>, request: Request, next: Next) -> Response {
     let _working = request.extensions().get::<Activity>().map(Activity::work);
-    let request = request.map(|body| paced(body, limit));
-    match timeout(limit, next.run(request)).await {
+    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone()));
+    match timeout(limits.limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
@@ -236,11 +251,16 @@ async fn add(
 ) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
-    let permit = admit(&state.writes).await?;
     let upload = read_upload(multipart).await?;
+    let held = state
+        .bodies
+        .charge(upload.bytes.len())
+        .map_err(|_over_budget| ApiError::Saturated)?;
+    let permit = admit(&state.writes).await?;
     let bank = state.bank;
     let added = task::spawn_blocking(move || {
         let _permit = permit;
+        let _held = held;
         bank.add_reporting(upload.bytes, &upload.entry, &actor)
     })
     .await??;

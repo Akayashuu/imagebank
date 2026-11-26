@@ -27,7 +27,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
 | 421 | `misdirected` | a `Host` header that is not `localhost`, or an absolute-form request URI whose authority is not `localhost` |
-| 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
+| 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the request bodies in flight reach 128 MiB, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
 
 The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
@@ -39,13 +39,23 @@ The connection layer bounds its resources: a request header that is not
 complete within 10 seconds closes the connection, and at most 256 connections
 are served at once. Eight more connections are reserved for `GET /v1/health`,
 which they answer within 2 seconds; any other request on a reserved connection
-answers 503 `busy` with `Retry-After: 10`. Writes pass an admission gate of 4
-concurrent uploads, each waiting at most 10 seconds for a slot before the 503
-`busy` answer.
+answers 503 `busy` with `Retry-After: 10`.
+
+A write takes one of 4 write slots only after its whole body has been received
+and read, so an upload that is still arriving never holds a slot. A write that
+waits 10 seconds for a free slot answers 503 `busy`.
+
+The request bodies being received at once are bounded across the server by a
+budget of 128 MiB (`MAX_IN_FLIGHT_BODY_BYTES`). Each chunk is charged against
+the budget as it arrives and released when the body is read; nothing is
+reserved from `Content-Length`. A body whose next bytes do not fit answers
+503 `busy` with `Retry-After: 10`. A write keeps the size of its body charged
+until the write finishes, so bodies waiting for a write slot count against the
+budget too, and a write whose body no longer fits answers the same 503.
 
 A request body must average at least 16 KiB per second after a 5 second grace
-period. A body that falls below that rate is cut off, which frees its write
-slot, and the request answers 408 where the server can still reply. Every
+period. A body that falls below that rate is cut off, and the request answers 408
+where the server can still reply. Every
 request has a 60 second budget, the write slot wait included; a request that
 runs past it answers 408 without a JSON body. An upload that does not arrive
 in time answers 408 the same way, before its write starts, so nothing is

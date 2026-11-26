@@ -1,6 +1,7 @@
 //! The connection layer: a stalled header is closed, and connections are capped.
 
 use std::future::pending;
+use std::iter::repeat_n;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -27,6 +28,9 @@ const SLOT_TRICKLE_CHUNK: usize = 2 * 1024;
 const IMAGE_STREAM_CAP: usize = 128;
 const LARGE_IMAGE_BYTES: usize = 2 * 1024 * 1024;
 const ADD_BOUND: Duration = Duration::from_secs(30);
+const TIGHT_ADD_BOUND: Duration = Duration::from_secs(3);
+const HELD_BODY_BYTES: usize = 30 * 1024 * 1024;
+const OVERFLOW_BODY_BYTES: usize = 39 * 1024 * 1024;
 
 #[cfg(test)]
 async fn start() -> (TempDir, PathBuf) {
@@ -277,45 +281,44 @@ async fn an_upload_that_goes_quiet_mid_part_is_answered_408_within_the_progress_
     assert!(answer.starts_with(b"HTTP/1.1 408"));
 }
 
+#[cfg(test)]
+fn image_upload(declared: usize, sent: usize) -> Vec<u8> {
+    let mut upload = format!(
+        "POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: {declared}\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"image\"; filename=\"a.bin\"\r\n\r\n"
+    )
+    .into_bytes();
+    upload.extend(repeat_n(b'a', sent));
+    upload
+}
+
 #[tokio::test]
-async fn a_write_past_the_slots_is_refused_503_with_retry_after() {
+async fn bodies_past_the_in_flight_budget_are_refused_503_with_retry_after() {
     let (_directory, path) = start().await;
-    let mut trickles = Vec::new();
-    for _ in 0..WRITE_SLOTS {
+    let mut holders = Vec::new();
+    for _ in 0..3 {
         let mut stream = UnixStream::connect(&path).await.unwrap();
         stream
-            .write_all(
-                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 4194304\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
-            )
+            .write_all(&image_upload(HELD_BODY_BYTES + 1024, HELD_BODY_BYTES))
             .await
             .unwrap();
-        trickles.push(tokio::spawn(async move {
-            for _ in 0..SLOT_TRICKLE_STEPS {
-                sleep(Duration::from_millis(100)).await;
-                if stream.write_all(&[b' '; SLOT_TRICKLE_CHUNK]).await.is_err() {
-                    break;
-                }
-            }
-        }));
+        holders.push(stream);
     }
-    sleep(Duration::from_millis(500)).await;
-    let mut refused = UnixStream::connect(&path).await.unwrap();
-    refused
-        .write_all(
-            b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n--x\r\n",
-        )
-        .await
-        .unwrap();
-    let answer = timeout(CLOSE_BOUND, read_to_end(&mut refused))
-        .await
-        .expect("a write past the slots is refused once the admission wait passes");
-    let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
-    assert!(answer.starts_with(b"HTTP/1.1 503"));
-    assert!(head.contains("\r\nretry-after: 10\r\n"));
-    assert!(head.contains("at capacity, retry in 10 seconds"));
-    for trickle in trickles {
-        trickle.abort();
-    }
+    let (mut answers, mut sender) = UnixStream::connect(&path).await.unwrap().into_split();
+    let overflow = image_upload(OVERFLOW_BODY_BYTES, OVERFLOW_BODY_BYTES);
+    tokio::spawn(async move {
+        let _ignored_when_refused = sender.write_all(&overflow).await;
+    });
+    let answer = timeout(TIGHT_ADD_BOUND, async {
+        let mut received = Vec::new();
+        let _ignored_when_refused = answers.read_to_end(&mut received).await;
+        received
+    })
+    .await
+    .expect("a body past the in-flight budget is refused within the tight bound");
+    let answer = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    assert!(answer.starts_with("http/1.1 503"), "{answer}");
+    assert!(answer.contains("retry-after: 10"), "{answer}");
+    drop(holders);
 }
 
 #[cfg(test)]
@@ -368,6 +371,39 @@ async fn four_trickling_uploads_do_not_keep_a_normal_add_out() {
         "a normal add must succeed once the trickles are cut, got {}",
         String::from_utf8_lossy(&answer.iter().take(40).copied().collect::<Vec<u8>>())
     );
+    for trickle in trickles {
+        trickle.abort();
+    }
+}
+
+#[tokio::test]
+async fn four_slow_uploads_do_not_delay_a_normal_add() {
+    let (_directory, path) = start().await;
+    let mut trickles = Vec::new();
+    for _ in 0..WRITE_SLOTS {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream
+            .write_all(
+                b"POST /v1/entries HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: multipart/form-data; boundary=x\r\nContent-Length: 4194304\r\n\r\n--x\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{",
+            )
+            .await
+            .unwrap();
+        trickles.push(tokio::spawn(async move {
+            for _ in 0..SLOT_TRICKLE_STEPS {
+                sleep(Duration::from_millis(100)).await;
+                if stream.write_all(&[b' '; SLOT_TRICKLE_CHUNK]).await.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    sleep(Duration::from_millis(500)).await;
+    let mut added = UnixStream::connect(&path).await.unwrap();
+    added.write_all(&normal_add_request()).await.unwrap();
+    let answer = timeout(TIGHT_ADD_BOUND, read_to_end(&mut added))
+        .await
+        .expect("a normal add is answered within the tight bound while four slow uploads run");
+    assert!(answer.starts_with(b"HTTP/1.1 201"));
     for trickle in trickles {
         trickle.abort();
     }
