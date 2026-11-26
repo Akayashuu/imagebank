@@ -307,7 +307,7 @@ fn credential_shapes_in_values_are_redacted_from_the_stored_bank() {
 #[test]
 fn ordinary_prompts_with_secret_words_are_stored_untouched() {
     let manifest = job(
-        r#""description":"a token: a gold coin on a table","negative":"a bearer carrying a sword across the hall""#,
+        r#""description":"a token of gratitude on a table","negative":"a bearer carrying a sword across the hall""#,
     );
     let (fixture, _) = imported_manifest(&manifest);
     let generation = fixture
@@ -320,7 +320,7 @@ fn ordinary_prompts_with_secret_words_are_stored_untouched() {
         .unwrap();
     assert_eq!(
         generation.prompt.as_deref(),
-        Some("a token: a gold coin on a table")
+        Some("a token of gratitude on a table")
     );
     assert_eq!(
         generation.negative.as_deref(),

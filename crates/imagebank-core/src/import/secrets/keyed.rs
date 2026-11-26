@@ -1,4 +1,5 @@
 use unicode_normalization::UnicodeNormalization;
+use unicode_normalization::char::is_combining_mark;
 
 use crate::confusables::skeleton_of;
 
@@ -20,16 +21,14 @@ const SECRET_WORDS: &[&str] = &[
 
 const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
-const LONG_VALUE: usize = 16;
-
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut settled = 0;
-    for (separator, _) in text.match_indices([':', '=']) {
-        if separator < settled || !names_a_secret(key_before(text, separator)) {
+    for (separator, character) in text.char_indices() {
+        if separator < settled || !is_separator(character) || !names_a_secret(key_before(text, separator)) {
             continue;
         }
-        if let Some((start, end)) = value_after(text, separator.saturating_add(1)) {
+        if let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8())) {
             settled = end;
             spans.push((start, end));
         }
@@ -48,11 +47,19 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     Some(clean)
 }
 
+fn is_separator(character: char) -> bool {
+    if character.is_ascii() {
+        return matches!(character, ':' | '=');
+    }
+    let mut folded = character.nfkc();
+    matches!((folded.next(), folded.next()), (Some(':' | '='), None))
+}
+
 fn key_before(text: &str, separator: usize) -> &str {
     let head = text
         .get(..separator)
         .unwrap_or_default()
-        .trim_end_matches(['"', '\'', ' ', '\t']);
+        .trim_end_matches(|character: char| matches!(character, '"' | '\'') || character.is_whitespace());
     let key_start = head
         .char_indices()
         .rev()
@@ -65,7 +72,9 @@ fn key_before(text: &str, separator: usize) -> &str {
 fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
-        || matches!(character, '_' | '-' | '.' | ' ' | '\t')
+        || is_combining_mark(character)
+        || character.is_whitespace()
+        || matches!(character, '_' | '-' | '.' | '\\')
 }
 
 fn is_ignorable(character: char) -> bool {
@@ -89,53 +98,76 @@ fn names_a_secret(key: &str) -> bool {
 }
 
 fn is_name_separator(character: char) -> bool {
-    matches!(character, '_' | '-' | '.' | ' ' | '\t')
+    character.is_whitespace() || matches!(character, '_' | '-' | '.')
 }
 
 fn fold_name(name: &str) -> String {
-    let stripped: String = name
-        .nfkc()
-        .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
+    let stripped: String = decode_unicode_escapes(name)
+        .nfkd()
+        .filter(|character| {
+            !is_combining_mark(*character) && !is_ignorable(*character) && !is_name_separator(*character)
+        })
         .collect();
     skeleton_of(&stripped)
 }
 
+fn decode_unicode_escapes(name: &str) -> String {
+    let mut decoded = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(index) = rest.find("\\u") {
+        decoded.push_str(rest.get(..index).unwrap_or_default());
+        let after = rest.get(index.saturating_add(2)..).unwrap_or_default();
+        if let Some(character) = hex_character(after.get(..4).unwrap_or_default()) {
+            decoded.push(character);
+            rest = after.get(4..).unwrap_or_default();
+        } else {
+            decoded.push_str("\\u");
+            rest = after;
+        }
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
+fn hex_character(hex: &str) -> Option<char> {
+    if hex.len() != 4 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+}
+
 fn value_after(text: &str, start: usize) -> Option<(usize, usize)> {
     let rest = text.get(start..)?;
-    let value = rest.trim_start_matches([' ', '\t', '\r', '\n']);
+    let value = rest.trim_start_matches(char::is_whitespace);
     let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
     let first = value.chars().next()?;
     if matches!(first, '"' | '\'') {
-        return quoted_value(value, value_start, first);
+        return Some(quoted_value(value, value_start, first));
     }
-    let token_length = value
-        .find(|character: char| character.is_whitespace() || matches!(character, ',' | ';' | '"' | '\''))
-        .unwrap_or(value.len());
-    let token = value.get(..token_length)?;
-    if token.is_empty() {
-        return None;
-    }
-    let glued = value_start == start;
-    let token_ends_the_clause = match value.get(token_length..).unwrap_or_default().chars().next() {
-        None => true,
-        Some(character) => matches!(character, '\n' | '\r' | ',' | ';' | '"' | '\''),
-    };
-    let looks_like_a_secret =
-        token.chars().any(|character| !character.is_ascii_lowercase()) || token.len() >= LONG_VALUE;
-    (glued || token_ends_the_clause || looks_like_a_secret)
-        .then_some((value_start, value_start.saturating_add(token.len())))
+    let line_length = value.find(['\n', '\r']).unwrap_or(value.len());
+    Some((value_start, value_start.saturating_add(line_length)))
 }
 
-fn quoted_value(value: &str, value_start: usize, quote: char) -> Option<(usize, usize)> {
-    let inside = value.get(quote.len_utf8()..)?;
-    let closing = inside
-        .char_indices()
-        .find(|(_, character)| *character == quote || *character == '\n')
-        .filter(|(_, character)| *character == quote)
-        .map(|(index, _)| index)?;
-    let end = value_start
-        .saturating_add(quote.len_utf8())
-        .saturating_add(closing)
-        .saturating_add(quote.len_utf8());
-    Some((value_start, end))
+fn quoted_value(value: &str, value_start: usize, quote: char) -> (usize, usize) {
+    let quote_length = quote.len_utf8();
+    let inside = value.get(quote_length..).unwrap_or_default();
+    let end = closing_quote_end(inside, quote);
+    (
+        value_start,
+        value_start.saturating_add(quote_length).saturating_add(end),
+    )
+}
+
+fn closing_quote_end(inside: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (index, character) in inside.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == quote {
+            return index.saturating_add(quote.len_utf8());
+        }
+    }
+    inside.len()
 }

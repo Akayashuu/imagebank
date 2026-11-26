@@ -211,7 +211,6 @@ fn jwts_provider_keys_and_cookie_headers_are_redacted_in_values() {
 #[test]
 fn english_prose_with_secret_words_is_left_intact() {
     for text in [
-        "a token: a gold coin on a table",
         "a bearer carrying a sword across the hall",
         "my db password is hunter2",
         "the cookie: a chocolate chip on a plate",
@@ -249,15 +248,63 @@ fn a_secret_word_before_a_single_token_redacts_it_whatever_its_length() {
 }
 
 #[test]
-fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
-    for text in [
-        "a token: a gold coin on a table",
-        "password: the gold key is here",
+fn a_secret_word_followed_by_prose_redacts_the_rest_of_the_line() {
+    for (text, leaked) in [
+        ("a token: a gold coin on a table", "gold coin"),
+        ("password: the gold key is here", "gold key"),
+        ("password: correct horse battery staple", "horse battery"),
     ] {
         let (clean, findings) = scrubbed(text);
-        assert_eq!(clean, text);
-        assert_eq!(findings.dropped + findings.redacted, 0);
+        assert!(!clean.contains(leaked), "{text:?} leaked {leaked}: {clean:?}");
+        assert_eq!(findings.dropped + findings.redacted, 1, "{text:?}");
     }
+}
+
+fn assert_keyed_secret_redacted(text: &str, leaked: &str) {
+    let (clean, findings) = scrubbed(text);
+    assert!(!clean.contains(leaked), "{text:?} leaked {leaked}: {clean:?}");
+    assert_eq!(findings.dropped.saturating_add(findings.redacted), 1, "{text:?}");
+}
+
+#[test]
+fn combining_marks_in_a_secret_key_are_ignored() {
+    assert_keyed_secret_redacted("p\u{e1}ssword=LEAKG2A", "LEAKG2A");
+    assert_keyed_secret_redacted("pa\u{301}ssword=LEAKG2B", "LEAKG2B");
+}
+
+#[test]
+fn a_newline_inside_a_secret_key_is_ignored() {
+    assert_keyed_secret_redacted("pass\nword=LEAKG2C", "LEAKG2C");
+}
+
+#[test]
+fn an_escaped_quote_inside_a_quoted_value_does_not_end_it() {
+    assert_keyed_secret_redacted(r#"password="ab\"LEAKG2D""#, "LEAKG2D");
+}
+
+#[test]
+fn a_newline_inside_a_quoted_secret_value_does_not_end_it() {
+    assert_keyed_secret_redacted("password: \"ab\nLEAKG2E\"", "LEAKG2E");
+}
+
+#[test]
+fn a_fullwidth_colon_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password\u{ff1a}LEAKG2F", "LEAKG2F");
+}
+
+#[test]
+fn a_fullwidth_equals_sign_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password \u{ff1d} LEAKG2G", "LEAKG2G");
+}
+
+#[test]
+fn a_no_break_space_before_the_separator_is_ignored() {
+    assert_keyed_secret_redacted("password\u{a0}=LEAKG2H", "LEAKG2H");
+}
+
+#[test]
+fn a_literal_unicode_escape_in_a_secret_key_is_decoded() {
+    assert_keyed_secret_redacted("\\u0070assword=LEAKG2I", "LEAKG2I");
 }
 
 #[test]

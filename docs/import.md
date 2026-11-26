@@ -237,24 +237,22 @@ is redacted and the key is recorded as holding a credential:
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
-  the name and loses the value. The name is folded before it is matched: NFKC,
-  then the confusables skeleton, with format and zero-width characters, `_`,
-  `-`, `.` and spaces removed, so `pаssword=` (Cyrillic а), `ｐａｓｓｗｏｒｄ=`,
-  `pass_word:`, `p.a.s.s=` and `api key:` all name a secret. `bypass` and
-  `compass` do not;
+  the name and loses the value. The name is folded before it is matched:
+  NFKD with combining marks dropped, then the confusables skeleton, with
+  format and zero-width characters, every Unicode space (no-break space
+  included), newlines, `_`, `-`, `.` and literal `\uXXXX` escapes removed, so
+  `pаssword=` (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`,
+  `p.a.s.s=` and `api key:` all name a secret. Separators may be the
+  fullwidth `：` and `＝` forms. `bypass` and `compass` do not;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
   `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
-  may be wrapped in quotes and may have spaces, a tab or a newline before its
-  value. A value with no space after its `:` or `=` (`password:hunter2 more
-  words`) loses its token whatever follows it. After a space, newline or tab,
-  the token is lost when it holds a character other than a lowercase letter,
-  when it is 16 characters or more, or when it is followed by `,`, `;`, a
-  newline or a quote: `password: hunter2` and `db password: LEAK-HUNTER` keep
-  their word and lose the value. A quoted value (`"password": "two words"`,
-  `token = 'a b'`) loses everything between its quotes. A lowercase word
-  followed by more words is prose, so "a token: a gold coin on a table" is
-  left intact;
+  may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
+  space before its value. The rest of the line after its separator is
+  replaced, whatever its words, so `password: correct horse battery staple`
+  loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
+  `"ab\"c"`, or a value holding a newline) is replaced through its closing
+  unescaped quote; without one, the rest of the text is replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
@@ -264,8 +262,9 @@ is redacted and the key is recorded as holding a credential:
 - a `Cookie:` header keeps its word and loses its `name=value` pairs.
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
-`a red fox`, "my db password is hunter2" and "a token: a gold coin" stay as
-they are. Only structured shapes are redacted, never a word in a sentence.
+`a red fox`, and sentences with no secret word before a separator stay as they
+are. A secret word followed by a separator (`a token: a gold coin`) loses the
+rest of its line, because the importer cannot tell a secret from prose there.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
