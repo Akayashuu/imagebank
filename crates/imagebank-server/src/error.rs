@@ -1,6 +1,9 @@
 use std::fmt::Display;
 
 use axum::Json;
+use std::error::Error as StdError;
+use std::io::{self, ErrorKind};
+
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::http::{HeaderValue, StatusCode, header::RETRY_AFTER};
@@ -153,12 +156,12 @@ impl From<PathRejection> for ApiError {
     }
 }
 
-fn timed_out(error: &(dyn std::error::Error + 'static)) -> bool {
+fn timed_out(error: &(dyn StdError + 'static)) -> bool {
     let mut current = Some(error);
     while let Some(cause) = current {
         if cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(|io| io.kind() == std::io::ErrorKind::TimedOut)
+            .downcast_ref::<io::Error>()
+            .is_some_and(|source| source.kind() == ErrorKind::TimedOut)
         {
             return true;
         }

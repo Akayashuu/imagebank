@@ -98,7 +98,7 @@ pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
 
 pub(crate) fn paced(body: Body, budget: Duration) -> Body {
     let started = Instant::now();
-    let ends = started + budget;
+    let ends = started.checked_add(budget).unwrap_or(started);
     Body::from_stream(paced_chunks(body.into_data_stream(), started, ends))
 }
 
@@ -111,7 +111,7 @@ where
     S: Stream<Item = Result<Bytes, axum::Error>> + Unpin,
 {
     stream::unfold((chunks, 0_u64), move |(mut chunks, received)| async move {
-        let due = min(floor_due(started, received), ends);
+        let due = min(floor_due(started, received, ends), ends);
         match timeout_at(due.into(), chunks.next()).await {
             Ok(Some(Ok(chunk))) => {
                 let received = received.saturating_add(u64::try_from(chunk.len()).unwrap_or(u64::MAX));
@@ -124,9 +124,12 @@ where
     })
 }
 
-fn floor_due(started: Instant, received: u64) -> Instant {
+fn floor_due(started: Instant, received: u64, ends: Instant) -> Instant {
     let owed_millis = received.saturating_mul(1000) / BODY_FLOOR_BYTES_PER_SECOND;
-    started + BODY_GRACE + Duration::from_millis(owed_millis)
+    started
+        .checked_add(BODY_GRACE)
+        .and_then(|grace_over| grace_over.checked_add(Duration::from_millis(owed_millis)))
+        .unwrap_or(ends)
 }
 
 fn too_slow() -> axum::Error {
