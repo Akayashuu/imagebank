@@ -55,14 +55,12 @@ pub enum InvalidName {
         kind: NameKind,
     },
     /// The text holds more characters than the kind allows.
-    #[error("{kind} holds at most {max} characters, `{text}` is longer")]
+    #[error("{kind} holds at most {max} characters")]
     TooLong {
         /// The kind of name that was expected.
         kind: NameKind,
         /// The limit for that kind.
         max: usize,
-        /// The refused text.
-        text: String,
     },
     /// The text is not valid UTF-8, so it has no name at all.
     #[error("{kind} is not valid UTF-8")]
@@ -90,7 +88,6 @@ fn check(kind: NameKind, text: &str, allowed: impl Fn(usize, char) -> bool) -> R
         return Err(InvalidName::TooLong {
             kind,
             max: kind.max_chars(),
-            text: text.to_owned(),
         });
     }
     match text
@@ -347,6 +344,14 @@ text_conversions!(Slug, EntryName, Actor);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_name_is_refused_without_echoing_it() {
+        let text = "a".repeat(10_240);
+        let message = text.parse::<Slug>().unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+    }
 
     #[test]
     fn slugs_accept_dated_batch_names_and_refuse_spaces_and_capitals() {
