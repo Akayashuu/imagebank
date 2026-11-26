@@ -35,7 +35,7 @@ example `imagebank export <project> <collection> ./exported`.
 |---|---|
 | 0 | done |
 | 2 | the command line is wrong |
-| 65 | an input does not parse or breaks a rule (bad name, bad JSON, not an image, more than 256 tags or a note over 64 KiB in one change) |
+| 65 | an input does not parse or breaks a rule (bad name, bad JSON, not an image, more than 256 tags in one change, an entry that would hold more than 1024 tags, or a note over 64 KiB) |
 | 66 | a file or an entry does not exist |
 | 69 | the index stayed locked by another writer |
 | 73 | the name is already taken |

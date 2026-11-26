@@ -209,6 +209,14 @@ pub enum InvalidInput {
         /// The most one change may move.
         max: usize,
     },
+    /// A change that would leave an entry with more tags than one entry may hold.
+    #[error("an entry holds at most {max} tags, not {count}")]
+    TooManyTagsOnEntry {
+        /// The tags the entry would hold.
+        count: usize,
+        /// The most tags an entry may hold.
+        max: usize,
+    },
     /// A note longer than the bank stores.
     #[error("a note holds at most {max} bytes, not {bytes}")]
     NoteTooLong {

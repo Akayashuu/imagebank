@@ -2,7 +2,9 @@
 
 mod support;
 
-use imagebank_core::{AnnotationChange, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE};
+use imagebank_core::{
+    AnnotationChange, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Slug,
+};
 use support::{bank, new_entry, owner, png, slug};
 
 #[test]
@@ -97,4 +99,55 @@ fn an_upload_over_the_note_limit_is_refused() {
         error,
         BankError::Input(InvalidInput::NoteTooLong { .. })
     ));
+}
+
+#[test]
+fn a_change_that_takes_an_entry_over_its_tag_cap_is_refused() {
+    let (_directory, bank) = bank();
+    let added = bank.add(&png(8, 8, 14), &new_entry("gecko"), &owner()).unwrap();
+    for round in 0..MAX_TAGS_PER_ENTRY / MAX_TAGS_PER_CHANGE {
+        let change = AnnotationChange {
+            tags_add: (0..MAX_TAGS_PER_CHANGE)
+                .map(|index| slug(&format!("round-{round}-tag-{index}")))
+                .collect(),
+            ..AnnotationChange::default()
+        };
+        bank.annotate(added.id, &change, &owner()).unwrap();
+    }
+    let crossing = AnnotationChange {
+        tags_add: vec![slug("one-too-many")],
+        ..AnnotationChange::default()
+    };
+    let error = bank.annotate(added.id, &crossing, &owner()).unwrap_err();
+    assert!(matches!(
+        error,
+        BankError::Input(InvalidInput::TooManyTagsOnEntry { count, max })
+            if count == MAX_TAGS_PER_ENTRY + 1 && max == MAX_TAGS_PER_ENTRY
+    ));
+    assert_eq!(
+        bank.get(added.id).unwrap().annotation.tags.len(),
+        MAX_TAGS_PER_ENTRY
+    );
+}
+
+#[test]
+fn removing_one_tag_keeps_the_others_and_adds_land() {
+    let (_directory, bank) = bank();
+    let added = bank.add(&png(8, 8, 15), &new_entry("newt"), &owner()).unwrap();
+    let tags = |names: &[&str]| AnnotationChange {
+        tags_add: names.iter().map(|name| slug(name)).collect(),
+        ..AnnotationChange::default()
+    };
+    bank.annotate(added.id, &tags(&["alpha", "beta", "gamma"]), &owner())
+        .unwrap();
+    let removal = AnnotationChange {
+        tags_remove: vec![slug("beta")],
+        ..AnnotationChange::default()
+    };
+    bank.annotate(added.id, &removal, &owner()).unwrap();
+    let annotation = bank
+        .annotate(added.id, &tags(&["delta", "alpha"]), &owner())
+        .unwrap();
+    let names: Vec<&str> = annotation.tags.iter().map(Slug::as_str).collect();
+    assert_eq!(names, ["alpha", "delta", "gamma"]);
 }

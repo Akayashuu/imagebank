@@ -15,7 +15,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags or sends a note over 64 KiB, or the request has more than one `Host` header |
+| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags, would leave the entry with more than 1024 tags, or sends a note over 64 KiB, or the request has more than one `Host` header |
 | 403 | `forbidden_origin` | an `Origin` header that is not `http://localhost` |
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |

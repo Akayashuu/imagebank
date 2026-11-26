@@ -110,6 +110,9 @@ impl fmt::Display for Rating {
 /// The most tags one change adds and removes together.
 pub const MAX_TAGS_PER_CHANGE: usize = 256;
 
+/// The most tags one entry holds.
+pub const MAX_TAGS_PER_ENTRY: usize = 1024;
+
 /// The most bytes a note holds.
 pub const MAX_NOTE_BYTES: usize = 64 * 1024;
 
@@ -171,6 +174,16 @@ impl Annotation {
             tags: Vec::new(),
             updated_at: at,
         }
+    }
+
+    pub(crate) fn check_tag_total(&self) -> Result<(), InvalidInput> {
+        if self.tags.len() > MAX_TAGS_PER_ENTRY {
+            return Err(InvalidInput::TooManyTagsOnEntry {
+                count: self.tags.len(),
+                max: MAX_TAGS_PER_ENTRY,
+            });
+        }
+        Ok(())
     }
 
     pub(crate) fn apply(&mut self, change: &AnnotationChange, at: Timestamp) -> Vec<FieldChange> {

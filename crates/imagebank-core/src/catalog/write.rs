@@ -60,6 +60,7 @@ impl Catalog {
             let mut annotation = Annotation::fresh(at);
             let moved = annotation.apply(&entry.annotation, at);
             save_annotation(transaction, id, &annotation)?;
+            save_tag_changes(transaction, id, &moved)?;
             let added = FieldChange {
                 field: JournalField::Added,
                 before: None,
@@ -82,8 +83,10 @@ impl Catalog {
             let mut annotation = entry_in(transaction, id)?.annotation;
             let at = now();
             let moved = annotation.apply(change, at);
+            annotation.check_tag_total()?;
             if !moved.is_empty() {
                 save_annotation(transaction, id, &annotation)?;
+                save_tag_changes(transaction, id, &moved)?;
                 journal(transaction, id, actor, at, &moved)?;
             }
             Ok(annotation)
@@ -200,12 +203,30 @@ fn save_annotation(
             to_millis(annotation.updated_at)
         ],
     )?;
-    transaction.execute("DELETE FROM tag WHERE entry_id = ?", [id.get()])?;
-    for tag in &annotation.tags {
-        transaction.execute(
-            "INSERT INTO tag (entry_id, tag) VALUES (?, ?)",
-            params![id.get(), tag.as_str()],
-        )?;
+    Ok(())
+}
+
+fn save_tag_changes(
+    transaction: &Transaction<'_>,
+    id: EntryId,
+    moved: &[FieldChange],
+) -> Result<(), BankError> {
+    for change in moved
+        .iter()
+        .filter(|change| matches!(change.field, JournalField::Tag))
+    {
+        if let Some(removed) = &change.before {
+            transaction.execute(
+                "DELETE FROM tag WHERE entry_id = ? AND tag = ?",
+                params![id.get(), removed],
+            )?;
+        }
+        if let Some(added) = &change.after {
+            transaction.execute(
+                "INSERT INTO tag (entry_id, tag) VALUES (?, ?)",
+                params![id.get(), added],
+            )?;
+        }
     }
     Ok(())
 }
