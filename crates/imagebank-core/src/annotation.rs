@@ -147,7 +147,6 @@ pub struct AnnotationChange {
     pub tags_remove: Vec<Slug>,
 }
 
-/// One field an annotation change moved, as the journal records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FieldChange {
     pub(crate) field: JournalField,

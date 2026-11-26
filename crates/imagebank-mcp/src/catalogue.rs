@@ -1,3 +1,4 @@
+use imagebank_core::{DEFAULT_PAGE, MAX_PAGE};
 use serde_json::{Value, json};
 
 const STATUSES: [&str; 4] = ["unreviewed", "keep", "maybe", "reject"];
@@ -109,7 +110,7 @@ fn search_properties() -> Value {
         "generator": slug(),
         "seed": {"type": "integer"},
         "text": {"type": "string", "description": "in the name, prompt, negative or note, any case"},
-        "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
+        "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE, "default": DEFAULT_PAGE},
         "offset": {"type": "integer", "minimum": 0, "default": 0}
     })
 }

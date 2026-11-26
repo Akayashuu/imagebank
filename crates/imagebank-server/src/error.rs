@@ -10,7 +10,6 @@ use serde::Serialize;
 use thiserror::Error;
 use tokio::task::JoinError;
 
-/// Everything a route can answer instead of its result.
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
     #[error(transparent)]

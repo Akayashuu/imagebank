@@ -14,7 +14,6 @@ use crate::failure::Failure;
 
 const BLOCKING_SHUTDOWN_BOUND: Duration = Duration::from_secs(15);
 
-/// What stopped the server.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
     Interrupt,
@@ -30,7 +29,6 @@ impl fmt::Display for Stop {
     }
 }
 
-/// The two signals that stop the server, installed before it listens.
 struct Shutdown {
     interrupt: Signal,
     terminate: Signal,
