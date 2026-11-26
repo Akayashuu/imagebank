@@ -70,11 +70,6 @@ impl Manifest {
         })
     }
 
-    #[cfg(test)]
-    pub(super) fn location_bytes(&self) -> usize {
-        self.locations.key_bytes()
-    }
-
     fn root(&self) -> Option<&Map<String, Value>> {
         self.document.as_object()
     }
