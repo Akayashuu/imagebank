@@ -1,5 +1,5 @@
-use std::cmp::Reverse;
-use std::iter::{self, once};
+use std::cmp::{Ordering, Reverse};
+use std::iter;
 
 use serde_json::{Map, Value};
 
@@ -10,20 +10,22 @@ pub(super) const MAX_REFERENCE_SEPARATORS: usize = 32;
 #[derive(Debug, Default)]
 pub(super) struct Index {
     references: Vec<Box<str>>,
-    paths: Slots,
-    file_names: Slots,
-    folders: Slots,
-    names: Slots,
+    whole: Table,
+    folders: Table,
+    names: Table,
     too_deep: Vec<TooDeep>,
 }
 
-type Slots = Vec<Slot>;
+#[derive(Debug, Default)]
+struct Table {
+    entries: Vec<Entry>,
+    tree: Vec<Option<Best>>,
+    trimmed: bool,
+}
 
 #[derive(Debug, Clone, Copy)]
-struct Slot {
-    reference: usize,
-    start: usize,
-    end: usize,
+struct Entry {
+    reference: u32,
     best: Best,
 }
 
@@ -35,27 +37,26 @@ pub(super) struct TooDeep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Best {
-    length: usize,
-    job: Reverse<usize>,
+    length: u32,
+    job: Reverse<u32>,
 }
 
 impl Index {
     pub(super) fn build<'a>(jobs: impl Iterator<Item = (usize, &'a Map<String, Value>)>) -> Self {
-        let mut index = Self::default();
+        let mut index = Self {
+            folders: Table::trimmed(),
+            ..Self::default()
+        };
         for (position, job) in jobs {
+            let job_position = narrow(position);
             if let Some(name) = job.get("name").and_then(Value::as_str) {
                 let reference = index.intern(name);
-                let candidate = Best {
-                    length: name.len(),
-                    job: Reverse(position),
-                };
-                offer(
-                    &mut index.names,
-                    &index.references,
+                index.names.push(
                     reference,
-                    0,
-                    name.len(),
-                    candidate,
+                    Best {
+                        length: narrow(name.len()),
+                        job: Reverse(job_position),
+                    },
                 );
             }
             for reference in references(job) {
@@ -66,46 +67,19 @@ impl Index {
                 }
                 let id = index.intern(reference);
                 let candidate = Best {
-                    length: reference.len(),
-                    job: Reverse(position),
+                    length: narrow(reference.len()),
+                    job: Reverse(job_position),
                 };
-                for start in suffix_starts(reference) {
-                    offer(
-                        &mut index.paths,
-                        &index.references,
-                        id,
-                        start,
-                        reference.len(),
-                        candidate,
-                    );
-                }
-                offer(
-                    &mut index.file_names,
-                    &index.references,
-                    id,
-                    0,
-                    reference.len(),
-                    candidate,
-                );
+                index.whole.push(id, candidate);
                 let folder = reference.trim_end_matches('/');
                 if !ImageFormat::has_image_extension(reference) && !folder.is_empty() {
-                    for start in suffix_starts(folder) {
-                        offer(
-                            &mut index.folders,
-                            &index.references,
-                            id,
-                            start,
-                            folder.len(),
-                            candidate,
-                        );
-                    }
+                    index.folders.push(id, candidate);
                 }
             }
         }
-        settle(&mut index.names, &index.references);
-        settle(&mut index.paths, &index.references);
-        settle(&mut index.file_names, &index.references);
-        settle(&mut index.folders, &index.references);
+        index.whole.settle(&index.references);
+        index.folders.settle(&index.references);
+        index.names.settle(&index.references);
         index
     }
 
@@ -115,18 +89,23 @@ impl Index {
     }
 
     pub(super) fn best_reference(&self, relative_path: &str) -> Option<usize> {
-        let by_path = best_for(&self.paths, &self.references, relative_path);
+        let by_path = self.whole.boundary(&self.references, relative_path);
         let by_file_name = suffixes(relative_path)
-            .filter_map(|suffix| best_for(&self.file_names, &self.references, suffix))
+            .filter_map(|suffix| self.whole.exact(&self.references, suffix))
             .max();
         let by_folder = ancestors(relative_path)
-            .filter_map(|ancestor| best_for(&self.folders, &self.references, ancestor))
+            .filter_map(|ancestor| self.folders.boundary(&self.references, ancestor))
             .max();
-        by_path.or(by_file_name).or(by_folder).map(|best| best.job.0)
+        by_path
+            .or(by_file_name)
+            .or(by_folder)
+            .map(|best| wide(best.job.0))
     }
 
     pub(super) fn named(&self, stem: &str) -> Option<usize> {
-        best_for(&self.names, &self.references, stem).map(|best| best.job.0)
+        self.names
+            .exact(&self.references, stem)
+            .map(|best| wide(best.job.0))
     }
 
     pub(super) fn too_deep(&self) -> &[TooDeep] {
@@ -139,49 +118,123 @@ impl Index {
     }
 }
 
-fn offer(
-    slots: &mut Slots,
-    references: &[Box<str>],
-    reference: usize,
-    start: usize,
-    end: usize,
-    candidate: Best,
-) {
-    if references
-        .get(reference)
-        .and_then(|text| text.get(start..end))
-        .is_some()
-    {
-        slots.push(Slot {
-            reference,
-            start,
-            end,
-            best: candidate,
+impl Table {
+    fn trimmed() -> Self {
+        Self {
+            trimmed: true,
+            ..Self::default()
+        }
+    }
+
+    fn push(&mut self, reference: usize, best: Best) {
+        self.entries.push(Entry {
+            reference: narrow(reference),
+            best,
         });
+    }
+
+    fn settle(&mut self, references: &[Box<str>]) {
+        let trimmed = self.trimmed;
+        self.entries.sort_unstable_by(|left, right| {
+            key_of(references, trimmed, left)
+                .bytes()
+                .rev()
+                .cmp(key_of(references, trimmed, right).bytes().rev())
+        });
+        self.entries.dedup_by(|later, kept| {
+            let same_key = key_of(references, trimmed, later) == key_of(references, trimmed, kept);
+            if same_key {
+                kept.best = kept.best.max(later.best);
+            }
+            same_key
+        });
+        self.build_tree();
+    }
+
+    fn build_tree(&mut self) {
+        let size = self.entries.len();
+        self.tree = vec![None; size.saturating_mul(2)];
+        for (offset, entry) in self.entries.iter().enumerate() {
+            if let Some(leaf) = self.tree.get_mut(size.saturating_add(offset)) {
+                *leaf = Some(entry.best);
+            }
+        }
+        for node in (1..size).rev() {
+            let merged = self
+                .tree_at(node.saturating_mul(2))
+                .max(self.tree_at(node.saturating_mul(2).saturating_add(1)));
+            if let Some(slot) = self.tree.get_mut(node) {
+                *slot = merged;
+            }
+        }
+    }
+
+    fn tree_at(&self, node: usize) -> Option<Best> {
+        self.tree.get(node).copied().flatten()
+    }
+
+    fn exact(&self, references: &[Box<str>], key: &str) -> Option<Best> {
+        let trimmed = self.trimmed;
+        let position = self
+            .entries
+            .binary_search_by(|entry| {
+                key_of(references, trimmed, entry)
+                    .bytes()
+                    .rev()
+                    .cmp(key.bytes().rev())
+            })
+            .ok()?;
+        self.entries.get(position).map(|entry| entry.best)
+    }
+
+    fn boundary(&self, references: &[Box<str>], key: &str) -> Option<Best> {
+        let trimmed = self.trimmed;
+        let exact = self.exact(references, key);
+        let mut prefix: Vec<u8> = key.bytes().rev().collect();
+        prefix.push(b'/');
+        let reversed = |entry: &Entry| key_of(references, trimmed, entry).bytes().rev();
+        let low = self
+            .entries
+            .partition_point(|entry| reversed(entry).cmp(prefix.iter().copied()) == Ordering::Less);
+        let high = self.entries.partition_point(|entry| {
+            reversed(entry).cmp(prefix.iter().copied()) == Ordering::Less
+                || reversed(entry).take(prefix.len()).eq(prefix.iter().copied())
+        });
+        exact.max(self.range_best(low, high))
+    }
+
+    fn range_best(&self, low: usize, high: usize) -> Option<Best> {
+        let size = self.entries.len();
+        let mut left = low.saturating_add(size);
+        let mut right = high.saturating_add(size);
+        let mut best = None;
+        while left < right {
+            if left & 1 == 1 {
+                best = best.max(self.tree_at(left));
+                left = left.saturating_add(1);
+            }
+            if right & 1 == 1 {
+                right = right.saturating_sub(1);
+                best = best.max(self.tree_at(right));
+            }
+            left >>= 1;
+            right >>= 1;
+        }
+        best
     }
 }
 
-fn settle(slots: &mut Slots, references: &[Box<str>]) {
-    slots.sort_unstable_by(|left, right| slot_text(references, left).cmp(&slot_text(references, right)));
-    slots.dedup_by(|later, kept| {
-        let same_text = slot_text(references, later) == slot_text(references, kept);
-        if same_text {
-            kept.best = kept.best.max(later.best);
-        }
-        same_text
-    });
+fn key_of<'a>(references: &'a [Box<str>], trimmed: bool, entry: &Entry) -> &'a str {
+    let text = references.get(wide(entry.reference)).map_or("", |text| &**text);
+    if trimmed { text.trim_end_matches('/') } else { text }
 }
 
-fn best_for(slots: &Slots, references: &[Box<str>], key: &str) -> Option<Best> {
-    slots
-        .binary_search_by(|slot| slot_text(references, slot).cmp(&Some(key)))
-        .ok()
-        .and_then(|position| slots.get(position))
-        .map(|slot| slot.best)
+fn narrow(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-fn slot_text<'a>(references: &'a [Box<str>], slot: &Slot) -> Option<&'a str> {
-    references.get(slot.reference)?.get(slot.start..slot.end)
+fn wide(value: u32) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
 }
 
 fn references(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
@@ -198,12 +251,12 @@ fn direct_strings(value: &Value) -> Vec<&str> {
     }
 }
 
-fn suffix_starts(text: &str) -> impl Iterator<Item = usize> + '_ {
-    once(0).chain(text.match_indices('/').map(|(index, _)| index.saturating_add(1)))
+fn suffixes(text: &str) -> impl Iterator<Item = &str> {
+    once_start(text).filter_map(move |start| text.get(start..))
 }
 
-fn suffixes(text: &str) -> impl Iterator<Item = &str> {
-    suffix_starts(text).filter_map(move |start| text.get(start..))
+fn once_start(text: &str) -> impl Iterator<Item = usize> + '_ {
+    iter::once(0).chain(text.match_indices('/').map(|(index, _)| index.saturating_add(1)))
 }
 
 fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
@@ -213,4 +266,15 @@ fn ancestors(relative_path: &str) -> impl Iterator<Item = &str> {
         next = current.rsplit_once('/').map(|(parent, _)| parent);
         Some(current)
     })
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::{Best, Entry};
+
+    #[test]
+    fn an_index_entry_is_twelve_bytes() {
+        assert_eq!(size_of::<Entry>(), 12);
+        assert_eq!(size_of::<Best>(), 8);
+    }
 }
