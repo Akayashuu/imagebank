@@ -54,14 +54,15 @@ until the write finishes, so bodies waiting for a write slot count against the
 budget too, and a write whose body no longer fits answers the same 503.
 
 The budget bounds the bytes charged, not the memory the process holds. Measured
-on a release build on Linux (glibc), 256 connections each sending a 0.8 MiB image
-at once (204.8 MiB sent) peaked at 240 to 254 MiB resident (VmHWM), against 324
-to 331 MiB before the body was copied once into an exact-size buffer. Repeated
-bursts on the default allocator did not return memory: after four bursts the
-server reached 603 MiB peak and 491 MiB resident. With `MALLOC_ARENA_MAX=1` the
-same four bursts peaked at 278 MiB and stayed near 143 MiB resident. Resident
-memory is therefore not bounded by the 128 MiB budget; this growth across bursts
-is open, and no bound beyond these measurements is claimed.
+on a release build on Linux (glibc), one burst of 256 connections each sending a
+0.8 MiB image at once (204.8 MiB sent) peaked at 240 to 254 MiB resident (VmHWM),
+against 324 to 331 MiB before the body was copied once into an exact-size buffer.
+Across 20 consecutive bursts of that workload (valid PNG, unique names each time),
+VmRSS rose from 84 MiB after the first burst to a plateau of about 228 to 238 MiB
+from burst 14 onwards, and the peak stayed near 292 MiB. The rise before the
+plateau is not explained. glibc arena retention is the likely cause, which is not
+verified. Resident memory is therefore not bounded by the 128 MiB budget, and no
+bound beyond these measurements is claimed.
 
 A request body must average at least 16 KiB per second (the minimum rate) after
 a 5 second grace period. A body that falls below that rate is cut off, and the
