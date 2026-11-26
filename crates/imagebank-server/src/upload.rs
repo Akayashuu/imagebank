@@ -38,16 +38,28 @@ async fn next_part(multipart: &mut Multipart) -> Result<Option<Field<'_>>, ApiEr
 }
 
 async fn part_bytes(mut field: Field<'_>) -> Result<Bytes, ApiError> {
-    let mut received = Vec::new();
+    let mut chunks = Vec::new();
+    let mut total = 0_usize;
     loop {
         match timeout(PROGRESS_WAIT, field.chunk()).await {
             Ok(chunk) => match chunk? {
-                Some(chunk) => received.extend_from_slice(&chunk),
-                None => return Ok(Bytes::from(received)),
+                Some(chunk) => {
+                    total = total.saturating_add(chunk.len());
+                    chunks.push(chunk);
+                }
+                None => return Ok(join_exact(&chunks, total)),
             },
             Err(_elapsed) => return Err(ApiError::Stalled),
         }
     }
+}
+
+fn join_exact(chunks: &[Bytes], total: usize) -> Bytes {
+    let mut joined = Vec::with_capacity(total);
+    for chunk in chunks {
+        joined.extend_from_slice(chunk);
+    }
+    Bytes::from(joined)
 }
 
 pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiError> {
