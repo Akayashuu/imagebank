@@ -275,6 +275,13 @@ impl Bank {
             generation,
             annotation: AnnotationChange::default(),
         };
+        if let Err(refused) = entry.scrubbed().0.check_text_limits() {
+            report.failures.push(ImportFailure {
+                path,
+                reason: refused.to_string(),
+            });
+            return Ok(());
+        }
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
             match Self::check_image_file(&path) {
