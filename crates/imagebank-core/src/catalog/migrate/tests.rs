@@ -20,7 +20,7 @@ fn schema() -> Connection {
 fn a_bank_at_version_one_rebuilds_the_entry_table_once() {
     assert!(matches!(
         steps_run(1).as_slice(),
-        [Step::Sql(_), Step::NameSkeletons, Step::Sql(_)]
+        [Step::Sql(_), Step::NameSkeletons, Step::Sql(_), Step::Sql(_)]
     ));
 }
 
@@ -28,7 +28,7 @@ fn a_bank_at_version_one_rebuilds_the_entry_table_once() {
 fn a_bank_keyed_by_the_previous_rule_only_rekeys() {
     assert!(matches!(
         steps_run(3).as_slice(),
-        [Step::RekeyNameSkeletons, Step::Sql(_)]
+        [Step::RekeyNameSkeletons, Step::Sql(_), Step::Sql(_)]
     ));
 }
 

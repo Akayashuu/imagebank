@@ -248,7 +248,8 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
         .unwrap();
     connection
         .execute_batch(
-            "ALTER TABLE entry DROP COLUMN name_casefold;
+            "DROP INDEX annotation_status;
+             ALTER TABLE entry DROP COLUMN name_casefold;
              ALTER TABLE generation DROP COLUMN prompt_casefold;
              ALTER TABLE generation DROP COLUMN negative_casefold;
              ALTER TABLE annotation DROP COLUMN note_casefold;",
@@ -271,9 +272,8 @@ fn both_uniqueness_lookups_are_index_searches() {
     assert!(plan_of(&connection, CLASHING_SKELETON).contains("(collection_id=? AND name_skeleton=?)"));
 }
 
-#[test]
-fn a_status_search_reads_its_entries_in_order_without_sorting() {
-    let (_directory, catalog) = catalog();
+fn statuses_catalog() -> (TempDir, Catalog) {
+    let (directory, catalog) = catalog();
     catalog
         .write(IndexAction::Add, |transaction| {
             Ok(transaction.execute_batch(
@@ -296,6 +296,27 @@ fn a_status_search_reads_its_entries_in_order_without_sorting() {
             )?)
         })
         .unwrap();
+    (directory, catalog)
+}
+
+#[test]
+fn a_common_status_search_reads_its_entries_in_order_without_sorting() {
+    let (_directory, catalog) = statuses_catalog();
+    let query = SearchQuery {
+        statuses: vec!["keep".parse().unwrap()],
+        ..SearchQuery::default()
+    };
+    let plan = catalog
+        .read(IndexAction::Search, |connection| {
+            super::read::search_plan(connection, &query)
+        })
+        .unwrap();
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+}
+
+#[test]
+fn a_rare_status_search_starts_from_its_annotations() {
+    let (_directory, catalog) = statuses_catalog();
     let query = SearchQuery {
         statuses: vec!["reject".parse().unwrap()],
         ..SearchQuery::default()
@@ -305,7 +326,8 @@ fn a_status_search_reads_its_entries_in_order_without_sorting() {
             super::read::search_plan(connection, &query)
         })
         .unwrap();
-    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    let first = plan.lines().next().unwrap_or_default();
+    assert!(first.contains("annotation"), "{plan}");
 }
 
 #[test]

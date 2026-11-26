@@ -8,6 +8,7 @@ use crate::error::BankError;
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 const LISTING_INDEXES: &str = include_str!("../../migrations/0002_listing_indexes.sql");
 const SEARCH_COLUMNS: &str = include_str!("../../migrations/0003_search_columns.sql");
+const ANNOTATION_STATUS: &str = include_str!("../../migrations/0004_annotation_status.sql");
 const LEGACY_KEY_SEPARATOR: char = '\u{0}';
 const TEMPORARY_KEY_PREFIX: char = '\u{1}';
 const KEYED_BEFORE_THE_FINAL_RULE: i64 = 3;
@@ -47,12 +48,13 @@ enum Step {
     RekeyNameSkeletons,
 }
 
-static STEPS: [Step; 5] = [
+static STEPS: [Step; 6] = [
     Step::Sql(INIT),
     Step::Sql(LISTING_INDEXES),
     Step::NameSkeletons,
     Step::RekeyNameSkeletons,
     Step::Sql(SEARCH_COLUMNS),
+    Step::Sql(ANNOTATION_STATUS),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
