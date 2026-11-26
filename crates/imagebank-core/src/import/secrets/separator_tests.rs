@@ -1,5 +1,5 @@
-use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
+use icu_properties::{CodePointMapData, CodePointSetData};
 use serde_json::{Map, json};
 
 use super::{Findings, strip_object};
@@ -14,12 +14,16 @@ fn scrubbed(text: &str) -> String {
     object["description"].as_str().unwrap_or_default().to_owned()
 }
 
-fn code_points_of_category(category: GeneralCategory) -> Vec<char> {
-    let categories = CodePointMapData::<GeneralCategory>::new();
+fn code_points_where(predicate: impl Fn(char) -> bool) -> Vec<char> {
     (0..=0x0010_FFFF_u32)
         .filter_map(char::from_u32)
-        .filter(|character| categories.get(*character) == category)
+        .filter(|character| predicate(*character))
         .collect()
+}
+
+fn code_points_of_category(category: GeneralCategory) -> Vec<char> {
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    code_points_where(|character| categories.get(character) == category)
 }
 
 #[test]
@@ -59,5 +63,22 @@ fn the_colon_and_equals_look_alikes_with_an_alphabetic_name_separate_a_secret_ke
             "U+{:04X} leaks as a key tail: {text:?}",
             u32::from(look_alike)
         );
+    }
+}
+
+#[test]
+fn every_default_ignorable_code_point_inside_a_secret_key_is_ignored() {
+    let default_ignorables = CodePointSetData::new::<DefaultIgnorableCodePoint>();
+    for filler in code_points_where(|character| default_ignorables.contains(character)) {
+        for text in [
+            format!("pa{filler}ss{filler}word: {MARKER}"),
+            format!("password{filler}: {MARKER}"),
+        ] {
+            assert!(
+                !scrubbed(&text).contains(MARKER),
+                "U+{:04X} leaks inside a key: {text:?}",
+                u32::from(filler)
+            );
+        }
     }
 }
