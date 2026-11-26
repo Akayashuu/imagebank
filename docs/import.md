@@ -85,6 +85,11 @@ separator (`_`, `-`, spaces, camelCase boundaries) is removed, so
 `clientSecret`, `client-secret`, `CLIENT_SECRET` and `clientsecret` are the
 same key, and so are `dbPassword` and `dbpassword`.
 
+A digit does not hide a secret word. A key is also checked without its digits
+and with the common leet digits read as letters (`0` as `o`, `1` as `i` or
+`l`, `3` as `e`, `4` as `a`, `5` as `s`, `7` as `t`), so `api2key`, `tok3n`,
+`p4ssword` and `pa55word` are dropped like `apikey`, `token` and `password`.
+
 A folded key is dropped, at any depth, with its value, whatever the value is,
 when it is one of the exact names `secret`, `token`, `password`, `passwd`,
 `apikey`, `privatekey`, `accesskey`, `secretkey`, `clientsecret`,
