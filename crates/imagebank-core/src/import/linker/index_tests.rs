@@ -375,6 +375,6 @@ fn an_object_past_the_depth_cap_is_reported_with_its_pointer_and_not_linked() {
     assert!(manifest.job_for("deep.png").unwrap().is_none());
     let reasons = manifest.unlinkable();
     assert_eq!(reasons.len(), 1);
-    assert!(reasons[0].contains(&"/#0".repeat(17)));
+    assert!(reasons[0].contains(&"/?".repeat(17)));
     assert!(reasons[0].contains("nested deeper than 16 levels"));
 }

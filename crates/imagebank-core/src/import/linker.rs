@@ -282,7 +282,7 @@ mod tests {
         assert_eq!(reasons.len(), 1);
         assert!(reasons[0].contains("is nested deeper than 16 levels"));
         assert!(!reasons[0].contains("SECRET"), "{}", reasons[0]);
-        assert!(reasons[0].contains(&"/#0".repeat(17)), "{}", reasons[0]);
+        assert!(reasons[0].contains(&"/?".repeat(17)), "{}", reasons[0]);
     }
 
     #[test]

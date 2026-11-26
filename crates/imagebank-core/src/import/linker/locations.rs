@@ -7,7 +7,7 @@ pub(super) const MAX_JOB_DEPTH: usize = 16;
 
 #[derive(Debug)]
 pub(super) enum Step {
-    Key { key: String, position: usize },
+    Key(String),
     Position(usize),
 }
 
@@ -28,16 +28,8 @@ impl Locations {
     pub(super) fn collect(document: &Value) -> Self {
         let mut locations = Self::default();
         if let Value::Object(root) = document {
-            for (position, (key, value)) in root.iter().enumerate() {
-                locations.visit(
-                    value,
-                    None,
-                    Step::Key {
-                        key: key.clone(),
-                        position,
-                    },
-                    1,
-                );
+            for (key, value) in root {
+                locations.visit(value, None, Step::Key(key.clone()), 1);
             }
         }
         locations
@@ -54,12 +46,13 @@ impl Locations {
             Value::Object(object) => {
                 let node = self.push(parent, step);
                 self.jobs.push(node);
-                for (position, (key, nested)) in object.iter().enumerate() {
-                    let key_step = Step::Key {
-                        key: key.clone(),
-                        position,
-                    };
-                    self.visit(nested, Some(node), key_step, level.saturating_add(1));
+                for (key, nested) in object {
+                    self.visit(
+                        nested,
+                        Some(node),
+                        Step::Key(key.clone()),
+                        level.saturating_add(1),
+                    );
                 }
             }
             Value::Array(items) => {
@@ -97,8 +90,8 @@ impl Locations {
         self.chain(node)
             .into_iter()
             .map(|step| match step {
-                Step::Key { key, .. } if is_allowed_key(key) => format!("/{}", escape_key(key)),
-                Step::Key { position, .. } => format!("/#{position}"),
+                Step::Key(key) if is_allowed_key(key) => format!("/{}", escape_key(key)),
+                Step::Key(_) => "/?".to_owned(),
                 Step::Position(position) => format!("/{position}"),
             })
             .collect()
@@ -108,7 +101,7 @@ impl Locations {
         self.chain(node)
             .into_iter()
             .try_fold(document, |value, step| match (value, step) {
-                (Value::Object(object), Step::Key { key, .. }) => object.get(key),
+                (Value::Object(object), Step::Key(key)) => object.get(key),
                 (Value::Array(items), Step::Position(position)) => items.get(*position),
                 _ => None,
             })
