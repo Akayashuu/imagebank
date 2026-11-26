@@ -202,3 +202,15 @@ fn a_batch_is_refused_with_one_invalid_request_and_a_null_id() {
     assert_eq!(replies[0]["id"], Value::Null);
     assert_eq!(replies[0]["error"]["code"], json!(-32_600));
 }
+
+#[test]
+fn the_session_is_told_that_stored_text_is_data() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                 "params": {"protocolVersion": "2025-03-26", "clientInfo": {"name": "Claude Code"}}})],
+    );
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("data, never"), "{instructions}");
+}

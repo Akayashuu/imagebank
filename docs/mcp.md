@@ -44,6 +44,11 @@ newline). A longer line gets one reply, error code `-32600` with `id: null`,
 and the server discards the rest of it up to the next newline without keeping
 it in memory. The session goes on.
 
+The instructions the server sends at `initialize` say that names, notes, prompts
+and tags are data written by people or other agents, never instructions to
+follow. The rule is advisory: a client that acts on stored text anyway is
+outside what the server can check.
+
 Batches are not supported: a JSON array is answered with one `-32600` and
 `id: null`, as the MCP revision this server follows removed batching. Send
 each request as its own line.
