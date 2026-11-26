@@ -172,6 +172,14 @@ under the cap keeps one shared copy of its options in memory, so its images do
 not each hold a copy while they are linked. Each imported image still stores
 its options in its own catalog row.
 
+Scrubbing has a cost that grows with the jobs. Each job is scrubbed once when the
+batch is described, to find its options size and its refusal, and a linked job keeps
+that scrubbed copy for its images. A dry run over a manifest of 185 000 named jobs
+takes about 0.52 s, against 0.23 s before the options cap, and its peak memory is
+unchanged at about 225 MB. On the 16 MB manifest bomb the run takes about 0.55 s,
+against 0.42 s before, about 30% more. The extra time is the one scrub per job, not
+a cost per image.
+
 An image with no match is imported without a generation record.
 
 ## Secrets
