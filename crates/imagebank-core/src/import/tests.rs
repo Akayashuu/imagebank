@@ -183,3 +183,24 @@ fn an_oversize_manifest_is_reported_by_its_path_relative_to_the_import_root() {
             .contains(&*directory.path().to_string_lossy())
     );
 }
+
+#[test]
+fn a_flood_of_refused_files_lists_the_first_1000_and_counts_the_rest() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("import");
+    let batch = root.join("batch");
+    fs::create_dir_all(&batch).unwrap();
+    for index in 0..1100 {
+        fs::write(batch.join(format!("bad{index}.png")), b"not an image").unwrap();
+    }
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1000);
+    assert_eq!(report.failures_omitted, 100);
+}

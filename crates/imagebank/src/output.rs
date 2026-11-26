@@ -177,8 +177,14 @@ impl Printable for ImportReport {
                 Visible(&failure.reason)
             )?;
         }
+        if self.failures_omitted > 0 {
+            writeln!(sink, "refused\t{} more not listed", self.failures_omitted)?;
+        }
         for cleanup in &self.cleanup_failures {
             writeln!(sink, "cleanup\tleftover blobs kept for gc\t{}", Visible(cleanup))?;
+        }
+        if self.cleanup_failures_omitted > 0 {
+            writeln!(sink, "cleanup\t{} more not listed", self.cleanup_failures_omitted)?;
         }
         for dropped in &self.dropped_keys {
             writeln!(
@@ -187,6 +193,13 @@ impl Printable for ImportReport {
                 Visible(&dropped.path.display().to_string()),
                 dropped.dropped,
                 dropped.redacted
+            )?;
+        }
+        if self.dropped_keys_omitted > 0 {
+            writeln!(
+                sink,
+                "dropped keys\t{} more not listed",
+                self.dropped_keys_omitted
             )?;
         }
         Ok(())
@@ -253,6 +266,25 @@ mod tests {
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
             "0 collections, added 0 images (0 linked to their job), skipped 0\ndropped keys\tpets\\u{1b}[2J/manifest.json\t1\tredacted values\t0\n"
+        );
+    }
+
+    #[test]
+    fn a_capped_list_says_how_many_entries_it_left_out() {
+        let mut output = Output {
+            sink: Vec::new(),
+            json: false,
+        };
+        let report = ImportReport {
+            failures_omitted: 3,
+            cleanup_failures_omitted: 2,
+            dropped_keys_omitted: 1,
+            ..ImportReport::default()
+        };
+        output.show(&report).unwrap();
+        assert_eq!(
+            String::from_utf8(output.sink).unwrap(),
+            "0 collections, added 0 images (0 linked to their job), skipped 0\nrefused\t3 more not listed\ncleanup\t2 more not listed\ndropped keys\t1 more not listed\n"
         );
     }
 
