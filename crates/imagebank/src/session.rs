@@ -146,6 +146,7 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         text: args.text,
         limit: args.limit,
         offset: args.offset,
+        after: None,
     }
 }
 

@@ -228,6 +228,7 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         text: args.text,
         limit: args.limit.unwrap_or(DEFAULT_PAGE).min(MAX_PAGE),
         offset: args.offset.unwrap_or_default(),
+        after: None,
     }
 }
 

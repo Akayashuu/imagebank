@@ -5,7 +5,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::annotation::{Rating, Status};
-use crate::entry::Entry;
+use crate::entry::{Entry, EntryId};
 use crate::name::{Actor, Slug};
 
 /// The largest page a search returns.
@@ -36,6 +36,8 @@ pub struct SearchQuery {
     pub limit: u32,
     /// Skip this many entries first.
     pub offset: u32,
+    /// Continue after the entry this cursor marks, the [`SearchPage::next`] of the previous page.
+    pub after: Option<Cursor>,
 }
 
 impl Default for SearchQuery {
@@ -51,8 +53,18 @@ impl Default for SearchQuery {
             text: None,
             limit: DEFAULT_PAGE,
             offset: 0,
+            after: None,
         }
     }
+}
+
+/// The position of an entry in a search, to continue the search after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Cursor {
+    /// When the entry was created.
+    pub created_at: Timestamp,
+    /// The entry.
+    pub id: EntryId,
 }
 
 /// One page of a search, newest first.
@@ -62,6 +74,8 @@ pub struct SearchPage {
     pub entries: Vec<Entry>,
     /// How many entries match in all pages.
     pub total: u64,
+    /// Where the next page starts, when this page is full; pass it as [`SearchQuery::after`].
+    pub next: Option<Cursor>,
 }
 
 /// A project with its counts.

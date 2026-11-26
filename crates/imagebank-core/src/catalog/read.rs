@@ -4,12 +4,14 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
-use super::{Catalog, from_millis, id_of};
+use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
 use crate::error::{BankError, Missing};
 use crate::image::{ImageFormat, ImageHash};
-use crate::listing::{CollectionSummary, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery};
+use crate::listing::{
+    CollectionSummary, Cursor, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery,
+};
 use crate::name::Slug;
 
 impl Catalog {
@@ -23,14 +25,17 @@ impl Catalog {
             let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", filter.clause());
             let total: i64 =
                 connection.query_row(&count_sql, params_from_iter(&filter.values), |row| row.get(0))?;
-            let page_sql = format!("{} LIMIT ? OFFSET ?", filter.ordered_entries_sql());
-            let mut values = filter.values;
+            let page = filter.clone().after(query.after);
+            let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
+            let mut values = page.values;
             values.push(SqlValue::Integer(i64::from(query.limit)));
             values.push(SqlValue::Integer(i64::from(query.offset)));
             let entries = read_entries(connection, &page_sql, &values)?;
+            let next = next_cursor(&entries, query.limit);
             Ok(SearchPage {
                 entries,
                 total: u64::try_from(total).map_err(BankError::corrupt)?,
+                next,
             })
         })
     }
@@ -240,6 +245,7 @@ fn count(value: i64) -> Result<u64, BankError> {
     u64::try_from(value).map_err(BankError::corrupt)
 }
 
+#[derive(Clone)]
 struct Filter {
     conditions: Vec<String>,
     values: Vec<SqlValue>,
@@ -295,6 +301,19 @@ impl Filter {
         )
     }
 
+    fn after(mut self, cursor: Option<Cursor>) -> Self {
+        if let Some(cursor) = cursor {
+            self.add(
+                "(e.created_at, e.id) < (?, ?)",
+                [
+                    SqlValue::Integer(to_millis(cursor.created_at)),
+                    SqlValue::Integer(cursor.id.get()),
+                ],
+            );
+        }
+        self
+    }
+
     fn add(&mut self, condition: impl Into<String>, values: impl IntoIterator<Item = SqlValue>) {
         self.conditions.push(condition.into());
         self.values.extend(values);
@@ -307,6 +326,14 @@ impl Filter {
             format!("WHERE {}", self.conditions.join(" AND "))
         }
     }
+}
+
+fn next_cursor(entries: &[Entry], limit: u32) -> Option<Cursor> {
+    let full = usize::try_from(limit).is_ok_and(|limit| entries.len() >= limit);
+    entries.last().filter(|_| full).map(|last| Cursor {
+        created_at: last.created_at,
+        id: last.id,
+    })
 }
 
 fn read_entries(connection: &Connection, sql: &str, values: &[SqlValue]) -> Result<Vec<Entry>, BankError> {
