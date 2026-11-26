@@ -22,7 +22,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
-| 408 | (no JSON body) | a read took longer than 60 s, or an upload did not arrive within 60 s; nothing is stored |
+| 408 | `stalled`, or no JSON body | a body fell below 16 KiB per second after its 5 second grace (`stalled`), or a request ran past its 60 second limit (no JSON body); nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
@@ -53,11 +53,14 @@ reserved from `Content-Length`. A body whose next bytes do not fit answers
 until the write finishes, so bodies waiting for a write slot count against the
 budget too, and a write whose body no longer fits answers the same 503.
 
-A request body must average at least 16 KiB per second after a 5 second grace
-period. A body that falls below that rate is cut off, and the request answers 408
-where the server can still reply. Every
-request has a 60 second budget, the write slot wait included; a request that
-runs past it answers 408 without a JSON body. An upload that does not arrive
+A request body must average at least 16 KiB per second (the minimum rate) after
+a 5 second grace period. A body that falls below that rate is cut off, and the
+request answers 408 with a `stalled` JSON body where the server can still reply.
+Every request has a 60 second limit, the write slot wait included, and a request
+that runs past it answers 408 without a JSON body. The 60 second limit is the
+binding bound for a large body: the largest accepted body, 40 MiB, must arrive at
+an average of about 700 KiB per second to finish inside it, well above the
+minimum rate. An upload that does not arrive
 in time answers 408 the same way, before its write starts, so nothing is
 stored. An upload that reaches the bank is always answered with its real
 outcome: a write that waits behind `imagebank gc` answers 503 `busy` after 10
