@@ -110,8 +110,15 @@ fn is_owner(peer: u32, owner: u32) -> bool {
     peer == owner
 }
 
+fn directory_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(directory) if !directory.as_os_str().is_empty() => directory,
+        _ => Path::new("."),
+    }
+}
+
 fn check_directory(path: &Path, owner: u32) -> Result<(), ServeError> {
-    let directory = path.parent().unwrap_or_else(|| Path::new("."));
+    let directory = directory_of(path);
     let metadata = fs::metadata(directory).map_err(|source| ServeError::Directory {
         path: directory.to_owned(),
         source,
@@ -172,5 +179,11 @@ mod tests {
         assert!(is_owner(1000, 1000));
         assert!(!is_owner(1001, 1000));
         assert!(!is_owner(0, 1000));
+    }
+
+    #[test]
+    fn a_bare_file_name_is_checked_in_the_current_directory() {
+        let error = check_directory(Path::new("imagebank.sock"), u32::MAX).unwrap_err();
+        assert!(matches!(error, ServeError::OpenDirectory { path } if path == Path::new(".")));
     }
 }
