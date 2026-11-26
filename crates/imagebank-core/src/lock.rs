@@ -1,6 +1,6 @@
 use std::fs::{self, TryLockError};
 use std::io;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -88,6 +88,10 @@ impl LockAnchor {
         } else {
             Err(refused(&self.path, Refusal::Replaced))
         }
+    }
+
+    pub(crate) fn directory(&self) -> BorrowedFd<'_> {
+        self.root.as_fd()
     }
 
     fn is(&self, device: u64, inode: u64) -> bool {

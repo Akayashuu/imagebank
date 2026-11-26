@@ -26,7 +26,7 @@ pub(crate) struct ChunkOutcome {
 }
 
 const INDEX_FILE: &str = "imagebank.db";
-const BLOB_DIR: &str = "blobs";
+pub(crate) const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
 const GARBAGE_BATCH_FILES: usize = 256;
@@ -397,7 +397,9 @@ impl Bank {
     /// made before the error stay made.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
         let referenced = self.catalog.image_hashes()?;
-        let found = self.blobs.find_garbage(&referenced, GARBAGE_MIN_AGE)?;
+        let found = self
+            .blobs
+            .find_garbage(&referenced, GARBAGE_MIN_AGE, self.anchor.directory())?;
         let mut report = GcReport::default();
         let mut pending = found.as_slice();
         loop {

@@ -234,7 +234,10 @@ fn directories_to_sync(root: &Path, shards: &BTreeSet<String>, created_shard: bo
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
+    use std::os::fd::{AsFd, OwnedFd};
     use std::time::Duration;
+
+    use rustix::fs::{Mode, OFlags, open};
 
     use super::*;
     use crate::image::fixture;
@@ -273,13 +276,23 @@ mod tests {
         assert!(!store.path(&dropped_info.hash, dropped_info.format).exists());
     }
 
+    fn held_directory(path: &Path) -> OwnedFd {
+        open(
+            path,
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY,
+            Mode::empty(),
+        )
+        .unwrap()
+    }
+
     fn sweep(
         store: &BlobStore,
         referenced: &HashSet<String>,
         min_age: Duration,
     ) -> Result<GcReport, BankError> {
         let mut report = GcReport::default();
-        for garbage in store.find_garbage(referenced, min_age)? {
+        let data = held_directory(store.root.parent().unwrap());
+        for garbage in store.find_garbage(referenced, min_age, data.as_fd())? {
             garbage.remove(&mut report)?;
         }
         Ok(report)

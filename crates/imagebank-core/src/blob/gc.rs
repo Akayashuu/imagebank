@@ -1,14 +1,15 @@
 use std::collections::HashSet;
 use std::io;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, open, openat, statat, unlinkat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, openat, statat, unlinkat};
 use rustix::io::Errno;
 
 use super::{BlobStore, GcReport, TEMP_PREFIX};
+use crate::bank::BLOB_DIR;
 use crate::error::{BankError, FileAction};
 use crate::private_file::{ensure_owned, errno_error};
 
@@ -62,9 +63,10 @@ impl BlobStore {
         &self,
         referenced: &HashSet<String>,
         min_age: Duration,
+        data: BorrowedFd<'_>,
     ) -> Result<Vec<Garbage>, BankError> {
         let mut found = Vec::new();
-        let Some(blobs) = open_root(&self.root)? else {
+        let Some(blobs) = open_root(data, &self.root)? else {
             return Ok(found);
         };
         for shard in names(&blobs, &self.root)? {
@@ -96,8 +98,8 @@ fn directory_flags() -> OFlags {
     OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY
 }
 
-fn open_root(root: &Path) -> Result<Option<OwnedFd>, BankError> {
-    match open(root, directory_flags(), Mode::empty()) {
+fn open_root(data: BorrowedFd<'_>, root: &Path) -> Result<Option<OwnedFd>, BankError> {
+    match openat(data, BLOB_DIR, directory_flags(), Mode::empty()) {
         Ok(fd) => ensure_owned_fd(root, &fd).map(|()| Some(fd)),
         Err(Errno::NOENT) => Ok(None),
         Err(errno) => Err(errno_error(root, errno)),
@@ -188,7 +190,15 @@ mod tests {
 
     use std::path::Path;
 
+    use std::os::fd::{AsFd, OwnedFd};
+
+    use rustix::fs::{Mode, open};
+
     use super::super::{BlobStore, GcReport};
+
+    fn held_directory(path: &Path) -> OwnedFd {
+        open(path, super::directory_flags(), Mode::empty()).unwrap()
+    }
 
     fn swap_shard_for_link_to_outside(shard: &Path) {
         let Some(directory) = shard.parent().and_then(Path::parent) else {
@@ -212,9 +222,29 @@ mod tests {
         let mut store = BlobStore::new(blobs);
         store.after_shard_open = Some(swap_shard_for_link_to_outside);
         let mut report = GcReport::default();
-        for garbage in store.find_garbage(&HashSet::new(), Duration::ZERO).unwrap() {
+        let held = held_directory(directory.path());
+        for garbage in store
+            .find_garbage(&HashSet::new(), Duration::ZERO, held.as_fd())
+            .unwrap()
+        {
             garbage.remove(&mut report).unwrap();
         }
         assert_eq!(fs::read(outside.join("abcdef.png")).unwrap(), b"outside");
+    }
+
+    #[test]
+    fn the_blobs_root_is_opened_from_the_held_data_directory() {
+        let directory = TempDir::new().unwrap();
+        let data = directory.path().join("data");
+        fs::create_dir_all(data.join("blobs").join("ab")).unwrap();
+        fs::write(data.join("blobs").join("ab").join("abcdef.png"), b"old").unwrap();
+        let held = held_directory(&data);
+        fs::rename(&data, directory.path().join("moved")).unwrap();
+        fs::create_dir_all(data.join("blobs").join("ab")).unwrap();
+        let store = BlobStore::new(data.join("blobs"));
+        let found = store
+            .find_garbage(&HashSet::new(), Duration::ZERO, held.as_fd())
+            .unwrap();
+        assert_eq!(found.len(), 1);
     }
 }
