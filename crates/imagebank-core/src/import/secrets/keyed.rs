@@ -23,13 +23,6 @@ const SECRET_WORDS: &[&str] = &[
 const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
-    if text.is_ascii() && !text.chars().any(is_separator) {
-        return None;
-    }
-    scan_keyed_values(text)
-}
-
-pub(super) fn scan_keyed_values(text: &str) -> Option<String> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut settled = 0;
     for (separator, character) in text.char_indices() {

@@ -174,13 +174,9 @@ its options in its own catalog row.
 
 Scrubbing has a cost that grows with the jobs. Each job is scrubbed once when the
 batch is described, to find its options size and its refusal, and a linked job keeps
-that scrubbed copy for its images. A dry run over a manifest of 185 000 named jobs
-takes about 0.6 s, against about 0.55 s at the commit before the secret
-separator and ignorable rules, and its peak memory is about 225 MB in both. The
-ASCII fast path skips the keyed scan for text with no separator byte, which
-gives the same output. The 16 MB manifest bomb figures were measured before
-those rules and have not been measured since. The extra time is the one scrub
-per job, not a cost per image.
+that scrubbed copy for its images. The 16 MB manifest bomb limit was measured
+before the separator and ignorable rules and has not been measured since. The
+extra time is the one scrub per job, not a cost per image.
 
 An image with no match is imported without a generation record.
 
