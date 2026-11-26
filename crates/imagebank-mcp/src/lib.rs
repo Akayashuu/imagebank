@@ -30,7 +30,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use crate::rpc::{INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError};
+use crate::rpc::{
+    Answer, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND, PARSE_ERROR, Reply, Request, RpcError,
+};
 
 const LATEST_PROTOCOL: &str = "2025-06-18";
 const PROTOCOL_VERSIONS: [&str; 3] = [LATEST_PROTOCOL, "2025-03-26", "2024-11-05"];
@@ -104,8 +106,8 @@ impl McpServer {
             if line.trim().is_empty() {
                 continue;
             }
-            if let Some(reply) = self.handle(&line) {
-                serde_json::to_writer(&mut output, &reply).map_err(encoding_error)?;
+            if let Some(mut reply) = self.handle(&line) {
+                reply.write_to(&mut output)?;
                 writeln!(output).map_err(McpError::Write)?;
                 output.flush().map_err(McpError::Write)?;
             }
@@ -147,11 +149,11 @@ impl McpServer {
         Some(Reply::answer(id, self.dispatch(&request.method, request.params)))
     }
 
-    fn dispatch(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
+    fn dispatch(&mut self, method: &str, params: Value) -> Result<Answer, RpcError> {
         match method {
-            "initialize" => Ok(self.initialize(params)),
-            "ping" => Ok(json!({})),
-            "tools/list" => Ok(catalogue::tools()),
+            "initialize" => Ok(Answer::Json(self.initialize(params))),
+            "ping" => Ok(Answer::Json(json!({}))),
+            "tools/list" => Ok(Answer::Json(catalogue::tools())),
             "tools/call" => {
                 let call: CallParams = serde_json::from_value(params)
                     .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
@@ -186,14 +188,14 @@ impl McpServer {
         })
     }
 
-    fn call_tool(&self, name: &str, arguments: Value) -> Value {
+    fn call_tool(&self, name: &str, arguments: Value) -> Answer {
         let outcome = self
             .actor()
             .map_err(call::ToolError::from)
             .and_then(|actor| call::call(&self.bank, &actor, name, arguments));
         match outcome {
-            Ok(content) => json!({"content": content, "isError": false}),
-            Err(error) => call::failure(&error),
+            Ok(answer) => answer,
+            Err(error) => Answer::Json(call::failure(&error)),
         }
     }
 

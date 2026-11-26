@@ -1,5 +1,6 @@
 use std::env;
 use std::fs::{self, DirBuilder, TryLockError};
+use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::thread;
@@ -259,6 +260,29 @@ impl Bank {
     pub fn image_file(&self, hash: &ImageHash) -> Result<(ImageFormat, PathBuf), BankError> {
         let format = self.catalog.image_format(hash)?;
         Ok((format, self.blobs.path(hash, format)))
+    }
+
+    /// The format and an open file of an image, for callers that stream it without holding it.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no image has that hash, and
+    /// [`BankError::Io`] when the file cannot be opened or is larger than
+    /// [`MAX_IMAGE_BYTES`].
+    pub fn open_image(&self, hash: &ImageHash) -> Result<(ImageFormat, fs::File), BankError> {
+        let (format, path) = self.image_file(hash)?;
+        let file = fs::File::open(&path).map_err(BankError::io(FileAction::Read, path.clone()))?;
+        let length = file
+            .metadata()
+            .map_err(BankError::io(FileAction::Read, path.clone()))?
+            .len();
+        if length > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
+            return Err(BankError::io(FileAction::Read, path)(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the stored image is larger than the bank's limit",
+            )));
+        }
+        Ok((format, file))
     }
 
     /// Removes blobs no image refers to and temporary files left by interrupted writes.
