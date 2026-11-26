@@ -70,6 +70,14 @@ pub enum ServeError {
         /// The taken path.
         path: PathBuf,
     },
+    /// The socket could not be probed, so it is neither used nor replaced.
+    #[error("cannot tell whether a server listens on {}, refusing to replace its socket", path.display())]
+    Unclear {
+        /// The path that could not be probed.
+        path: PathBuf,
+        /// What the system reported.
+        source: io::Error,
+    },
     /// The socket could not be created or its file prepared.
     #[error("cannot listen on {}", path.display())]
     Socket {

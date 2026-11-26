@@ -157,6 +157,20 @@ fn directory_of(path: &Path) -> &Path {
     }
 }
 
+enum Probe {
+    Live,
+    Stale,
+    Unclear(io::Error),
+}
+
+fn classify(connect: io::Result<()>) -> Probe {
+    match connect {
+        Ok(()) => Probe::Live,
+        Err(error) if error.kind() == io::ErrorKind::ConnectionRefused => Probe::Stale,
+        Err(error) => Probe::Unclear(error),
+    }
+}
+
 fn check_directory(path: &Path, owner: u32) -> Result<(), ServeError> {
     let directory = directory_of(path);
     let metadata = fs::metadata(directory).map_err(|source| ServeError::Directory {
@@ -192,10 +206,19 @@ async fn clear_stale(path: &Path, owner: u32) -> Result<(), ServeError> {
             path: path.to_owned(),
         });
     }
-    if UnixStream::connect(path).await.is_ok() {
-        return Err(ServeError::InUse {
-            path: path.to_owned(),
-        });
+    match classify(UnixStream::connect(path).await.map(drop)) {
+        Probe::Live => {
+            return Err(ServeError::InUse {
+                path: path.to_owned(),
+            });
+        }
+        Probe::Unclear(source) => {
+            return Err(ServeError::Unclear {
+                path: path.to_owned(),
+                source,
+            });
+        }
+        Probe::Stale => {}
     }
     fs::remove_file(path).map_err(|source| ServeError::Socket {
         path: path.to_owned(),
@@ -219,6 +242,19 @@ mod tests {
         assert!(is_owner(1000, 1000));
         assert!(!is_owner(1001, 1000));
         assert!(!is_owner(0, 1000));
+    }
+
+    #[test]
+    fn only_a_refused_connection_marks_a_socket_as_stale() {
+        assert!(matches!(classify(Ok(())), Probe::Live));
+        assert!(matches!(
+            classify(Err(io::Error::from(io::ErrorKind::ConnectionRefused))),
+            Probe::Stale
+        ));
+        assert!(matches!(
+            classify(Err(io::Error::from(io::ErrorKind::WouldBlock))),
+            Probe::Unclear(_)
+        ));
     }
 
     #[test]
