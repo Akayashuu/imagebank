@@ -12,6 +12,9 @@ use tokio::net::UnixStream;
 use tokio::time::{sleep, timeout};
 
 const CONNECTION_CAP: usize = 256;
+const RESERVED_CONNECTIONS: usize = 8;
+const HEALTH_BOUND: Duration = Duration::from_secs(3);
+const PATCH_START: &[u8] = b"PATCH /v1/entries/1/annotation HTTP/1.1\r\nHost: localhost\r\nx-imagebank-client: test\r\nContent-Type: application/json\r\nContent-Length: 4000\r\n\r\n{";
 const CLOSE_BOUND: Duration = Duration::from_secs(30);
 const PROBE_WAIT: Duration = Duration::from_secs(1);
 const IDLE_BOUND: Duration = Duration::from_secs(15);
@@ -69,8 +72,8 @@ async fn a_stalled_header_is_closed_within_the_bound() {
 #[tokio::test]
 async fn connections_past_the_cap_wait_until_one_closes() {
     let (_directory, path) = start().await;
-    let mut held = Vec::with_capacity(CONNECTION_CAP);
-    for _ in 0..CONNECTION_CAP {
+    let mut held = Vec::with_capacity(CONNECTION_CAP + RESERVED_CONNECTIONS);
+    for _ in 0..CONNECTION_CAP + RESERVED_CONNECTIONS {
         let mut stream = UnixStream::connect(&path).await.unwrap();
         stream.write_all(b"GET /v1/health HTTP/1.1\r\n").await.unwrap();
         held.push(stream);
@@ -80,13 +83,64 @@ async fn connections_past_the_cap_wait_until_one_closes() {
     let mut first = [0_u8; 1];
     assert!(
         timeout(PROBE_WAIT, waiting.read(&mut first)).await.is_err(),
-        "a connection past the cap must not be served while the others hold the slots"
+        "a connection past the cap and the reserved slots must not be served while the others hold them"
     );
     drop(held);
     let answer = timeout(CLOSE_BOUND, read_to_end(&mut waiting))
         .await
         .expect("the waiting connection is served once slots free up");
     assert!(answer.starts_with(b"HTTP/1.1 200"));
+}
+
+#[tokio::test]
+async fn a_full_pool_of_trickling_bodies_still_answers_health_within_the_bound() {
+    let (_directory, path) = start().await;
+    let mut trickles = Vec::with_capacity(CONNECTION_CAP);
+    for _ in 0..CONNECTION_CAP {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream.write_all(PATCH_START).await.unwrap();
+        trickles.push(tokio::spawn(async move {
+            for _ in 0..TRICKLE_STEPS {
+                sleep(Duration::from_secs(20)).await;
+                if stream.write_all(b" ").await.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+    sleep(Duration::from_millis(500)).await;
+    let mut health = UnixStream::connect(&path).await.unwrap();
+    health.write_all(&health_request()).await.unwrap();
+    let answer = timeout(HEALTH_BOUND, read_to_end(&mut health))
+        .await
+        .expect("health is answered while the general pool is full of trickling bodies");
+    assert!(answer.starts_with(b"HTTP/1.1 200"));
+    for trickle in trickles {
+        trickle.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_request_other_than_health_on_a_reserved_slot_is_refused_503() {
+    let (_directory, path) = start().await;
+    let mut held = Vec::with_capacity(CONNECTION_CAP);
+    for _ in 0..CONNECTION_CAP {
+        let mut stream = UnixStream::connect(&path).await.unwrap();
+        stream.write_all(b"GET /v1/health HTTP/1.1\r\n").await.unwrap();
+        held.push(stream);
+    }
+    let mut refused = UnixStream::connect(&path).await.unwrap();
+    refused
+        .write_all(b"GET /v1/projects HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let answer = timeout(HEALTH_BOUND, read_to_end(&mut refused))
+        .await
+        .expect("a reserved slot answers at once");
+    let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    assert!(answer.starts_with(b"HTTP/1.1 503"));
+    assert!(head.contains("\r\nretry-after: 10\r\n"));
+    drop(held);
 }
 
 #[tokio::test]

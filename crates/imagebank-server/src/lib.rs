@@ -36,6 +36,7 @@ use imagebank_core::Bank;
 use thiserror::Error;
 
 pub use routes::{MAX_BODY_BYTES, router, router_with_timeout};
+use routes::reserved_router;
 pub use socket::{SocketListener, bind, make_private};
 
 /// Why the server could not start.
@@ -101,5 +102,5 @@ pub async fn serve(
     bank: Bank,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    transport::run(listener, router(Arc::new(bank)), shutdown).await
+    transport::run(listener, router(Arc::new(bank)), reserved_router(), shutdown).await
 }

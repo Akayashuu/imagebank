@@ -8,17 +8,44 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
+use tokio::time::sleep;
 
 use crate::progress::{Activity, Watched, stalled};
 use crate::socket::SocketListener;
 
 pub(crate) const MAX_CONNECTIONS: usize = 256;
+pub(crate) const RESERVED_CONNECTIONS: usize = 8;
+pub(crate) const RESERVED_DEADLINE: Duration = Duration::from_secs(2);
 pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+enum Slot {
+    General(OwnedSemaphorePermit),
+    Reserved(OwnedSemaphorePermit),
+}
+
+impl Slot {
+    fn is_reserved(&self) -> bool {
+        matches!(self, Self::Reserved(_))
+    }
+}
+
+async fn take_slot(general: &Arc<Semaphore>, reserved: &Arc<Semaphore>) -> io::Result<Slot> {
+    tokio::select! {
+        biased;
+        permit = Arc::clone(general).acquire_owned() => {
+            Ok(Slot::General(permit.map_err(io::Error::other)?))
+        }
+        permit = Arc::clone(reserved).acquire_owned() => {
+            Ok(Slot::Reserved(permit.map_err(io::Error::other)?))
+        }
+    }
+}
 
 pub(crate) async fn run(
     mut listener: SocketListener,
     router: Router,
+    reserved: Router,
     shutdown: impl Future<Output = ()>,
 ) -> io::Result<()> {
     let mut builder = Builder::new(TokioExecutor::new());
@@ -27,12 +54,13 @@ pub(crate) async fn run(
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
     let graceful = GracefulShutdown::new();
-    let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let general = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let reserve = Arc::new(Semaphore::new(RESERVED_CONNECTIONS));
     tokio::pin!(shutdown);
     loop {
-        let permit = tokio::select! {
+        let slot = tokio::select! {
             () = &mut shutdown => break,
-            permit = Arc::clone(&slots).acquire_owned() => permit.map_err(io::Error::other)?,
+            slot = take_slot(&general, &reserve) => slot?,
         };
         let accepted = tokio::select! {
             () = &mut shutdown => break,
@@ -40,16 +68,22 @@ pub(crate) async fn run(
         };
         let (stream, _address) = accepted;
         let activity = Activity::new();
+        let service = if slot.is_reserved() {
+            reserved.clone()
+        } else {
+            router.clone()
+        };
         let connection = builder
             .clone()
             .serve_connection_with_upgrades(
                 TokioIo::new(Watched::new(stream, activity.clone())),
-                TowerToHyperService::new(router.clone()),
+                TowerToHyperService::new(service),
             )
             .into_owned();
         let watcher = graceful.watcher();
+        let bounded = slot.is_reserved();
         tokio::spawn(async move {
-            let _permit = permit;
+            let _slot = slot;
             tokio::select! {
                 result = watcher.watch(connection) => {
                     if let Err(error) = result {
@@ -57,6 +91,9 @@ pub(crate) async fn run(
                     }
                 }
                 () = stalled(activity) => tracing::debug!("connection moved no bytes, closed"),
+                () = sleep(RESERVED_DEADLINE), if bounded => {
+                    tracing::debug!("reserved connection outlived its deadline, closed");
+                }
             }
         });
     }

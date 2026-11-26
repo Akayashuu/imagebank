@@ -13,7 +13,7 @@ use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
     X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
@@ -62,7 +62,6 @@ struct AppState {
     bank: Arc<Bank>,
     writes: Arc<Semaphore>,
     streams: Arc<Semaphore>,
-    timeout: Duration,
 }
 
 impl FromRef<AppState> for Arc<Bank> {
@@ -82,7 +81,6 @@ pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
         streams: Arc::new(Semaphore::new(MAX_IMAGE_STREAMS)),
-        timeout,
     };
     Router::new()
         .route("/v1/health", get(health))
@@ -109,6 +107,21 @@ pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
             HeaderValue::from_static("same-origin"),
         ))
         .with_state(state)
+}
+
+pub(crate) fn reserved_router() -> Router {
+    Router::new()
+        .route("/v1/health", get(health))
+        .fallback(refuse_reserved)
+        .method_not_allowed_fallback(refuse_reserved)
+        .layer(middleware::from_fn_with_state(
+            Arc::new(Guard::localhost()),
+            enforce,
+        ))
+}
+
+async fn refuse_reserved() -> ApiError {
+    ApiError::Saturated
 }
 
 async fn blocking<T>(
@@ -200,17 +213,10 @@ async fn search(
 }
 
 async fn deadline(State(limit): State<Duration>, request: Request, next: Next) -> Response {
-    if is_add(&request) {
-        return next.run(request).await;
-    }
     match timeout(limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
-}
-
-fn is_add(request: &Request) -> bool {
-    request.method() == Method::POST && request.uri().path() == ENTRIES_PATH
 }
 
 async fn admit(writes: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
@@ -228,10 +234,7 @@ async fn add(
     let actor = actor(&headers)?;
     let multipart = multipart?;
     let permit = admit(&state.writes).await?;
-    let Ok(upload) = timeout(state.timeout, read_upload(multipart)).await else {
-        return Ok(StatusCode::REQUEST_TIMEOUT.into_response());
-    };
-    let upload = upload?;
+    let upload = read_upload(multipart).await?;
     let bank = state.bank;
     let added = task::spawn_blocking(move || {
         let _permit = permit;
