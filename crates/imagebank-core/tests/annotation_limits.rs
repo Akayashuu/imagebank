@@ -13,7 +13,7 @@ use support::{bank, new_entry, owner, png, slug};
 #[test]
 fn a_change_over_the_tag_cap_is_refused_and_writes_nothing() {
     let (_directory, bank) = bank();
-    let added = bank.add(&png(8, 8, 9), &new_entry("crab"), &owner()).unwrap();
+    let added = bank.add(png(8, 8, 9), &new_entry("crab"), &owner()).unwrap();
     let tags_add = (0..=MAX_TAGS_PER_CHANGE)
         .map(|index| slug(&format!("tag-{index}")))
         .collect();
@@ -34,7 +34,7 @@ fn a_change_over_the_tag_cap_is_refused_and_writes_nothing() {
 #[test]
 fn a_change_at_the_tag_cap_is_applied_in_full() {
     let (_directory, bank) = bank();
-    let added = bank.add(&png(8, 8, 10), &new_entry("shell"), &owner()).unwrap();
+    let added = bank.add(png(8, 8, 10), &new_entry("shell"), &owner()).unwrap();
     let tags_add = (0..MAX_TAGS_PER_CHANGE)
         .map(|index| slug(&format!("tag-{index}")))
         .collect();
@@ -50,7 +50,7 @@ fn a_change_at_the_tag_cap_is_applied_in_full() {
 #[test]
 fn a_note_over_the_limit_is_refused_and_one_at_the_limit_is_kept() {
     let (_directory, bank) = bank();
-    let added = bank.add(&png(8, 8, 11), &new_entry("squid"), &owner()).unwrap();
+    let added = bank.add(png(8, 8, 11), &new_entry("squid"), &owner()).unwrap();
     let too_long = AnnotationChange {
         note: Some("n".repeat(MAX_NOTE_BYTES + 1)),
         ..AnnotationChange::default()
@@ -80,13 +80,13 @@ fn an_upload_over_the_tag_cap_is_refused_and_stores_nothing() {
             .collect(),
         ..AnnotationChange::default()
     };
-    let error = bank.add(&png(8, 8, 12), &entry, &owner()).unwrap_err();
+    let error = bank.add(png(8, 8, 12), &entry, &owner()).unwrap_err();
     assert!(matches!(
         error,
         BankError::Input(InvalidInput::TooManyTags { count, max })
             if count == MAX_TAGS_PER_CHANGE + 1 && max == MAX_TAGS_PER_CHANGE
     ));
-    bank.add(&png(8, 8, 12), &new_entry("ferret"), &owner()).unwrap();
+    bank.add(png(8, 8, 12), &new_entry("ferret"), &owner()).unwrap();
 }
 
 #[test]
@@ -97,7 +97,7 @@ fn an_upload_over_the_note_limit_is_refused() {
         note: Some("n".repeat(MAX_NOTE_BYTES + 1)),
         ..AnnotationChange::default()
     };
-    let error = bank.add(&png(8, 8, 13), &entry, &owner()).unwrap_err();
+    let error = bank.add(png(8, 8, 13), &entry, &owner()).unwrap_err();
     assert!(matches!(
         error,
         BankError::Input(InvalidInput::NoteTooLong { .. })
@@ -107,7 +107,7 @@ fn an_upload_over_the_note_limit_is_refused() {
 #[test]
 fn a_change_that_takes_an_entry_over_its_tag_cap_is_refused() {
     let (_directory, bank) = bank();
-    let added = bank.add(&png(8, 8, 14), &new_entry("gecko"), &owner()).unwrap();
+    let added = bank.add(png(8, 8, 14), &new_entry("gecko"), &owner()).unwrap();
     for round in 0..MAX_TAGS_PER_ENTRY / MAX_TAGS_PER_CHANGE {
         let change = AnnotationChange {
             tags_add: (0..MAX_TAGS_PER_CHANGE)
@@ -136,7 +136,7 @@ fn a_change_that_takes_an_entry_over_its_tag_cap_is_refused() {
 #[test]
 fn removing_one_tag_keeps_the_others_and_adds_land() {
     let (_directory, bank) = bank();
-    let added = bank.add(&png(8, 8, 15), &new_entry("newt"), &owner()).unwrap();
+    let added = bank.add(png(8, 8, 15), &new_entry("newt"), &owner()).unwrap();
     let tags = |names: &[&str]| AnnotationChange {
         tags_add: names.iter().map(|name| slug(name)).collect(),
         ..AnnotationChange::default()
@@ -172,7 +172,7 @@ fn an_add_over_the_tag_cap_writes_no_blob() {
     let (directory, bank) = bank();
     let mut entry = new_entry("otter");
     entry.annotation.tags_add = (0..257).map(|index| slug(&format!("tag-{index}"))).collect();
-    let error = bank.add(&png(8, 8, 16), &entry, &owner()).unwrap_err();
+    let error = bank.add(png(8, 8, 16), &entry, &owner()).unwrap_err();
     assert!(matches!(
         error,
         BankError::Input(InvalidInput::TooManyTags { .. })
