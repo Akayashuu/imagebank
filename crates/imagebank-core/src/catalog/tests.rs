@@ -7,7 +7,7 @@ use tempfile::TempDir;
 
 use super::Catalog;
 use crate::annotation::AnnotationChange;
-use crate::confusables::skeleton_of;
+use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
 use crate::error::BankError;
 use crate::image::ImageInfo;
@@ -208,6 +208,50 @@ fn the_unique_index_maps_a_skeleton_clash_to_confusable_when_the_precheck_is_byp
         matches!(mapped, BankError::Confusable { ref other, .. } if other == "cop"),
         "{mapped:?}"
     );
+}
+
+#[test]
+fn a_final_sigma_has_one_key_on_every_path() {
+    let (_directory, catalog) = catalog();
+    let spellings = ["ΟΔΟΣ", "οδος", "οδοσ"];
+    for name in spellings {
+        assert_eq!(skeleton_of(name), skeleton_of("ΟΔΟΣ"), "{name}");
+        assert_eq!(casefold(name), "οδοσ", "{name}");
+    }
+    let connection = catalog.connect().unwrap();
+    for name in spellings {
+        let folded: String = connection
+            .query_row("SELECT casefold(?)", [name], |row| row.get(0))
+            .unwrap();
+        assert_eq!(folded, casefold(name), "{name}");
+    }
+    add(&catalog, "cats", "ΟΔΟΣ").unwrap();
+    for name in ["οδος", "οδοσ"] {
+        assert!(
+            matches!(add(&catalog, "cats", name), Err(BankError::Confusable { .. })),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let first = Catalog::open(&path).unwrap();
+    add(&first, "cats", "ΟΔΟΣ").unwrap();
+    drop(first);
+    let connection = Connection::open(&path).unwrap();
+    connection
+        .execute("UPDATE entry SET name_skeleton = 'οδος' WHERE name = 'ΟΔΟΣ'", [])
+        .unwrap();
+    connection.pragma_update(None, "user_version", 3).unwrap();
+    drop(connection);
+    let reopened = Catalog::open(&path).unwrap();
+    assert!(matches!(
+        add(&reopened, "cats", "οδος"),
+        Err(BankError::Confusable { .. })
+    ));
 }
 
 #[test]

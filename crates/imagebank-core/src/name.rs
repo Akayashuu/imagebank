@@ -5,6 +5,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::confusables::casefold;
 use unicode_script::{Script, UnicodeScript};
 use unicode_security::{GeneralSecurityProfile, RestrictionLevel, RestrictionLevelDetection};
 
@@ -137,7 +139,7 @@ impl Slug {
     /// Returns [`InvalidName`] when nothing usable is left or the result is too long.
     pub fn normalize(text: &str) -> Result<Self, InvalidName> {
         let mut slug = String::with_capacity(text.len());
-        for character in text.chars().flat_map(char::to_lowercase) {
+        for character in casefold(text).chars() {
             if is_slug_char(character) {
                 slug.push(character);
             } else if !slug.is_empty() && !slug.ends_with('-') {

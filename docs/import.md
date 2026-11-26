@@ -71,8 +71,10 @@ the `skeleton` function of `unicode-security`, equals the skeleton of a
 different name in the same collection. The skeleton maps look-alike characters
 to one form, so the Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`.
 The comparison ignores letter case too, so `Cop` beside `cop` is refused. The
-name is lowercased with the Unicode lowercase mapping before the skeleton is
-taken, which is not full case folding: `ß` and `ss` stay different names.
+name is lowercased character by character with the Unicode lowercase mapping,
+and a final sigma is folded into sigma, so `ΟΔΟΣ`, `οδος` and `οδοσ` share one
+key. This is not full case folding: `ß` and `ss` stay different names. The same
+rule is the `casefold` SQL function, the name normalisation and the search.
 Each entry stores that key in a `name_skeleton` column that the database
 requires (`NOT NULL`), under a `UNIQUE (collection, name_skeleton)` constraint.
 Inside the write transaction the name is first looked up by that key, and a

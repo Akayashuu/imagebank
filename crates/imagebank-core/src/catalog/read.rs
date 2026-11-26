@@ -5,6 +5,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
 use super::{Catalog, from_millis, id_of};
+use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
 use crate::error::{BankError, Missing};
 use crate::image::{ImageFormat, ImageHash};
@@ -277,7 +278,7 @@ impl Filter {
             filter.add("g.seed = ?", [SqlValue::Integer(seed)]);
         }
         if let Some(needle) = query.text.as_deref().filter(|needle| !needle.trim().is_empty()) {
-            let pattern = like_pattern(&needle.trim().to_lowercase());
+            let pattern = like_pattern(&casefold(needle.trim()));
             filter.add(
                 "(casefold(e.name) LIKE ? ESCAPE '\\' OR casefold(g.prompt) LIKE ? ESCAPE '\\' \
                  OR casefold(g.negative) LIKE ? ESCAPE '\\' OR casefold(a.note) LIKE ? ESCAPE '\\')",

@@ -1,5 +1,12 @@
 use unicode_security::skeleton;
 
+pub(crate) fn casefold(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|character| if character == 'ς' { 'σ' } else { character })
+        .collect()
+}
+
 pub(crate) fn skeleton_of(name: &str) -> String {
-    skeleton(&name.to_lowercase()).collect()
+    skeleton(&casefold(name)).collect()
 }

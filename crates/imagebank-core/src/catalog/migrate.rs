@@ -33,7 +33,12 @@ enum Step {
     NameSkeletons,
 }
 
-const STEPS: [Step; 3] = [Step::Sql(INIT), Step::Sql(LISTING_INDEXES), Step::NameSkeletons];
+const STEPS: [Step; 4] = [
+    Step::Sql(INIT),
+    Step::Sql(LISTING_INDEXES),
+    Step::NameSkeletons,
+    Step::NameSkeletons,
+];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
     let foreign_keys = connection.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, i64>(0))? == 1;

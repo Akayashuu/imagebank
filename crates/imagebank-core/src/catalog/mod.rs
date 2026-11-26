@@ -14,6 +14,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::migrate::migrate;
 
+use crate::confusables::casefold;
 use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
 
@@ -47,7 +48,7 @@ impl Catalog {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             |context| {
                 let value: Option<String> = context.get(0)?;
-                Ok(value.map(|text| text.to_lowercase()))
+                Ok(value.map(|text| casefold(&text)))
             },
         )?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
