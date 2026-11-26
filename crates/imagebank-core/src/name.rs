@@ -1,6 +1,8 @@
 use std::fmt;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -213,12 +215,14 @@ fn joins_letters(characters: &[char], position: usize, joiner: char) -> bool {
         && matches!((before, after), (Some(&before), Some(&after)) if is_joinable(before) && is_joinable(after))
 }
 
+static JOINABLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}\p{S}\p{Emoji}]$").ok());
+
 fn is_joinable(character: char) -> bool {
-    character.is_alphanumeric()
-        || (!character.is_ascii()
-            && !character.is_whitespace()
-            && !character.is_control()
-            && !is_format_character(character))
+    let mut buffer = [0; 4];
+    !character.is_ascii()
+        && JOINABLE
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(character.encode_utf8(&mut buffer)))
 }
 
 impl FromStr for EntryName {
@@ -369,7 +373,7 @@ mod tests {
         for kept in [
             "family-\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
             "\u{067e}\u{06cc}\u{0634}\u{200c}\u{0646}\u{0647}\u{0627}\u{062f}",
-            "e\u{200d}\u{00e9}",
+            "\u{00e9}\u{200d}\u{00e8}",
         ] {
             kept.parse::<EntryName>().unwrap();
         }
@@ -387,5 +391,20 @@ mod tests {
             let error = refused.parse::<EntryName>().unwrap_err();
             assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
         }
+    }
+
+    #[test]
+    fn entry_names_refuse_joiners_next_to_ascii() {
+        for refused in [
+            "pay\u{200d}pal",
+            "pay\u{200c}pal",
+            "e\u{200d}\u{00e9}",
+            "\u{00e9}\u{200d}e",
+            "\u{00bf}\u{200d}\u{00e9}",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
+        "paypal".parse::<EntryName>().unwrap();
     }
 }

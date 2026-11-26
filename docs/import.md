@@ -44,9 +44,11 @@ byte-order marks, language tags and similar characters of the general
 category `Cf`) is refused: it would look like another name and could hide
 text from a reader. It is listed in `failures` and left out. The one
 exception is a zero-width joiner (U+200D) or non-joiner (U+200C) whose two
-neighbours are letters, marks, emoji or symbols, as in `family-👨‍👩‍👧` or
-Persian words written with a non-joiner; at an edge of the name or next to
-a space or a control character it is refused too.
+neighbours are both non-ASCII letters, marks, emoji or symbols, as in
+`family-👨‍👩‍👧` or Persian words written with a non-joiner. A joiner next to an
+ASCII character is refused, so `pay` + U+200D + `pal` cannot pass for `paypal`;
+at an edge of the name or next to a space, a control or any other format
+character, it is refused too.
 
 ## Linking an image to its job
 
