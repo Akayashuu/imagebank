@@ -45,10 +45,11 @@ reads the folder it is given, with the privileges of the process that runs
 `imagebank mcp`. The server cannot tell which paths an agent should reach, so
 the client is trusted with every local file it can name.
 
-`bank_import` never follows a symbolic link under the folder it is given. A
-link to a file, a link to a folder, and a batch folder that is a link to
-another place are each listed in the report's `failures` with the reason "a
-link is not followed", and nothing behind them is read or imported.
+`bank_import` resolves the folder it is given, because the caller named it, so
+a link given as that folder is followed. It never follows a symbolic link found
+under that folder. A link to a file, a link to a folder, and a batch folder that
+is a link to another place are each listed in the report's `failures` with the
+reason "a link is not followed", and nothing behind them is read or imported.
 
 ## Guidance for agents
 
