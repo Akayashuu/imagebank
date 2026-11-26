@@ -138,8 +138,9 @@ A match is redacted and the key is recorded as holding a credential:
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word and
   whose value is a single token of at least 16 characters with no space
-  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value; prose such as
-  "a token: a gold coin" is left alone;
+  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value. A shorter
+  value after a secret word is redacted by the next bullet, whatever its
+  length; prose such as "a token: a gold coin" is left alone;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`)
   followed by `:` or `=` and one token with no space, which ends the value or
