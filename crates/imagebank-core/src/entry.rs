@@ -1,5 +1,6 @@
 use std::fmt;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -105,7 +106,7 @@ pub struct Generation {
     pub size: Option<u32>,
     /// Every other parameter, kept verbatim.
     #[serde(default)]
-    pub options: Map<String, Value>,
+    pub options: Arc<Map<String, Value>>,
 }
 
 impl Generation {
@@ -118,7 +119,7 @@ impl Generation {
             negative: None,
             seed: None,
             size: None,
-            options: Map::new(),
+            options: Arc::new(Map::new()),
         }
     }
 }

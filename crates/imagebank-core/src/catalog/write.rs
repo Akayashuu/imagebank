@@ -310,6 +310,7 @@ fn insert_generation(
     id: EntryId,
     generation: &Generation,
 ) -> Result<(), BankError> {
+    let options = serde_json::to_string(generation.options.as_ref()).map_err(BankError::corrupt)?;
     transaction.execute(
         "INSERT INTO generation (entry_id, generator, model, prompt, negative, seed, size, options) \
          VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -321,7 +322,7 @@ fn insert_generation(
             generation.negative,
             generation.seed,
             generation.size,
-            Value::Object(generation.options.clone()).to_string()
+            options
         ],
     )?;
     Ok(())

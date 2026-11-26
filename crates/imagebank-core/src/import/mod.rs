@@ -7,7 +7,7 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
-use self::linker::{IndexOverflow, Manifest};
+use self::linker::{IndexOverflow, Linking, Manifest};
 use self::secrets::Findings;
 use crate::Report;
 use crate::annotation::AnnotationChange;
@@ -209,12 +209,16 @@ impl Bank {
         manifest: &Manifest,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        report
-            .failures
-            .extend(manifest.unlinkable().into_iter().map(|reason| ImportFailure {
-                path: manifest_path.to_path_buf(),
-                reason,
-            }));
+        report.failures.extend(
+            manifest
+                .unlinkable()
+                .into_iter()
+                .chain(manifest.refused_jobs())
+                .map(|reason| ImportFailure {
+                    path: manifest_path.to_path_buf(),
+                    reason,
+                }),
+        );
         let mut findings = Findings::default();
         let metadata = manifest.metadata(&mut findings);
         let purpose = manifest.purpose(&mut findings);
@@ -259,12 +263,14 @@ impl Bank {
             return;
         }
         let mut findings = Findings::default();
-        let linked = intake.manifest.map_or(Ok(None), |manifest| {
+        let linked = intake.manifest.map_or(Ok(Linking::Unlinked), |manifest| {
             manifest.generation(&relative_path, &intake.options.generator, &mut findings)
         });
         record_findings(report, path.clone(), &findings);
         let generation = match linked {
-            Ok(generation) => generation,
+            Ok(Linking::Linked(generation)) => Some(generation),
+            Ok(Linking::Unlinked) => None,
+            Ok(Linking::Refused) => return,
             Err(error) => {
                 report.failures.push(link_failure(path, &error));
                 return;

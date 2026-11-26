@@ -50,7 +50,7 @@ fn stored_text(bank: &Bank) -> String {
     for entry in bank.search(&SearchQuery::default()).unwrap().entries {
         text.push_str(entry.name.as_str());
         if let Some(generation) = &entry.generation {
-            text.push_str(&serde_json::Value::Object(generation.options.clone()).to_string());
+            text.push_str(&serde_json::Value::Object((*generation.options).clone()).to_string());
             text.push_str(generation.prompt.as_deref().unwrap_or_default());
             text.push_str(generation.negative.as_deref().unwrap_or_default());
         }

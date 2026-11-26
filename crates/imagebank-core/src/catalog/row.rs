@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rusqlite::Row;
 use serde_json::{Map, Value};
 
@@ -149,7 +151,7 @@ impl RawGeneration {
                 .map(u32::try_from)
                 .transpose()
                 .map_err(BankError::corrupt)?,
-            options: parse_object(&self.options)?,
+            options: Arc::new(parse_object(&self.options)?),
         })
     }
 }

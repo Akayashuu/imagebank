@@ -1,0 +1,98 @@
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use imagebank_core::{Actor, Bank, ImportOptions, ImportReport, SearchQuery, Slug};
+
+#[path = "support/png.rs"]
+mod png;
+
+use png::png;
+
+#[cfg(test)]
+struct Fixture {
+    _work: tempfile::TempDir,
+    import: PathBuf,
+    bank: Bank,
+}
+
+#[cfg(test)]
+fn fixture() -> Fixture {
+    let work = tempfile::tempdir().unwrap();
+    let import = work.path().join("import");
+    fs::create_dir_all(&import).unwrap();
+    let bank = Bank::open(work.path().join("bank")).unwrap();
+    Fixture {
+        _work: work,
+        import,
+        bank,
+    }
+}
+
+#[cfg(test)]
+fn import(fixture: &Fixture) -> ImportReport {
+    let options = ImportOptions {
+        project: "opt-proj".parse::<Slug>().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: false,
+    };
+    let actor: Actor = "opt".parse().unwrap();
+    fixture.bank.import(&fixture.import, &options, &actor).unwrap()
+}
+
+#[cfg(test)]
+fn stored_count(bank: &Bank) -> usize {
+    bank.search(&SearchQuery::default()).unwrap().entries.len()
+}
+
+#[cfg(test)]
+fn one_job_with_notes(notes_bytes: usize, images: usize) -> Fixture {
+    let fixture = fixture();
+    let batch = fixture.import.join("batch");
+    let images_dir = batch.join("images");
+    fs::create_dir_all(&images_dir).unwrap();
+    for index in 0..images {
+        let salt = u8::try_from(index % 256).unwrap();
+        fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
+    }
+    let notes = "n".repeat(notes_bytes);
+    let manifest = format!(
+        r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#
+    );
+    fs::write(batch.join("manifest.json"), manifest).unwrap();
+    fixture
+}
+
+#[test]
+fn a_job_just_over_the_options_cap_is_refused_with_one_failure_and_no_image() {
+    let fixture = one_job_with_notes(64 * 1024 + 1, 3);
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
+    assert_eq!(report.added, 0);
+    let job_failures: Vec<_> = report
+        .failures
+        .iter()
+        .filter(|failure| failure.reason.contains("options"))
+        .collect();
+    assert_eq!(job_failures.len(), 1, "{:?}", report.failures);
+    assert!(
+        job_failures[0].reason.contains("the job at "),
+        "{:?}",
+        job_failures[0]
+    );
+    assert!(
+        job_failures[0].reason.contains("above the limit of 65536 bytes"),
+        "{:?}",
+        job_failures[0]
+    );
+}
+
+#[test]
+fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
+    let fixture = one_job_with_notes(60 * 1024, 1000);
+    let started = Instant::now();
+    let report = import(&fixture);
+    let elapsed = started.elapsed();
+    assert_eq!(report.added, 1000, "{:?}", report.failures);
+    assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
+}

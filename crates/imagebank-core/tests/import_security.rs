@@ -195,7 +195,7 @@ fn camel_case_and_value_secrets_are_dropped_or_redacted_everywhere() {
         .filter_map(|entry| {
             entry
                 .generation
-                .map(|generation| serde_json::Value::Object(generation.options).to_string())
+                .map(|generation| serde_json::Value::Object((*generation.options).clone()).to_string())
         })
         .collect();
     for leak in ["camel-", "VALUELEAK", "ARRAYLEAK", "job-camel", "hunter2"] {
@@ -230,7 +230,7 @@ fn stored_text(bank: &Bank) -> String {
         text.push_str(entry.name.as_str());
         text.push_str(entry.source_path.as_deref().unwrap_or_default());
         if let Some(generation) = &entry.generation {
-            text.push_str(&serde_json::Value::Object(generation.options.clone()).to_string());
+            text.push_str(&serde_json::Value::Object((*generation.options).clone()).to_string());
             text.push_str(generation.prompt.as_deref().unwrap_or_default());
             text.push_str(generation.negative.as_deref().unwrap_or_default());
             text.push_str(generation.model.as_deref().unwrap_or_default());
