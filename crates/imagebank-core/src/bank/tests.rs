@@ -1,6 +1,7 @@
 use std::ffi::OsString;
 use std::fs;
 use std::io::{self, Write};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -224,6 +225,30 @@ fn an_add_during_export_is_not_exported_and_skips_no_entry() {
     names.sort_unstable();
     let expected: Vec<String> = (0..600).map(|index| format!("entry-{index:03}")).collect();
     assert_eq!(names, expected);
+}
+
+fn swap_staging_for_link_to_outside(staging: &Path) {
+    let outside = staging.with_file_name("outside");
+    fs::remove_dir(staging).unwrap();
+    fs::create_dir(&outside).unwrap();
+    symlink(&outside, staging).unwrap();
+}
+
+#[test]
+fn a_staging_folder_swapped_for_a_link_writes_nothing_outside() {
+    let directory = TempDir::new().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let owner = "owner".parse::<Actor>().unwrap();
+    bank.add(fixture::png(8, 8, 3), &entry_named("octopus"), &owner)
+        .unwrap();
+    bank.after_staging_created = Some(swap_staging_for_link_to_outside);
+    let project = "enderbot".parse::<Slug>().unwrap();
+    let collection = "pets".parse::<Slug>().unwrap();
+    let target = directory.path().join("out");
+    let outcome = bank.export(&project, &collection, &target);
+    assert!(outcome.is_err(), "export reported {outcome:?}");
+    assert_eq!(fs::read_dir(directory.path().join("outside")).unwrap().count(), 0);
+    assert!(!target.exists());
 }
 
 #[test]

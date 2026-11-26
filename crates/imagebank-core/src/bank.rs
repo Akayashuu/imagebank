@@ -48,6 +48,8 @@ pub struct Bank {
     between_batches: Option<fn(&Bank)>,
     #[cfg(test)]
     pub(crate) between_export_pages: Option<fn(&Bank)>,
+    #[cfg(test)]
+    pub(crate) after_staging_created: Option<fn(&Path)>,
 }
 
 pub(crate) struct StagedImage {
@@ -102,6 +104,8 @@ impl Bank {
             between_batches: None,
             #[cfg(test)]
             between_export_pages: None,
+            #[cfg(test)]
+            after_staging_created: None,
             root: Arc::new(root),
             blob_dir,
         })

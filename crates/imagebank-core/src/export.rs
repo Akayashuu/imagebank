@@ -1,28 +1,27 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
-use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::Serialize;
 use serde_json::{Map, Value};
-use tempfile::TempDir;
 
 use crate::annotation::Annotation;
-use crate::bank::{Bank, PRIVATE_DIR_MODE};
+use crate::bank::Bank;
 use crate::catalog::Catalog;
 use crate::confusables::collision_key;
 use crate::entry::{Entry, Generation};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
 use crate::name::Slug;
-use crate::private_file::{create_private_new, ensure_free_space};
+
+mod staging;
+
+use staging::Staging;
 
 const SOURCES_DIR: &str = "sources";
 const MANIFEST_FILE: &str = "manifest.json";
-const STAGING_PREFIX: &str = ".imagebank-export-";
 const FILE_NAME_MAX_BYTES: usize = 255;
 #[cfg(test)]
 const EXPORT_PAGE_ENTRIES: usize = 500;
@@ -60,8 +59,9 @@ impl Bank {
     ///
     /// Entry names holding `:` (frames imported from sub-folders) become
     /// sub-folders again, and a file name that would collide with another or
-    /// exceed 255 bytes gets a counter or is shortened. The files are first written to a staging folder
-    /// beside `target`, which is renamed to `target` only once complete, so a
+    /// exceed 255 bytes gets a counter or is shortened. The files are first
+    /// written to a staging folder beside `target`, created and written through
+    /// a held descriptor, and renamed to `target` only once complete, so a
     /// failed export leaves no partial folder behind. The published folder is
     /// readable by its owner only.
     ///
@@ -76,7 +76,7 @@ impl Bank {
         collection: &Slug,
         target: &Path,
     ) -> Result<ExportReport, BankError> {
-        ensure_names_a_folder(target)?;
+        let target_name = folder_name(target)?;
         let (summary, mut entries) = self.catalog.snapshot(|connection| {
             let summary = Catalog::collections_in(connection, project)?
                 .into_iter()
@@ -105,16 +105,16 @@ impl Bank {
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         let mut plan = SourcePlan::default();
         let sources: Vec<String> = entries.iter().map(|entry| plan.place(entry)).collect();
-        let staging = staging_dir(target)?;
+        let staging = Staging::create(parent_of(target))?;
+        #[cfg(test)]
+        if let Some(hook) = self.after_staging_created {
+            hook(staging.path());
+        }
         let mut exported = Vec::with_capacity(entries.len());
         for (entry, source) in entries.iter().zip(sources) {
-            let destination = staging.path().join(&source);
-            if let Some(parent) = destination.parent() {
-                fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
-            }
             let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
-            ensure_free_space(staging.path(), bytes.len())?;
-            create_private_new(&destination, &bytes)?;
+            staging.reserve(bytes.len())?;
+            staging.write_new(&source, &bytes)?;
             exported.push(ExportedEntry {
                 name: entry.name.as_str(),
                 source,
@@ -131,12 +131,11 @@ impl Bank {
             exported_at: Timestamp::now(),
             entries: exported,
         };
-        let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
-        ensure_free_space(staging.path(), text.len())?;
-        create_private_new(&manifest_path, text.as_bytes())?;
-        clear_empty_target(target)?;
-        publish(&staging, target)?;
+        staging.reserve(text.len())?;
+        staging.write_new(MANIFEST_FILE, text.as_bytes())?;
+        staging.clear_empty_target(target, target_name)?;
+        staging.publish(target, target_name)?;
         Ok(ExportReport {
             directory: target.to_owned(),
             images: u64::try_from(entries.len()).unwrap_or(u64::MAX),
@@ -144,16 +143,25 @@ impl Bank {
     }
 }
 
-fn ensure_names_a_folder(target: &Path) -> Result<(), BankError> {
+fn folder_name(target: &Path) -> Result<&OsStr, BankError> {
     let text = target.to_string_lossy();
     let last = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
-    if matches!(last, "" | "." | "..") {
-        return Err(InvalidInput::ExportTargetUnnamed {
-            path: target.to_owned(),
-        }
-        .into());
+    target
+        .file_name()
+        .filter(|_| !matches!(last, "" | "." | ".."))
+        .ok_or_else(|| {
+            InvalidInput::ExportTargetUnnamed {
+                path: target.to_owned(),
+            }
+            .into()
+        })
+}
+
+fn parent_of(target: &Path) -> &Path {
+    match target.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
     }
-    Ok(())
 }
 
 fn ensure_empty(target: &Path) -> Result<(), BankError> {
@@ -166,32 +174,6 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
             path: target.to_owned(),
         }
         .into());
-    }
-    Ok(())
-}
-
-fn staging_dir(target: &Path) -> Result<TempDir, BankError> {
-    let parent = match target.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent,
-        _ => Path::new("."),
-    };
-    fs::create_dir_all(parent).map_err(BankError::io(FileAction::CreateDir, parent))?;
-    tempfile::Builder::new()
-        .prefix(STAGING_PREFIX)
-        .permissions(fs::Permissions::from_mode(PRIVATE_DIR_MODE))
-        .tempdir_in(parent)
-        .map_err(BankError::io(FileAction::CreateDir, parent))
-}
-
-fn publish(staging: &TempDir, target: &Path) -> Result<(), BankError> {
-    renameat_with(CWD, staging.path(), CWD, target, RenameFlags::NOREPLACE)
-        .map_err(io::Error::from)
-        .map_err(BankError::io(FileAction::Write, target))
-}
-
-fn clear_empty_target(target: &Path) -> Result<(), BankError> {
-    if target.exists() {
-        fs::remove_dir(target).map_err(BankError::io(FileAction::Write, target))?;
     }
     Ok(())
 }
@@ -277,7 +259,9 @@ fn ancestors(path: &str) -> impl Iterator<Item = &str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{SourcePlan, publish};
+    use super::SourcePlan;
+    use super::staging::Staging;
+    use std::ffi::OsStr;
     use std::fs;
 
     #[test]
@@ -297,14 +281,11 @@ mod tests {
     #[test]
     fn publish_never_replaces_a_target_that_appeared_meanwhile() {
         let parent = tempfile::tempdir().unwrap();
-        let staging = tempfile::Builder::new()
-            .prefix(".staging")
-            .tempdir_in(parent.path())
-            .unwrap();
-        fs::write(staging.path().join("manifest.json"), "exported").unwrap();
+        let staging = Staging::create(parent.path()).unwrap();
+        staging.write_new("manifest.json", b"exported").unwrap();
         let target = parent.path().join("out");
         fs::create_dir(&target).unwrap();
-        assert!(publish(&staging, &target).is_err());
+        assert!(staging.publish(&target, OsStr::new("out")).is_err());
         assert!(target.is_dir());
         assert!(!target.join("manifest.json").exists());
     }
