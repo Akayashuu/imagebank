@@ -37,7 +37,9 @@ The directory is created with mode `0700` on first use.
   JPEG, and an image with a zero width or a zero height (415 `unsupported_image`).
   An image whose header declares more than 16384 pixels on a side, or more
   than 64 Mpx in all, is refused the same way, before any pixel is read.
-  PNG chunk checksums are not verified.
+  A PNG must open with its 13-byte `IHDR`, carry at least one `IDAT`, end with an
+  empty `IEND`, and every chunk's CRC-32 must match its type and data; otherwise
+  it is refused as malformed or with a checksum fault. No pixel is ever decoded.
   A file the bank reads must be a regular file: a device, a pipe or a folder
   is refused, and a file over the limit is refused without being read whole.
 - An import writes its images in chunks of 256 images or 64 MiB, whichever is
