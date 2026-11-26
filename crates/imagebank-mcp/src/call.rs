@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, CollectionSummary, EntryId, EntryName, Generation,
-    ImportOptions, MAX_PAGE, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
+    Actor, AnnotationChange, Bank, BankError, CollectionSummary, DEFAULT_PAGE, EntryId, EntryName,
+    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -12,7 +12,6 @@ use thiserror::Error;
 use crate::roots::AllowedRoots;
 use crate::rpc::{Answer, ImageReply};
 
-const DEFAULT_PAGE: u32 = 100;
 const DEFAULT_GENERATOR: &str = "pixellab";
 
 #[derive(Debug, Error)]
@@ -223,7 +222,7 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         generator: args.generator,
         seed: args.seed,
         text: args.text,
-        limit: args.limit.unwrap_or(DEFAULT_PAGE).min(MAX_PAGE),
+        limit: args.limit.unwrap_or(DEFAULT_PAGE),
         offset: args.offset.unwrap_or_default(),
     }
 }

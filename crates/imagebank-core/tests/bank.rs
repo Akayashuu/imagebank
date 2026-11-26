@@ -12,7 +12,8 @@ use std::path::Path;
 use walkdir::WalkDir;
 
 use imagebank_core::{
-    AnnotationChange, BankError, ImportOptions, JournalField, Missing, Rating, SearchQuery, Status,
+    AnnotationChange, BankError, ImportOptions, InvalidInput, JournalField, MAX_PAGE, Missing, Rating,
+    SearchQuery, Status,
 };
 
 use entries::new_entry;
@@ -354,4 +355,30 @@ fn a_text_search_folds_case_beyond_ascii() {
             .unwrap();
         assert_eq!(page.total, 1, "search for {needle}");
     }
+}
+
+#[test]
+fn a_page_holds_one_to_the_maximum_entries_and_no_more() {
+    let (_directory, bank) = bank();
+    let largest = SearchQuery {
+        limit: MAX_PAGE,
+        ..SearchQuery::default()
+    };
+    bank.search(&largest).unwrap();
+    let over = SearchQuery {
+        limit: MAX_PAGE + 1,
+        ..SearchQuery::default()
+    };
+    assert!(matches!(
+        bank.search(&over),
+        Err(BankError::Input(InvalidInput::Limit { limit: 501, max: 500 }))
+    ));
+    let none = SearchQuery {
+        limit: 0,
+        ..SearchQuery::default()
+    };
+    assert!(matches!(
+        bank.search(&none),
+        Err(BankError::Input(InvalidInput::Limit { limit: 0, .. }))
+    ));
 }

@@ -297,3 +297,12 @@ async fn every_response_says_no_sniffing_and_same_origin() {
     assert_eq!(missing.headers()["x-content-type-options"], "nosniff");
     assert_eq!(missing.headers()["cross-origin-resource-policy"], "same-origin");
 }
+
+#[tokio::test]
+async fn a_page_holds_one_to_the_maximum_entries_over_http() {
+    let (_directory, app) = app();
+    let (largest, _) = json_of(&app, get("/v1/entries?limit=500")).await;
+    assert_eq!(largest, StatusCode::OK);
+    let (over, _) = json_of(&app, get("/v1/entries?limit=501")).await;
+    assert_eq!(over, StatusCode::BAD_REQUEST);
+}
