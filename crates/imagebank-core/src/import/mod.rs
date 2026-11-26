@@ -299,7 +299,12 @@ impl Bank {
         match staged {
             Ok((bytes, image)) => {
                 taken.reserve(&reserved);
-                chunk.push(StagedImage { entry, image, bytes });
+                chunk.push(StagedImage {
+                    path,
+                    entry,
+                    image,
+                    bytes,
+                });
             }
             Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
                 path,
@@ -321,14 +326,20 @@ impl Bank {
             return Ok(());
         }
         let outcomes = self.add_chunk(&staged, actor)?;
-        for (item, outcome) in staged.iter().zip(outcomes) {
-            if outcome.is_none() {
-                report.skipped = report.skipped.saturating_add(1);
-                continue;
-            }
-            report.added = report.added.saturating_add(1);
-            if item.entry.generation.is_some() {
-                report.linked = report.linked.saturating_add(1);
+        for (item, outcome) in staged.into_iter().zip(outcomes) {
+            match outcome {
+                Ok(Some(_)) => {
+                    report.added = report.added.saturating_add(1);
+                    if item.entry.generation.is_some() {
+                        report.linked = report.linked.saturating_add(1);
+                    }
+                }
+                Ok(None) => report.skipped = report.skipped.saturating_add(1),
+                Err(refusal @ BankError::Confusable { .. }) => report.failures.push(ImportFailure {
+                    path: item.path,
+                    reason: refusal.to_string(),
+                }),
+                Err(error) => return Err(error),
             }
         }
         Ok(())

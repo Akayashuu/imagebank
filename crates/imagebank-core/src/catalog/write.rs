@@ -40,15 +40,15 @@ impl Catalog {
         &self,
         items: &[(&NewEntry, &ImageInfo)],
         actor: &Actor,
-    ) -> Result<Vec<Option<Entry>>, BankError> {
+    ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
         self.write(|transaction| {
             items
                 .iter()
                 .map(|(entry, image)| {
                     entry.annotation.check_limits()?;
                     match add_in(transaction, entry, image, actor) {
-                        Err(BankError::Confusable { .. }) => Ok(None),
-                        outcome => outcome,
+                        Err(refusal @ BankError::Confusable { .. }) => Ok(Err(refusal)),
+                        outcome => outcome.map(Ok),
                     }
                 })
                 .collect()

@@ -95,7 +95,9 @@ An import lists a refused `сор` image beside `cop` in `failures`, with a reas
 that names both names, and leaves the image out. An exact repeat of an existing
 name is still skipped, not refused, and a refused image does not block the
 names after it. A dry run checks the same names against the collection and the
-images it would have added, in batch order.
+images it would have added, in batch order. When another writer takes the
+clashing name between that check and the write, the image is listed in
+`failures` with the same reason.
 
 ## Linking an image to its job
 

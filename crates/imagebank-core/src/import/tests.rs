@@ -7,6 +7,7 @@ use crate::image::fixture::png;
 
 fn staged(bytes: usize) -> StagedImage {
     StagedImage {
+        path: PathBuf::from("frame.png"),
         entry: NewEntry {
             project: "pets".parse().unwrap(),
             collection: "batch".parse().unwrap(),
@@ -46,6 +47,7 @@ fn a_chunk_closes_once_it_reaches_the_image_cap() {
 fn staged_image(name: &str, salt: u8) -> StagedImage {
     let bytes = png(1, 1, salt);
     StagedImage {
+        path: PathBuf::from(format!("{name}.png")),
         entry: NewEntry {
             project: "pets".parse().unwrap(),
             collection: "batch".parse().unwrap(),
@@ -113,4 +115,19 @@ fn a_chunk_that_fails_after_writing_one_blob_leaves_none_behind() {
         Err(BankError::Io { .. })
     ));
     assert!(!blob.exists());
+}
+
+#[test]
+fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    let mut chunk = vec![staged_image("сор", 2)];
+    let mut report = ImportReport::default();
+    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    assert_eq!((report.added, report.skipped), (0, 0));
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
+    assert!(report.failures[0].reason.contains("cop"));
 }

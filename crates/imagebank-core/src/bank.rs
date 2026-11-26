@@ -69,6 +69,7 @@ fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
 }
 
 pub(crate) struct StagedImage {
+    pub(crate) path: PathBuf,
     pub(crate) entry: NewEntry,
     pub(crate) image: ImageInfo,
     pub(crate) bytes: Vec<u8>,
@@ -147,7 +148,7 @@ impl Bank {
         &self,
         chunk: &[StagedImage],
         actor: &Actor,
-    ) -> Result<Vec<Option<Entry>>, BankError> {
+    ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
@@ -166,7 +167,7 @@ impl Bank {
         drop(writing);
         match outcomes {
             Ok(outcomes) => {
-                if outcomes.iter().any(Option::is_none) {
+                if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
                     self.discard_unreferenced(&written)?;
                 }
                 Ok(outcomes)
