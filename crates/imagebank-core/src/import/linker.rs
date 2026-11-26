@@ -8,7 +8,7 @@ mod locations;
 
 pub(super) use self::index::IndexOverflow;
 use self::index::{Index, MAX_REFERENCE_SEPARATORS};
-use self::locations::{Locations, MAX_JOB_DEPTH};
+use self::locations::{LocationBudget, Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -32,6 +32,8 @@ pub(super) enum ManifestError {
     NotAnObject,
     #[error(transparent)]
     Index(#[from] IndexOverflow),
+    #[error(transparent)]
+    Budget(#[from] LocationBudget),
 }
 
 #[derive(Debug)]
@@ -39,7 +41,7 @@ pub(super) struct Manifest {
     document: Value,
     locations: Locations,
     index: Index,
-    scrubbed: Vec<OnceCell<Option<ScrubbedJob>>>,
+    scrubbed: Vec<OnceCell<Option<Box<ScrubbedJob>>>>,
 }
 
 #[derive(Debug)]
@@ -71,7 +73,7 @@ impl Manifest {
         if !document.is_object() {
             return Err(ManifestError::NotAnObject);
         }
-        let locations = Locations::collect(&document);
+        let locations = Locations::collect(&document)?;
         let index = Index::build(locations.jobs.iter().enumerate().filter_map(|(position, &node)| {
             let job = locations.value_at(&document, node)?.as_object()?;
             Some((position, job))
@@ -137,8 +139,8 @@ impl Manifest {
     fn scrubbed_job(&self, position: usize) -> Option<&ScrubbedJob> {
         self.scrubbed
             .get(position)?
-            .get_or_init(|| self.scrub(position))
-            .as_ref()
+            .get_or_init(|| self.scrub(position).map(Box::new))
+            .as_deref()
     }
 
     fn scrub(&self, position: usize) -> Option<ScrubbedJob> {
@@ -412,6 +414,26 @@ mod tests {
             1
         );
         assert_eq!(findings.dropped, 200);
+    }
+
+    #[test]
+    fn a_manifest_with_more_job_locations_than_the_budget_is_refused() {
+        let jobs = vec!["{}"; locations::MAX_LOCATION_NODES].join(",");
+        let text = format!("{{\"jobs\":[{jobs}]}}");
+        assert!(matches!(
+            Manifest::parse(&text),
+            Err(ManifestError::Budget(LocationBudget::Nodes))
+        ));
+    }
+
+    #[test]
+    fn a_deep_manifest_with_large_keys_is_refused_by_the_key_byte_budget() {
+        let key = "k".repeat(1 << 20);
+        let text = format!("{}{}{}", format!("{{\"{key}\":").repeat(17), "{}", "}".repeat(17));
+        assert!(matches!(
+            Manifest::parse(&text),
+            Err(ManifestError::Budget(LocationBudget::Bytes))
+        ));
     }
 }
 
