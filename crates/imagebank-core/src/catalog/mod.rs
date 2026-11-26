@@ -15,7 +15,7 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::migrate::migrate;
 
-use crate::confusables::casefold;
+use crate::confusables::{casefold, skeleton_of};
 use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
 
@@ -74,15 +74,7 @@ impl Catalog {
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
-        connection.create_scalar_function(
-            "casefold",
-            1,
-            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-            |context| {
-                let value: Option<String> = context.get(0)?;
-                Ok(value.map(|text| casefold(&text)))
-            },
-        )?;
+        register_functions(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
         Ok(connection)
     }
@@ -117,6 +109,18 @@ impl Catalog {
             Ok(value)
         })
     }
+}
+
+pub(crate) fn register_functions(connection: &Connection) -> rusqlite::Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    connection.create_scalar_function("casefold", 1, flags, |context| {
+        let value: Option<String> = context.get(0)?;
+        Ok(value.map(|text| casefold(&text)))
+    })?;
+    connection.create_scalar_function("skeleton", 1, flags, |context| {
+        let value: Option<String> = context.get(0)?;
+        Ok(value.map(|text| skeleton_of(&text)))
+    })
 }
 
 pub(crate) fn now() -> Timestamp {
