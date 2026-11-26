@@ -124,23 +124,31 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
-- A search filtered by status chooses its join order per query. Before the
-  page, a count of matching annotations runs bounded at 1,001 rows, through the
-  `annotation_status` index that migration 0004 adds. At most 1,000 matches
-  (`RARE_STATUS_MATCHES` in `catalog/read.rs`) start from the annotations and
-  sort the few rows they yield. More matches read the entries newest first from
-  the `entry_created` index and look each annotation up by its key, so the page
-  needs no temporary sort. The count that runs before each page always keeps
-  the planner's free join order, so a status page is not slowed by its count.
-  Other filters keep the earlier join order.
+- A search chooses its join order per query. Before the page, a bounded count
+  of matching annotations runs (at most 2,001 rows, `SELECTIVE_MATCHES` in
+  `catalog/plan.rs`), through the `annotation_status` index that migration 0004
+  adds. At most 2,000 matches start from the annotations and sort the few rows
+  they yield. More matches read the entries newest first from the
+  `entry_created` index and look each annotation up by its key, so the page
+  needs no temporary sort. When the status is dense and another filter is
+  selective (its seed, generator, tag, collection or project matches at most
+  2,000 entries, counted the same bounded way), the search starts from that
+  filter's index instead, so a rare seed does not scan every entry. The count
+  that runs before each page always keeps the planner's free join order, so a
+  status page is not slowed by its count. Other filters keep the earlier join
+  order.
 - Measured on the 200,000-entry fixture, release CLI, `search --limit 100`,
-  median of 5, with head run back to back on the same bank:
-  100 reject annotations (1 in 2,000) took 94 ms on head and 5 ms now;
-  100,000 keep annotations took 51 to 53 ms on head and 55 ms now. The
-  threshold of 1,000 was set against two mid-density banks, 2,100 matches took
-  14 ms and 8,100 matches took 16 ms, where a threshold of 4,096 gave 18 ms and
-  24 ms. Those mid-density counts are above the 10.5 ms reject target, and the
-  crossover was measured at three densities, not swept finely.
+  head and this branch run back to back on the same bank:
+  - 100 reject annotations (1 in 2,000): 134 ms on head, 9.3 ms now.
+  - 100,000 keep annotations: 51 to 53 ms on head and 55 ms now. This query is
+    dominated by the total count, which scans every match.
+  - Mid densities with the 2,000 threshold: 2,100 matches 8.6 ms, 8,100 matches
+    12.3 ms. The threshold was set against these two banks only, and the
+    crossover was not swept finely.
+  - Dense keep with a seed matching at most one entry (median of 5): 0.098 s on
+    head and 0.002 s now for seed 999999, and 0.100 s and 0.002 s for seed 7.
+    Generator gen-3, project and collection queries on the same bank were
+    unchanged within noise.
 - Core search can continue from a keyset cursor: `SearchQuery::after` takes the
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text
