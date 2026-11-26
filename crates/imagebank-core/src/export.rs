@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::Serialize;
 use serde_json::{Map, Value};
 use tempfile::TempDir;
@@ -114,6 +116,7 @@ impl Bank {
         let manifest_path = staging.path().join(MANIFEST_FILE);
         let text = serde_json::to_string_pretty(&manifest).map_err(BankError::corrupt)?;
         fs::write(&manifest_path, text).map_err(BankError::io(FileAction::Write, &manifest_path))?;
+        clear_empty_target(target)?;
         publish(&staging, target)?;
         Ok(ExportReport {
             directory: target.to_owned(),
@@ -181,10 +184,16 @@ fn staging_dir(target: &Path) -> Result<TempDir, BankError> {
 }
 
 fn publish(staging: &TempDir, target: &Path) -> Result<(), BankError> {
+    renameat_with(CWD, staging.path(), CWD, target, RenameFlags::NOREPLACE)
+        .map_err(io::Error::from)
+        .map_err(BankError::io(FileAction::Write, target))
+}
+
+fn clear_empty_target(target: &Path) -> Result<(), BankError> {
     if target.exists() {
         fs::remove_dir(target).map_err(BankError::io(FileAction::Write, target))?;
     }
-    fs::rename(staging.path(), target).map_err(BankError::io(FileAction::Write, target))
+    Ok(())
 }
 
 #[derive(Default)]
@@ -259,4 +268,25 @@ fn truncate_bytes(text: &str, max: usize) -> &str {
 fn ancestors(path: &str) -> impl Iterator<Item = &str> {
     path.rmatch_indices('/')
         .map(|(index, _)| path.get(..index).unwrap_or_default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::publish;
+    use std::fs;
+
+    #[test]
+    fn publish_never_replaces_a_target_that_appeared_meanwhile() {
+        let parent = tempfile::tempdir().unwrap();
+        let staging = tempfile::Builder::new()
+            .prefix(".staging")
+            .tempdir_in(parent.path())
+            .unwrap();
+        fs::write(staging.path().join("manifest.json"), "exported").unwrap();
+        let target = parent.path().join("out");
+        fs::create_dir(&target).unwrap();
+        assert!(publish(&staging, &target).is_err());
+        assert!(target.is_dir());
+        assert!(!target.join("manifest.json").exists());
+    }
 }
