@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::annotation::{Annotation, AnnotationChange};
-use crate::blob::{BlobStore, GcReport};
+use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing, Refusal};
@@ -30,6 +30,7 @@ const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
 const GARBAGE_MIN_AGE: Duration = Duration::from_secs(3600);
+const GARBAGE_BATCH_FILES: usize = 256;
 /// The longest an add waits for a running `gc`, kept under the HTTP request timeout.
 pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(10);
 /// The longest a `gc` or a removal waits for the bank's other writers to finish.
@@ -45,6 +46,8 @@ pub struct Bank {
     pub(crate) catalog: Catalog,
     pub(crate) blobs: BlobStore,
     anchor: Arc<LockAnchor>,
+    #[cfg(test)]
+    between_batches: Option<fn(&LockAnchor)>,
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), BankError> {
@@ -115,6 +118,8 @@ impl Bank {
             catalog: Catalog::open(&root.join(INDEX_FILE))?,
             blobs: BlobStore::new(blob_root),
             anchor,
+            #[cfg(test)]
+            between_batches: None,
             root,
         })
     }
@@ -382,55 +387,51 @@ impl Bank {
     /// Removes blobs no image refers to and temporary files left by interrupted writes.
     ///
     /// Only files older than an hour go, so a write in progress in another
-    /// process keeps its blob.
+    /// process keeps its blob. The folders are walked without the bank's
+    /// lock. The removals then take the exclusive lock in batches of 256
+    /// files, and each batch releases it before the next one is taken. Every
+    /// blob is checked against the index again under the lock, so an add that
+    /// landed during the walk keeps its blob. An add waits at most one batch.
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::Io`] when a file cannot be listed or removed.
+    /// Returns [`BankError::Held`] when a batch cannot get the lock in time,
+    /// and [`BankError::Io`] when a file cannot be listed or removed. Removals
+    /// made before the error stay made.
     pub fn collect_garbage(&self) -> Result<GcReport, BankError> {
-        let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
         let referenced = self.catalog.image_hashes()?;
-        self.blobs.collect_garbage(&referenced, GARBAGE_MIN_AGE)
+        let found = self.blobs.find_garbage(&referenced, GARBAGE_MIN_AGE)?;
+        let mut report = GcReport::default();
+        let mut pending = found.as_slice();
+        loop {
+            let (batch, rest) = pending.split_at(pending.len().min(GARBAGE_BATCH_FILES));
+            #[cfg(test)]
+            if let Some(hook) = self.between_batches {
+                hook(&self.anchor);
+            }
+            let _sweeping = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
+            for garbage in batch {
+                if self.still_garbage(garbage)? {
+                    garbage.remove(&mut report)?;
+                }
+            }
+            if rest.is_empty() {
+                return Ok(report);
+            }
+            pending = rest;
+        }
+    }
+
+    fn still_garbage(&self, garbage: &Garbage) -> Result<bool, BankError> {
+        if garbage.is_temp() {
+            return Ok(true);
+        }
+        Ok(match garbage.stem().parse::<ImageHash>() {
+            Ok(hash) => !self.catalog.image_stored(&hash)?,
+            Err(_) => true,
+        })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::ffi::OsString;
-    use std::path::PathBuf;
-
-    use super::data_base;
-
-    fn os(text: &str) -> OsString {
-        OsString::from(text)
-    }
-
-    #[test]
-    fn an_absolute_home_gives_the_local_share_folder() {
-        assert_eq!(
-            data_base(None, Some(os("/home/someone"))),
-            Some(PathBuf::from("/home/someone/.local/share"))
-        );
-    }
-
-    #[test]
-    fn a_relative_home_gives_no_data_folder() {
-        assert_eq!(data_base(None, Some(os("relative/home"))), None);
-    }
-
-    #[test]
-    fn an_absolute_xdg_data_home_wins_over_home() {
-        assert_eq!(
-            data_base(Some(os("/srv/data")), Some(os("/home/someone"))),
-            Some(PathBuf::from("/srv/data"))
-        );
-    }
-
-    #[test]
-    fn a_relative_xdg_data_home_falls_back_to_an_absolute_home() {
-        assert_eq!(
-            data_base(Some(os("relative/data")), Some(os("/home/someone"))),
-            Some(PathBuf::from("/home/someone/.local/share"))
-        );
-    }
-}
+mod tests;

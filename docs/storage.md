@@ -86,10 +86,13 @@ following links each time it opens.
 - A file `gc.lock` in the data directory, created when the bank opens,
   serialises collection against writes. The bank pins that file when it opens; if it is later replaced, each add and `gc` refuses with a `Replaced` refusal instead of locking a file no other writer shares. Each add, and each chunk of an import,
   holds a shared lock from the blob write until its catalog rows are committed. `gc` waits up to 10 seconds
-  for the exclusive lock and fails with a held error if it does not get it. It
-  then keeps the lock for its whole run, including the read of the referenced hashes, so an
-  add in flight is never swept and a blob written by an add is never removed
-  before its row exists. The lock is an advisory `flock`, released when the
+  for the exclusive lock before each batch and fails with a held error if it
+  does not get it. It walks the folders without the lock. It then removes the
+  candidates in batches of 256 files, taking the exclusive lock for each batch
+  and releasing it before the next, so an add waits at most one batch. Each
+  candidate is checked against the index again under the lock, so a blob
+  written by an add is never removed before its row exists, and an add in
+  flight is never swept. The lock is an advisory `flock`, released when the
   process ends.
 - The lock is not fair: `flock` gives no queue, so a steady stream of adds can
   delay a waiting `gc`. An add waits at most `SHARED_LOCK_WAIT` (10 seconds)

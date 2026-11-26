@@ -1,7 +1,8 @@
 use std::collections::HashSet;
 use std::io;
 use std::os::fd::{AsFd, OwnedFd};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, open, openat, statat, unlinkat};
@@ -11,15 +12,60 @@ use super::{BlobStore, GcReport, TEMP_PREFIX};
 use crate::error::{BankError, FileAction};
 use crate::private_file::errno_error;
 
+pub(crate) struct Garbage {
+    shard: Rc<OwnedFd>,
+    shard_path: PathBuf,
+    name: String,
+    min_age: Duration,
+}
+
+impl Garbage {
+    pub(crate) fn stem(&self) -> &str {
+        self.name.split('.').next().unwrap_or_default()
+    }
+
+    pub(crate) fn is_temp(&self) -> bool {
+        self.name.starts_with(TEMP_PREFIX)
+    }
+
+    pub(crate) fn remove(&self, report: &mut GcReport) -> Result<(), BankError> {
+        let path = self.shard_path.join(&self.name);
+        let listed = match statat(&*self.shard, &self.name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(listed) => listed,
+            Err(Errno::NOENT) => return Ok(()),
+            Err(errno) => return Err(errno_error(&path, errno)),
+        };
+        if FileType::from_raw_mode(listed.st_mode) != FileType::RegularFile
+            || !is_older_than(&listed, self.min_age)
+        {
+            return Ok(());
+        }
+        match unlinkat(&*self.shard, &self.name, AtFlags::empty()) {
+            Ok(()) => {}
+            Err(Errno::NOENT) => return Ok(()),
+            Err(errno) => return Err(BankError::io(FileAction::Remove, &path)(io::Error::from(errno))),
+        }
+        report.bytes_freed = report
+            .bytes_freed
+            .saturating_add(u64::try_from(listed.st_size).unwrap_or_default());
+        if self.is_temp() {
+            report.temp_files_removed = report.temp_files_removed.saturating_add(1);
+        } else {
+            report.blobs_removed = report.blobs_removed.saturating_add(1);
+        }
+        Ok(())
+    }
+}
+
 impl BlobStore {
-    pub(crate) fn collect_garbage(
+    pub(crate) fn find_garbage(
         &self,
         referenced: &HashSet<String>,
         min_age: Duration,
-    ) -> Result<GcReport, BankError> {
-        let mut report = GcReport::default();
+    ) -> Result<Vec<Garbage>, BankError> {
+        let mut found = Vec::new();
         let Some(blobs) = open_root(&self.root)? else {
-            return Ok(report);
+            return Ok(found);
         };
         for shard in names(&blobs, &self.root)? {
             let shard_path = self.root.join(&shard);
@@ -30,11 +76,14 @@ impl BlobStore {
             if let Some(hook) = self.after_shard_open {
                 hook(&shard_path);
             }
-            for file in names(&shard_dir, &shard_path)? {
-                collect_file(&shard_dir, &shard_path, &file, referenced, min_age, &mut report)?;
+            let shard_dir = Rc::new(shard_dir);
+            for name in names(&*shard_dir, &shard_path)? {
+                if let Some(garbage) = candidate(&shard_dir, &shard_path, name, referenced, min_age)? {
+                    found.push(garbage);
+                }
             }
         }
-        Ok(report)
+        Ok(found)
     }
 }
 
@@ -83,43 +132,31 @@ fn names(directory: &impl AsFd, path: &Path) -> Result<Vec<String>, BankError> {
     Ok(found)
 }
 
-fn collect_file(
-    shard: &OwnedFd,
+fn candidate(
+    shard: &Rc<OwnedFd>,
     shard_path: &Path,
-    name: &str,
+    name: String,
     referenced: &HashSet<String>,
     min_age: Duration,
-    report: &mut GcReport,
-) -> Result<(), BankError> {
-    let path = shard_path.join(name);
-    let listed = match statat(shard, name, AtFlags::SYMLINK_NOFOLLOW) {
+) -> Result<Option<Garbage>, BankError> {
+    let path = shard_path.join(&name);
+    let listed = match statat(&**shard, &name, AtFlags::SYMLINK_NOFOLLOW) {
         Ok(listed) => listed,
-        Err(Errno::NOENT) => return Ok(()),
+        Err(Errno::NOENT) => return Ok(None),
         Err(errno) => return Err(errno_error(&path, errno)),
     };
     if FileType::from_raw_mode(listed.st_mode) != FileType::RegularFile {
-        return Ok(());
+        return Ok(None);
     }
     let is_temp = name.starts_with(TEMP_PREFIX);
     let stem = name.split('.').next().unwrap_or_default();
     let removable = (is_temp || !referenced.contains(stem)) && is_older_than(&listed, min_age);
-    if !removable {
-        return Ok(());
-    }
-    match unlinkat(shard, name, AtFlags::empty()) {
-        Ok(()) => {}
-        Err(Errno::NOENT) => return Ok(()),
-        Err(errno) => return Err(BankError::io(FileAction::Remove, &path)(io::Error::from(errno))),
-    }
-    report.bytes_freed = report
-        .bytes_freed
-        .saturating_add(u64::try_from(listed.st_size).unwrap_or_default());
-    if is_temp {
-        report.temp_files_removed = report.temp_files_removed.saturating_add(1);
-    } else {
-        report.blobs_removed = report.blobs_removed.saturating_add(1);
-    }
-    Ok(())
+    Ok(removable.then(|| Garbage {
+        shard: Rc::clone(shard),
+        shard_path: shard_path.to_owned(),
+        name,
+        min_age,
+    }))
 }
 
 fn is_older_than(listed: &Stat, min_age: Duration) -> bool {
@@ -146,7 +183,7 @@ mod tests {
 
     use std::path::Path;
 
-    use super::super::BlobStore;
+    use super::super::{BlobStore, GcReport};
 
     fn swap_shard_for_link_to_outside(shard: &Path) {
         let Some(directory) = shard.parent().and_then(Path::parent) else {
@@ -169,7 +206,10 @@ mod tests {
         fs::write(outside.join("abcdef.png"), b"outside").unwrap();
         let mut store = BlobStore::new(blobs);
         store.after_shard_open = Some(swap_shard_for_link_to_outside);
-        store.collect_garbage(&HashSet::new(), Duration::ZERO).unwrap();
+        let mut report = GcReport::default();
+        for garbage in store.find_garbage(&HashSet::new(), Duration::ZERO).unwrap() {
+            garbage.remove(&mut report).unwrap();
+        }
         assert_eq!(fs::read(outside.join("abcdef.png")).unwrap(), b"outside");
     }
 }

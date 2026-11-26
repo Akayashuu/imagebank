@@ -13,6 +13,8 @@ use crate::private_file::{ensure_free_space, open_no_follow, refused};
 
 mod gc;
 
+pub(crate) use gc::Garbage;
+
 const TEMP_PREFIX: &str = ".tmp";
 
 /// Immutable image files named by their SHA-256, under `<data>/blobs`.
@@ -264,10 +266,22 @@ mod tests {
         put(&store, &kept_info, &kept);
         put(&store, &dropped_info, &dropped);
         let referenced = HashSet::from([kept_info.hash.to_string()]);
-        let report = store.collect_garbage(&referenced, Duration::ZERO).unwrap();
+        let report = sweep(&store, &referenced, Duration::ZERO).unwrap();
         assert_eq!(report.blobs_removed, 1);
         assert!(store.path(&kept_info.hash, kept_info.format).is_file());
         assert!(!store.path(&dropped_info.hash, dropped_info.format).exists());
+    }
+
+    fn sweep(
+        store: &BlobStore,
+        referenced: &HashSet<String>,
+        min_age: Duration,
+    ) -> Result<GcReport, BankError> {
+        let mut report = GcReport::default();
+        for garbage in store.find_garbage(referenced, min_age)? {
+            garbage.remove(&mut report)?;
+        }
+        Ok(report)
     }
 
     #[test]
@@ -301,9 +315,7 @@ mod tests {
         fs::create_dir(blobs.join("cd")).unwrap();
         symlink(&outside, blobs.join("ab")).unwrap();
         symlink(outside.join("keep.png"), blobs.join("cd/ef.png")).unwrap();
-        let report = BlobStore::new(blobs.clone())
-            .collect_garbage(&HashSet::new(), Duration::ZERO)
-            .unwrap();
+        let report = sweep(&BlobStore::new(blobs.clone()), &HashSet::new(), Duration::ZERO).unwrap();
         assert_eq!(report.blobs_removed, 0);
         assert!(outside.join("keep.png").is_file());
         assert!(
