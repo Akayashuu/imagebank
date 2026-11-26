@@ -195,9 +195,14 @@ pub(crate) struct Sweeping {
 }
 
 pub(crate) fn lock_sweep_within(anchor: &LockAnchor, wait: Duration) -> Result<Sweeping, BankError> {
+    let started = Instant::now();
     let (path, announce) = anchor.marker(GC_SWEEP_FILE)?;
     wait_for(&path, &announce, wait, fs::File::try_lock)?;
-    let exclusive = lock_exclusive_within(anchor, wait)?;
+    let exclusive = match lock_exclusive_within(anchor, wait.saturating_sub(started.elapsed())) {
+        Ok(file) => file,
+        Err(BankError::Held { .. }) => return Err(BankError::Held { waited: wait }),
+        Err(error) => return Err(error),
+    };
     Ok(Sweeping {
         _exclusive: exclusive,
         _announce: announce,

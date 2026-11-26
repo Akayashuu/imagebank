@@ -14,7 +14,7 @@ use crate::catalog::Catalog;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, Refusal};
 use crate::image::{ImageFormat, ImageHash, fixture};
-use crate::lock::lock_exclusive_within;
+use crate::lock::{lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
 use serde_json::Value;
 use std::sync::Arc;
@@ -408,4 +408,23 @@ fn an_empty_directory_planted_at_the_target_before_publish_is_not_replaced() {
         })
         .count();
     assert_eq!(leftovers, 0);
+}
+
+#[test]
+fn a_sweep_waits_out_a_writer_holding_the_anchor_for_twelve_seconds() {
+    let directory = TempDir::new().unwrap();
+    let data = directory.path().join("data");
+    let bank = Bank::open(&data).unwrap();
+    let shard = data.join("blobs").join("00");
+    for index in 0..3 {
+        old_file(&shard.join(format!("{index:064x}.png")), b"stored");
+    }
+    let writer = lock_shared_within(&bank.anchor, Duration::ZERO).unwrap();
+    let release = thread::spawn(move || {
+        thread::sleep(Duration::from_secs(12));
+        drop(writer);
+    });
+    let report = bank.collect_garbage().unwrap();
+    release.join().unwrap();
+    assert_eq!(report.blobs_removed, 3);
 }

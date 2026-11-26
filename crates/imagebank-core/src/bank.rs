@@ -32,6 +32,8 @@ const GARBAGE_BATCH_FILES: usize = 256;
 pub const SHARED_LOCK_WAIT: Duration = Duration::from_secs(10);
 /// The longest a `gc` or a removal waits for the bank's other writers to finish.
 pub const EXCLUSIVE_LOCK_WAIT: Duration = Duration::from_secs(10);
+/// The longest a `gc` sweep waits for the writers in flight before it gives up with [`BankError::Held`].
+pub const SWEEP_DRAIN_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
@@ -413,7 +415,7 @@ impl Bank {
 
     fn sweep_batch(&self, batch: &[Garbage], report: &mut GcReport) -> Result<(), BankError> {
         let hashes: Vec<Option<ImageHash>> = batch.iter().map(kept_hash).collect();
-        let _sweeping = lock_sweep_within(&self.anchor, EXCLUSIVE_LOCK_WAIT)?;
+        let _sweeping = lock_sweep_within(&self.anchor, SWEEP_DRAIN_DEADLINE)?;
         let candidates: Vec<&ImageHash> = hashes.iter().flatten().collect();
         let stored = self.catalog.stored_among(&candidates)?;
         for (garbage, hash) in batch.iter().zip(&hashes) {

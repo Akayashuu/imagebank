@@ -9,7 +9,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use imagebank_core::{BankError, EXCLUSIVE_LOCK_WAIT};
+use imagebank_core::{BankError, SWEEP_DRAIN_DEADLINE};
 
 use entries::new_entry;
 use support::{bank, owner, png};
@@ -22,9 +22,9 @@ fn a_collection_held_out_by_a_writer_fails_after_its_bounded_wait() {
     holder.lock_shared().unwrap();
     let (sender, receiver) = mpsc::channel();
     thread::spawn(move || sender.send(bank.collect_garbage()));
-    let outcome = receiver.recv_timeout(EXCLUSIVE_LOCK_WAIT + Duration::from_secs(30));
+    let outcome = receiver.recv_timeout(SWEEP_DRAIN_DEADLINE + Duration::from_secs(30));
     assert!(matches!(
         outcome,
-        Ok(Err(BankError::Held { waited })) if waited == EXCLUSIVE_LOCK_WAIT
+        Ok(Err(BankError::Held { waited })) if waited == SWEEP_DRAIN_DEADLINE
     ));
 }
