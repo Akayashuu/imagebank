@@ -188,7 +188,7 @@ impl NewEntry {
     }
 }
 
-/// The source of a stored entry: the path when every part is a name, else its file name; `None` when nothing is left.
+/// A stored entry's source: its path if every part is a name, else its file name, or `None`.
 #[must_use]
 pub fn source_label(path: &Path) -> Option<String> {
     let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
