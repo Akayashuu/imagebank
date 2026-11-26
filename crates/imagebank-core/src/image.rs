@@ -13,6 +13,12 @@ pub use structure::StructureFault;
 /// The largest image the bank accepts, in bytes.
 pub const MAX_IMAGE_BYTES: usize = 32 * 1024 * 1024;
 
+/// The largest width or height the bank accepts, in pixels.
+pub const MAX_IMAGE_SIDE: u32 = 16_384;
+
+/// The largest pixel count the bank accepts, in all.
+pub const MAX_IMAGE_PIXELS: u64 = 64 * 1024 * 1024;
+
 const HASH_HEX_CHARS: usize = 64;
 const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
@@ -191,7 +197,8 @@ impl ImageInfo {
     /// # Errors
     ///
     /// Returns [`UnsupportedImage`] when the bytes are too large, are not
-    /// PNG, `WebP`, GIF or JPEG, or carry no readable dimensions.
+    /// PNG, `WebP`, GIF or JPEG, carry no readable dimensions, or declare
+    /// dimensions above [`MAX_IMAGE_SIDE`] or [`MAX_IMAGE_PIXELS`].
     pub fn read(bytes: &[u8]) -> Result<Self, UnsupportedImage> {
         if bytes.len() > MAX_IMAGE_BYTES {
             return Err(UnsupportedImage::TooLarge { bytes: bytes.len() });
@@ -206,6 +213,9 @@ impl ImageInfo {
         if width == 0 || height == 0 {
             return Err(UnsupportedImage::ZeroSize { width, height });
         }
+        if !within_pixel_limits(width, height) {
+            return Err(UnsupportedImage::TooManyPixels { width, height });
+        }
         Ok(Self {
             hash: ImageHash::of(bytes),
             format,
@@ -214,6 +224,14 @@ impl ImageInfo {
             bytes: u64::try_from(bytes.len())?,
         })
     }
+}
+
+fn within_pixel_limits(width: u32, height: u32) -> bool {
+    width <= MAX_IMAGE_SIDE
+        && height <= MAX_IMAGE_SIDE
+        && u64::from(width)
+            .checked_mul(u64::from(height))
+            .is_some_and(|pixels| pixels <= MAX_IMAGE_PIXELS)
 }
 
 /// Why some bytes are not an image the bank stores.
@@ -248,6 +266,16 @@ pub enum UnsupportedImage {
     /// The header declares no pixels: a width or a height of zero.
     #[error("the image has no pixels: {width}x{height}")]
     ZeroSize {
+        /// The declared width.
+        width: u32,
+        /// The declared height.
+        height: u32,
+    },
+    /// The header declares a side or a pixel count above the limits.
+    #[error(
+        "the image is {width}x{height}, the bank takes at most {MAX_IMAGE_SIDE} pixels a side and {MAX_IMAGE_PIXELS} pixels in all"
+    )]
+    TooManyPixels {
         /// The declared width.
         width: u32,
         /// The declared height.
@@ -339,6 +367,38 @@ mod tests {
         );
         assert_eq!(first.as_str().parse::<ImageHash>().unwrap(), first);
         "ABC".parse::<ImageHash>().unwrap_err();
+    }
+
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
+        bytes.extend_from_slice(&width.to_be_bytes());
+        bytes.extend_from_slice(&height.to_be_bytes());
+        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
+        bytes
+    }
+
+    #[test]
+    fn a_header_declaring_absurd_dimensions_is_refused() {
+        for (width, height) in [
+            (u32::MAX, u32::MAX),
+            (16_385, 1),
+            (MAX_IMAGE_SIDE, MAX_IMAGE_SIDE),
+        ] {
+            assert!(
+                matches!(
+                    ImageInfo::read(&png_header(width, height)),
+                    Err(UnsupportedImage::TooManyPixels { .. })
+                ),
+                "{width}x{height} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_header_at_the_limits_is_accepted() {
+        let info = ImageInfo::read(&png_header(MAX_IMAGE_SIDE, 4096)).unwrap();
+        assert_eq!((info.width, info.height), (MAX_IMAGE_SIDE, 4096));
     }
 
     #[test]

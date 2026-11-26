@@ -18,6 +18,16 @@ is imported as a single batch instead, and so is a `<dir>` that holds images
 but no sub-directory with images. Images are found at any depth inside a
 batch. The collection name is the folder name normalized to a slug.
 
+## Links are never followed
+
+Symbolic links are never followed, anywhere in the tree. A symlinked batch
+folder, a symlinked image, a symlinked `manifest.json` and a symlink inside a
+batch are each listed in `failures` with their path relative to `<dir>` and
+the reason, and nothing behind them is read. The manifest is opened without
+following a link, and only a regular file is read, so a named pipe or a
+device cannot block the import. The root folder itself is canonicalized
+because it is the path the operator typed; nothing inside it is resolved.
+
 ## Naming entries
 
 An entry is named after its file stem (`casino_a` for
@@ -28,8 +38,71 @@ images still share that name, which happens for `casino.png` and
 `casino.jpg` in one folder, both get their extension after a colon
 (`casino:png`, `casino:jpg`). If a name is still taken, the later image gets
 a counter (`casino:jpg:2`). Images are visited in sorted path order, so the
-names are the same on every run. No image is dropped for its name. The
-entry's `source_path` is the absolute path of the file it was read from.
+names are the same on every run. An image is left out for its name only when
+that name cannot be used, as described below. The entry's `source_path` is the
+path of the file it was read from, relative to the imported folder (for example
+`2026-11-21-pets/sources/casino_a.png`), so no absolute path of the machine is
+stored.
+
+An image whose name would contain a Unicode format character (zero-width
+spaces, bidirectional marks and overrides, the invisible operators,
+byte-order marks, language tags and similar characters of the general
+category `Cf`) is refused: it would look like another name and could hide
+text from a reader. It is listed in `failures` and left out. The one
+exception is a zero-width joiner (U+200D) or non-joiner (U+200C) whose two
+neighbours are both non-ASCII letters, marks, emoji or symbols of the same
+script, as in `family-👨‍👩‍👧` or Persian words written with a non-joiner. A
+joiner next to an ASCII character, or between two characters of different
+scripts, is refused, so `pay` + U+200D + `pal` cannot pass for `paypal`; at an
+edge of the name or next to a space, a control or any other format character,
+it is refused too.
+
+A name must satisfy the Highly Restrictive level of Unicode Technical Standard
+#39 (restriction level detection, as implemented by the `unicode-security`
+crate). Only the letters of the name are counted: digits, punctuation, spaces,
+marks, joiners and emoji are ignored. The letters must be in one script, or be
+Latin with Han, Hiragana and Katakana, or Latin with Han and Bopomofo, or Latin
+with Han and Hangul, or Han with one of those scripts, so `héros 猫` is kept.
+A Cyrillic `а` in `pаypal` (Latin with Cyrillic) is refused, and so is any
+other mix the standard does not allow, such as Latin with Greek or Cyrillic.
+
+Every insert refuses a name whose skeleton, as defined by UTS #39 and given by
+the `skeleton` function of `unicode-security`, equals the skeleton of a
+different name in the same collection. The skeleton maps look-alike characters
+to one form, so the Cyrillic `с`, `о` and `р` become Latin `c`, `o` and `p`.
+The comparison ignores letter case too, so `Cop` beside `cop` is refused. The
+name is lowercased character by character with the Unicode lowercase mapping,
+and a final sigma is folded into sigma, so `ΟΔΟΣ`, `οδος` and `οδοσ` share one
+key. This is not full case folding: `ß` and `ss` stay different names. The same
+rule is the `casefold` SQL function, the name normalisation and the search.
+Each entry stores that key in a `name_skeleton` column that the database
+requires (`NOT NULL`), under a `UNIQUE (collection, name_skeleton)` constraint.
+Inside the write transaction the name is first looked up by that key, and a
+clash is refused with the name already held. The constraint is the backstop for
+two concurrent writers: when it fires, the same lookup finds the clashing name.
+So `add` (CLI, MCP `bank_add`, HTTP upload) and `import` refuse the same names,
+two concurrent adds of confusable names store at most one of them, and the
+lookup is an index hit whatever the size of the collection. An HTTP upload
+answers `409 conflict`, like an exact duplicate.
+
+The bank predating the key is migrated when it opens. Its keys are filled in
+from the names, oldest entry first. An entry whose key is already held by an
+older entry keeps its existing row, with the key `skeleton`, a NUL character
+and the entry id, so the open never fails. Such a pre-existing clash stays
+stored and only a new name that reads the same is refused.
+
+An import lists a refused `сор` image beside `cop` in `failures`, with a reason
+that names both names, and leaves the image out. An exact repeat of an existing
+name is still skipped, not refused, and a refused image does not block the
+names after it. A dry run checks the same names against the collection and the
+images it would have added, in batch order. When another writer takes the
+clashing name between that check and the write, the image is listed in
+`failures` with the same reason.
+
+When the rows of a batch are stored but removing an unreferenced blob fails
+afterwards, the images stay stored and counted as added. The failure is listed
+in `cleanup_failures` (a `cleanup` line in the text output) and the blob is left
+for `gc`, not listed in `failures`.
 
 ## Linking an image to its job
 
@@ -81,26 +154,114 @@ An image with no match is imported without a generation record.
 
 ## Secrets
 
-A key named `secret`, `token`, `password`, `passwd`, `api_key`, `apikey`,
-`authorization`, `cookie`, `private_key`, `access_key`, `secret_key`,
-`client_secret`, `access_token`, `refresh_token`, `auth_token`,
-`bearer_token`, `id_token`, `session_token` or `api_token`, or ending with
-`_secret`, `_password`, `_api_key`, `_private_key` or `_access_key`, anywhere
-in a manifest is dropped, at any depth, before anything is stored. A key
-ending with `_token` is also dropped when its value is a JSON string, so
-`github_token: "ghp_..."` is dropped. The same key is kept when its value is a
-number, a boolean, `null`, an array or an object, so `prompt_token: 5`,
-`max_tokens: 256` and `tokens_used: 3` reach the metadata. The exact names
-above are dropped whatever their value. The match ignores letter case and reads
-`-` as `_`, so `API-Key` is dropped too. The report lists each dropped key
-once under `dropped_secrets`.
+Nothing secret is stored, in the metadata or in a generation's `options`.
+The manifest is an allowlist, not a denylist: only the keys below are kept.
+Every other key is dropped at any depth, together with its whole value, so a
+secret never has to be guessed by its name. The keys are:
+
+`action`, `batch`, `candidate_grid`, `candidates`, `client`, `client_version`,
+`color_palette`, `date`, `delay_ms`, `description`, `detail`, `direction`,
+`first`, `first_frame`, `frame`, `frame_count`, `frames`, `frames_rendered`,
+`grid`, `guidance`, `height`, `imagesize`, `kept`, `kind`, `last`,
+`last_frame`, `mask`, `method`, `model`, `modelname`, `name`, `negative`,
+`negativedescription`, `no_background`, `outline`, `output`, `outputsize`,
+`palette`, `post_processing`, `postprocess`, `prompt`, `purpose`, `seed`,
+`shading`, `size`, `source`, `steps`, `style`, `style_image`, `subject`,
+`text_guidance_scale`, `tier`, `tool`, `view`, `width`, `window`.
+
+They are the fields the import reads, and the generator fields it stores. The
+pixellab manifests of the generator add the structured fields of that group:
+the root `batch`, `date`, `tool`, `tier`, `client` and `client_version`, and
+the per-image `output`, `source`, `grid`, `kept`, `style_image`, `first_frame`,
+`last_frame`, `frame_count`, `text_guidance_scale`, `candidates`, `window`,
+`postprocess`, `post_processing`, `no_background`, `candidate_grid`, `first`,
+`last`, `frames`, `frames_rendered`, `delay_ms`, `kind`, `method`, `mask`, and
+`color_palette` inside `style`. The infrastructure and free-form keys of those
+manifests stay out: `endpoint`, `api`, `run`, `enhance_prompt`, `shipped_to`,
+`note` and `notes`. A key inside an allowed object is judged by the same list,
+so `tool.script` is dropped. An object left empty by that filter is
+dropped too, so a `tool` holding only dropped keys is not stored as `{}`, and
+it counts as one dropped key. The keys `x` and `y` are kept
+only inside `window` and `mask`, so `window.x` and `mask.y` are kept while a
+top-level `x` or `style.x` is dropped. A
+key is folded before it is compared: only ASCII letters and digits are kept,
+lowercased, so `image_size`, `image-size`, `ImageSize` and `IMAGESIZE` are
+all `imagesize`, and `negative-description` is `negativedescription`. A key
+with any non-ASCII character is never folded into an allowed key, so a
+Cyrillic `р` or `а`, or a fullwidth `ｐａｓｓｗｏｒｄ`, is dropped even when it
+looks like an allowed name. NFKC normalisation is deliberately not applied:
+it would only turn non-ASCII keys into ASCII ones, and dropping them is safer.
+
+Keys outside the list, such as `auth`, `authMode`, `session`, `sessionId`,
+`tokenCount`, `max_tokens`, `password`, `api_key`, `p@ssw0rd`, `$ecret` or
+`seed2`, are dropped with their values, whatever those values are. A
+`seed` key is kept whatever its value, and so are `steps`, `width` and the other
+listed keys, but their string values still go through the credential rules
+below. Each dropped key is counted per file in the report (see Report); a drop
+is not a failure, and the rest of the file is imported.
+
+Every string value is scanned for credential shapes, whatever its key. A match
+is redacted and the key is recorded as holding a credential:
+
+- an `Authorization:` header of any scheme (`Basic`, `Digest`, `Token`,
+  `Negotiate`, `AWS4-HMAC-SHA256`, in any case) keeps the word `Authorization`
+  and loses the rest of its value, when the first token after the scheme has
+  at least 8 characters;
+- a bearer token keeps its word and loses its value: an `Authorization:
+  Bearer` header always; a bare `Bearer` followed by one space-free value of
+  at least 16 characters is redacted whole, even without a digit
+  (`Bearer LEAK-NODIGITabcdefghijk`); a bare `Bearer` followed by a value of at
+  least nine characters that holds a digit is redacted too. Prose such as
+  "a bearer carrying a sword" is left alone;
+- a whole string value that is an opaque token is replaced, whatever its key:
+  a hex digest of 32 or more characters that holds an `a` to `f` letter, or a
+  base64 or base64url blob of 24 or more characters with no space, a lowercase
+  letter, an uppercase letter and a digit (`9f86d081...`,
+  `wJalrXUtnFEMI/K7MDENG/...`). A string made only of digits is exempt, so a
+  long numeric `seed` is kept. Accepted consequence: a prompt or description
+  that is only a sha256 hex digest or a base64 blob is redacted, and an opaque
+  value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
+- the user and password of a URL (`https://user:pass@host`) are removed and
+  the URL is kept;
+- a `NAME=value` or `name: value` pair whose name holds a secret word and
+  whose value is a single token of at least 16 characters with no space
+  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value. A shorter
+  value after a secret word is redacted by the next bullet, whatever its
+  length; prose such as "a token: a gold coin" is left alone;
+- a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
+  `credential`, `authorization`, `api_key`, `private_key`, `access_key`)
+  followed by `:` or `=` and one token with no space, which ends the value or
+  is followed by `,`, `;`, a newline or a quote, loses that token whatever its
+  length: `password: hunter2` and `db password: LEAK-HUNTER` keep their word
+  and lose the value. A token followed by more words is prose, so
+  "a token: a gold coin on a table" is left intact;
+- a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
+  `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
+- a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
+  replaced;
+- a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,
+  `rk_live_`, `rk_test_`) is replaced;
+- a `Cookie:` header keeps its word and loses its `name=value` pairs.
+
+Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
+`a red fox`, "my db password is hunter2" and "a token: a gold coin" stay as
+they are. Only structured shapes are redacted, never a word in a sentence.
+
+The same rules apply to the job object that fills `options`, to the prompt,
+the negative prompt, the model and the purpose. A prompt that held a
+credential keeps its other words and is counted in the `redacted` total of
+its file's `dropped_keys` entry. The report never names a key, dropped or
+redacted; it counts them per file.
 
 ## Failures that stop one thing only
 
 A `manifest.json` that cannot be read, is not valid JSON or is not a JSON
 object is listed in `failures` with its path and the reason. That batch is
 skipped whole: its images are not imported and its collection is not
-described. Fix the manifest and import again.
+described. Fix the manifest and import again. A manifest that is a symbolic
+link, a named pipe, a device or any other non-regular file counts as unreadable
+under the same rule: exactly one failure names the manifest, and nothing is
+added from that batch.
 
 A batch folder whose name normalizes to nothing (`!!!`) is listed in
 `failures` with its path and left out; the other batches go on.
@@ -109,8 +270,8 @@ An image sitting directly in `<dir>` while its sub-folders hold batches is
 listed in `failures` and left out: move it into a batch folder.
 
 An image whose name is longer than 200 characters, holds a character a
-name cannot hold, or is not valid UTF-8 is listed in `failures` and left
-out; the rest of its batch goes on. A batch folder whose name is not valid
+name cannot hold, holds a Unicode format character, or is not valid UTF-8 is
+listed in `failures` and left out; the rest of its batch goes on. A batch folder whose name is not valid
 UTF-8 is listed in `failures` the same way.
 
 The import root path itself is resolved, because the caller named it, so a
@@ -134,12 +295,25 @@ A manifest must be a regular file of at most 16 MiB (16777216 bytes) holding
 UTF-8 text. A pipe, a device or a larger file is refused with its path and the
 reason, the importer never waits on it and never reads it whole.
 
+An image whose header declares more than 16384 pixels on a side, or more
+than 64 Mpx in all, is refused with `unsupported_image` before its pixels
+are ever decoded, and is listed in `failures` the same way.
+
 ## Report
 
 The import answers with the number of collections seen, images added,
 images linked to a job, images skipped, and `failures`: files with an image
 extension whose bytes are not a readable image, listed with the reason and
 left out without stopping the import.
+
+`dropped_keys` lists, for each manifest and each image that lost a key or a
+value, its path, `dropped` (the number of keys the allowlist dropped) and
+`redacted` (the number of values redacted as credentials). No key name appears
+in the report, in the CLI or in the JSON that the MCP `bank_import` tool
+answers, so a secret-named key cannot leak through the output. The CLI prints one
+`dropped keys` line per file, with its two counts:
+`dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
+separated.
 
 ## Idempotence
 

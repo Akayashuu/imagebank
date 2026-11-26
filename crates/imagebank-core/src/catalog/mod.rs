@@ -1,5 +1,8 @@
+mod migrate;
 mod read;
 mod row;
+#[cfg(test)]
+mod tests;
 mod write;
 
 use std::path::{Path, PathBuf};
@@ -9,14 +12,13 @@ use jiff::Timestamp;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 
+use self::migrate::migrate;
+
+use crate::confusables::casefold;
 use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const MIGRATIONS: [&str; 2] = [
-    include_str!("../../migrations/0001_init.sql"),
-    include_str!("../../migrations/0002_listing_indexes.sql"),
-];
 
 /// The SQLite index: one connection per operation, opened on demand.
 #[derive(Debug, Clone)]
@@ -46,7 +48,7 @@ impl Catalog {
             FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
             |context| {
                 let value: Option<String> = context.get(0)?;
-                Ok(value.map(|text| text.to_lowercase()))
+                Ok(value.map(|text| casefold(&text)))
             },
         )?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
@@ -71,19 +73,6 @@ impl Catalog {
         transaction.commit()?;
         Ok(value)
     }
-}
-
-fn migrate(connection: &mut Connection) -> Result<(), BankError> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    for (version, script) in (1_i64..).zip(MIGRATIONS) {
-        if version > current {
-            transaction.execute_batch(script)?;
-            transaction.pragma_update(None, "user_version", version)?;
-        }
-    }
-    transaction.commit()?;
-    Ok(())
 }
 
 pub(crate) fn now() -> Timestamp {

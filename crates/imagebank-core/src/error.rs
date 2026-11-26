@@ -38,6 +38,18 @@ pub enum BankError {
         /// The taken name.
         name: EntryName,
     },
+    /// The name reads like another name in that collection once confusable characters are folded.
+    #[error("`{name}` is confusable with `{other}` in {project}/{collection}")]
+    Confusable {
+        /// The project of the collection.
+        project: Slug,
+        /// The collection holding the other name.
+        collection: Slug,
+        /// The refused name.
+        name: EntryName,
+        /// The stored name it reads like.
+        other: String,
+    },
     /// Another process held the write lock for longer than the busy timeout.
     #[error("the index is locked by another writer, try again")]
     Busy(#[source] rusqlite::Error),

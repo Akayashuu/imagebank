@@ -2,8 +2,9 @@
 
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::path::PathBuf;
 
-use imagebank_core::{ImportOptions, SearchQuery};
+use imagebank_core::{ImportOptions, ImportReport, SearchQuery};
 
 #[path = "support/imports.rs"]
 mod imports;
@@ -25,7 +26,7 @@ fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
     let report = bank.import(&incoming, &options, &owner()).unwrap();
     assert_eq!((report.collections, report.added, report.linked), (1, 3, 2));
     assert_eq!(report.failures.len(), 1);
-    assert_eq!(report.dropped_secrets, ["api_key"]);
+    assert_eq!(dropped_total(&report), 1);
     let collection = slug("2026-11-21-octopus-pet");
     let summary = bank.collections(&slug("enderbot")).unwrap();
     assert_eq!(summary.first().unwrap().purpose, "octopus pet");
@@ -135,7 +136,7 @@ fn each_dropped_secret_is_listed_once() {
     .unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!(report.added, 2);
-    assert_eq!(report.dropped_secrets, ["api_key", "token"]);
+    assert_eq!(dropped_total(&report), 3);
 }
 
 #[test]
@@ -247,8 +248,8 @@ fn a_file_name_that_is_not_utf8_is_a_failure_and_the_others_go_on() {
     assert_eq!(
         failed,
         vec![
-            batch.join(OsStr::from_bytes(b"\xfe.png")),
-            batch.join(OsStr::from_bytes(b"\xff.png"))
+            PathBuf::from("pets").join(OsStr::from_bytes(b"\xfe.png")),
+            PathBuf::from("pets").join(OsStr::from_bytes(b"\xff.png"))
         ]
     );
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
@@ -278,7 +279,7 @@ fn an_image_at_the_root_next_to_batch_folders_is_a_failure_not_silently_skipped(
     write_batch(&incoming);
     fs::write(incoming.join("loose.png"), png(8, 8, 9)).unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    let loose = incoming.join("loose.png");
+    let loose = PathBuf::from("loose.png");
     assert!(
         report.failures.iter().any(|failure| failure.path == loose),
         "{:?}",
@@ -295,10 +296,10 @@ fn a_link_in_the_import_is_listed_as_a_failure_and_never_followed() {
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("secret.png"), png(8, 8, 21)).unwrap();
     let sources = incoming.join("2026-11-21-octopus-pet/sources");
-    let linked_file = sources.join("linked.png");
-    let linked_folder = sources.join("linked_folder");
-    symlink(outside.join("secret.png"), &linked_file).unwrap();
-    symlink(&outside, &linked_folder).unwrap();
+    let linked_file = PathBuf::from("2026-11-21-octopus-pet/sources/linked.png");
+    let linked_folder = PathBuf::from("2026-11-21-octopus-pet/sources/linked_folder");
+    symlink(outside.join("secret.png"), sources.join("linked.png")).unwrap();
+    symlink(&outside, sources.join("linked_folder")).unwrap();
     for dry_run in [true, false] {
         let report = bank
             .import(&incoming, &import_options(dry_run), &owner())
@@ -322,8 +323,8 @@ fn a_batch_folder_that_links_outside_the_root_is_not_imported() {
     let outside = directory.path().join("outside/batch-x");
     fs::create_dir_all(&outside).unwrap();
     fs::write(outside.join("owned.png"), png(8, 8, 31)).unwrap();
-    let linked = incoming.join("linkdir");
-    symlink(&outside, &linked).unwrap();
+    let linked = PathBuf::from("linkdir");
+    symlink(&outside, incoming.join("linkdir")).unwrap();
     for dry_run in [true, false] {
         let report = bank
             .import(&incoming, &import_options(dry_run), &owner())
@@ -336,4 +337,8 @@ fn a_batch_folder_that_links_outside_the_root_is_not_imported() {
         assert_eq!(report.added, 0, "dry_run={dry_run}");
         assert_eq!(report.collections, 0, "dry_run={dry_run}");
     }
+}
+
+fn dropped_total(report: &ImportReport) -> u64 {
+    report.dropped_keys.iter().map(|counted| counted.dropped).sum()
 }

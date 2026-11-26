@@ -11,38 +11,13 @@ use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+use super::secrets::{self, Findings};
 use crate::entry::Generation;
 use crate::error::BankError;
 use crate::file::read_regular_file;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
-
-const SECRET_KEYS: [&str; 19] = [
-    "secret",
-    "token",
-    "password",
-    "passwd",
-    "api_key",
-    "apikey",
-    "authorization",
-    "cookie",
-    "private_key",
-    "access_key",
-    "secret_key",
-    "client_secret",
-    "access_token",
-    "refresh_token",
-    "auth_token",
-    "bearer_token",
-    "id_token",
-    "session_token",
-    "api_token",
-];
-
-const TOKEN_SUFFIX: &str = "_token";
-
-const SECRET_SUFFIXES: [&str; 5] = ["_secret", "_password", "_api_key", "_private_key", "_access_key"];
 
 /// Why a manifest could not be read as a JSON object.
 #[derive(Debug, Error)]
@@ -111,13 +86,15 @@ impl Manifest {
         self.document.as_object()
     }
 
-    pub(super) fn purpose(&self) -> String {
-        self.root()
+    pub(super) fn purpose(&self, findings: &mut Findings) -> String {
+        let purpose = self
+            .root()
             .and_then(|root| first_text(root, &["purpose", "subject"]))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        secrets::scrub_text(&purpose, findings)
     }
 
-    pub(super) fn metadata(&self, dropped: &mut Vec<String>) -> Map<String, Value> {
+    pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
             .root()
             .into_iter()
@@ -125,7 +102,7 @@ impl Manifest {
             .filter(|(_, value)| !holds_objects(value))
             .map(|(key, value)| (key.clone(), value.clone()))
             .collect();
-        strip_secrets(&mut metadata, dropped);
+        secrets::strip_object(&mut metadata, findings);
         metadata
     }
 
@@ -133,18 +110,19 @@ impl Manifest {
         &self,
         relative_path: &str,
         generator: &Slug,
-        dropped: &mut Vec<String>,
+        findings: &mut Findings,
     ) -> Result<Option<Generation>, IndexOverflow> {
         let Some(job) = self.job_for(relative_path)? else {
             return Ok(None);
         };
         let mut options = job.clone();
-        strip_secrets(&mut options, dropped);
+        secrets::strip_object(&mut options, findings);
         Ok(Some(Generation {
             generator: generator.clone(),
-            model: first_text(job, &["model", "model_name"]).or_else(|| self.batch_model()),
-            prompt: first_text(job, &["description", "prompt", "action"]),
-            negative: first_text(job, &["negative", "negative_description"]),
+            model: scrubbed(first_text(job, &["model", "model_name"]), findings)
+                .or_else(|| self.batch_model(findings)),
+            prompt: scrubbed(first_text(job, &["description", "prompt", "action"]), findings),
+            negative: scrubbed(first_text(job, &["negative", "negative_description"]), findings),
             seed: job.get("seed").and_then(Value::as_i64),
             size: ["size", "image_size", "output_size"]
                 .iter()
@@ -153,12 +131,15 @@ impl Manifest {
         }))
     }
 
-    fn batch_model(&self) -> Option<String> {
+    fn batch_model(&self, findings: &mut Findings) -> Option<String> {
         let root = self.root()?;
-        root.get("api")
-            .and_then(Value::as_object)
-            .and_then(|api| first_text(api, &["model_name", "model"]))
-            .or_else(|| first_text(root, &["model"]))
+        scrubbed(
+            root.get("api")
+                .and_then(Value::as_object)
+                .and_then(|api| first_text(api, &["model_name", "model"]))
+                .or_else(|| first_text(root, &["model"])),
+            findings,
+        )
     }
 
     pub(super) fn unlinkable(&self) -> Vec<String> {
@@ -226,44 +207,8 @@ fn pixel_size(value: &Value) -> Option<u32> {
     }
 }
 
-fn is_secret(key: &str, value: &Value) -> bool {
-    let normalized = key.to_ascii_lowercase().replace('-', "_");
-    SECRET_KEYS.contains(&normalized.as_str())
-        || SECRET_SUFFIXES.iter().any(|suffix| normalized.ends_with(suffix))
-        || (normalized.ends_with(TOKEN_SUFFIX) && value.is_string())
-}
-
-fn strip_secrets(object: &mut Map<String, Value>, dropped: &mut Vec<String>) {
-    let secret_keys: Vec<String> = object
-        .iter()
-        .filter(|(key, value)| is_secret(key, value))
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in secret_keys {
-        object.remove(&key);
-        record_dropped(dropped, key);
-    }
-    for value in object.values_mut() {
-        strip_nested(value, dropped);
-    }
-}
-
-fn record_dropped(dropped: &mut Vec<String>, key: String) {
-    if !dropped.contains(&key) {
-        dropped.push(key);
-    }
-}
-
-fn strip_nested(value: &mut Value, dropped: &mut Vec<String>) {
-    match value {
-        Value::Object(object) => strip_secrets(object, dropped),
-        Value::Array(items) => {
-            for item in items {
-                strip_nested(item, dropped);
-            }
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
+fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
+    text.map(|text| secrets::scrub_text(&text, findings))
 }
 
 #[cfg(test)]
@@ -287,7 +232,11 @@ mod tests {
                  "output":"sources/concepts/casino_a.png"}]}"#,
         );
         let generation = batch
-            .generation("sources/concepts/casino_a.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/concepts/casino_a.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
@@ -304,7 +253,11 @@ mod tests {
                 {"name":"walk_north","description":"north walk","output":"sources/anim/north"}]}]}"#,
         );
         let generation = batch
-            .generation("sources/anim/north/frame_0.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/anim/north/frame_0.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("north walk"));
@@ -316,7 +269,11 @@ mod tests {
             r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
         );
         let generation = batch
-            .generation("sources/animations/eating/f000.png", &pixellab(), &mut Vec::new())
+            .generation(
+                "sources/animations/eating/f000.png",
+                &pixellab(),
+                &mut Findings::default(),
+            )
             .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
@@ -326,13 +283,13 @@ mod tests {
     fn a_job_named_after_the_stem_is_the_last_resort() {
         let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
         let generation = batch
-            .generation("out/hero.png", &pixellab(), &mut Vec::new())
+            .generation("out/hero.png", &pixellab(), &mut Findings::default())
             .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a knight"));
         assert!(
             batch
-                .generation("out/villain.png", &pixellab(), &mut Vec::new())
+                .generation("out/villain.png", &pixellab(), &mut Findings::default())
                 .unwrap()
                 .is_none()
         );
@@ -344,148 +301,16 @@ mod tests {
             r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
                 "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
         );
-        let mut dropped = Vec::new();
+        let mut findings = Findings::default();
         let generation = batch
-            .generation("hero.png", &pixellab(), &mut dropped)
+            .generation("hero.png", &pixellab(), &mut findings)
             .unwrap()
             .unwrap();
-        let metadata = batch.metadata(&mut dropped);
+        let metadata = batch.metadata(&mut findings);
         assert!(!Value::Object(generation.options).to_string().contains("password"));
-        assert!(!Value::Object(metadata.clone()).to_string().contains("api_key"));
-        assert!(!metadata.contains_key("jobs"));
-        assert!(metadata.contains_key("api"));
-        assert_eq!(batch.purpose(), "pets");
-        assert_eq!(dropped, ["password", "api_key", "token"]);
-    }
-
-    #[test]
-    fn a_key_dropped_by_many_jobs_is_listed_once() {
-        let batch = manifest(r#"{"jobs":[{"name":"a","api_key":"k"},{"name":"b","api_key":"k"}]}"#);
-        let mut dropped = Vec::new();
-        for stem in ["a", "b"] {
-            batch
-                .generation(&format!("{stem}.png"), &pixellab(), &mut dropped)
-                .unwrap();
-        }
-        assert_eq!(dropped, ["api_key"]);
-    }
-
-    #[test]
-    fn exact_secret_names_are_dropped_in_any_case_and_spelling() {
-        for key in [
-            "secret",
-            "token",
-            "password",
-            "passwd",
-            "api_key",
-            "apikey",
-            "authorization",
-            "cookie",
-            "private_key",
-            "access_key",
-            "secret_key",
-            "client_secret",
-            "API-Key",
-            "Secret_Key",
-            "Cookie",
-        ] {
-            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
-        }
-    }
-
-    #[test]
-    fn secret_suffixes_are_dropped() {
-        for key in [
-            "db_secret",
-            "root_password",
-            "openai_api_key",
-            "ssh_private_key",
-            "aws_access_key",
-            "x-api-key",
-        ] {
-            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
-        }
-    }
-
-    #[test]
-    fn provider_tokens_with_a_string_value_are_dropped() {
-        let batch = manifest(
-            r#"{"purpose":"pets","github_token":"ghp_x","hf_token":"hf_x","slack_token":"xoxb-x",
-                "discord_token":"d","gitlab_token":"g"}"#,
-        );
-        let mut dropped = Vec::new();
-        let metadata = batch.metadata(&mut dropped);
-        assert!(!metadata.keys().any(|key| key.ends_with("_token")));
-        for key in [
-            "github_token",
-            "hf_token",
-            "slack_token",
-            "discord_token",
-            "gitlab_token",
-        ] {
-            assert!(
-                dropped.iter().any(|dropped| dropped == key),
-                "{key} should be dropped"
-            );
-        }
-    }
-
-    #[test]
-    fn token_counts_and_flags_are_kept_whatever_the_key() {
-        let batch = manifest(
-            r#"{"purpose":"pets","prompt_token":5,"max_tokens":256,"tokens_used":3,
-                "keyframe":true,"cache_token":false,"stop_token":null,"sampling_token":[1]}"#,
-        );
-        let mut dropped = Vec::new();
-        let metadata = batch.metadata(&mut dropped);
-        for key in [
-            "prompt_token",
-            "max_tokens",
-            "tokens_used",
-            "keyframe",
-            "cache_token",
-            "stop_token",
-            "sampling_token",
-        ] {
-            assert!(metadata.contains_key(key), "{key} should be kept");
-        }
-        assert_eq!(dropped, Vec::<String>::new());
-    }
-
-    #[test]
-    fn token_names_are_dropped_exactly() {
-        for key in [
-            "access_token",
-            "refresh_token",
-            "auth_token",
-            "bearer_token",
-            "id_token",
-            "session_token",
-            "api_token",
-        ] {
-            assert!(is_secret(key, &Value::Null), "{key} should be dropped");
-        }
-    }
-
-    #[test]
-    fn token_words_in_prompts_and_counts_are_kept() {
-        for key in ["prompt_token", "max_tokens", "tokens_used", "keyframe"] {
-            assert!(!is_secret(key, &Value::Null), "{key} should be kept");
-        }
-    }
-
-    #[test]
-    fn ordinary_keys_are_kept() {
-        for key in [
-            "prompt",
-            "seed",
-            "keyboard",
-            "monkey",
-            "tokens_count",
-            "description",
-        ] {
-            assert!(!is_secret(key, &Value::Null), "{key} should be kept");
-        }
+        assert!(!Value::Object(metadata).to_string().contains("api_key"));
+        assert_eq!(batch.purpose(&mut findings), "pets");
+        assert!(findings.dropped > 0);
     }
 }
 

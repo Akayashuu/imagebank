@@ -81,7 +81,7 @@ fn an_import_spanning_several_chunks_stores_each_image_with_its_bytes() {
         .unwrap();
     assert_eq!(page.total, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
     for entry in &page.entries {
-        let expected = fs::read(entry.source_path.as_deref().unwrap()).unwrap();
+        let expected = fs::read(incoming.join(entry.source_path.as_deref().unwrap())).unwrap();
         let (_, stored) = bank.image(&entry.image.hash).unwrap();
         assert_eq!(stored, expected);
     }

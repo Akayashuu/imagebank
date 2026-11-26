@@ -1,8 +1,14 @@
 use std::fmt;
 use std::str::FromStr;
+use std::sync::LazyLock;
 
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+
+use crate::confusables::casefold;
+use unicode_script::{Script, UnicodeScript};
+use unicode_security::{GeneralSecurityProfile, RestrictionLevel, RestrictionLevelDetection};
 
 const SLUG_MAX_CHARS: usize = 64;
 const ENTRY_NAME_MAX_CHARS: usize = 200;
@@ -133,7 +139,7 @@ impl Slug {
     /// Returns [`InvalidName`] when nothing usable is left or the result is too long.
     pub fn normalize(text: &str) -> Result<Self, InvalidName> {
         let mut slug = String::with_capacity(text.len());
-        for character in text.chars().flat_map(char::to_lowercase) {
+        for character in casefold(text).chars() {
             if is_slug_char(character) {
                 slug.push(character);
             } else if !slug.is_empty() && !slug.ends_with('-') {
@@ -166,8 +172,9 @@ impl FromStr for Slug {
 
 /// The name of an entry, unique inside its collection.
 ///
-/// One to 200 characters, no `/`, no control character, no surrounding
-/// whitespace.
+/// One to 200 characters, no `/`, no control character, no Unicode format
+/// character (bidi overrides and isolates, zero width characters and the
+/// other `Cf` characters), no surrounding whitespace.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct EntryName(String);
@@ -179,12 +186,97 @@ impl EntryName {
     }
 }
 
+const FORMAT_CHARACTERS: [(char, char); 21] = [
+    ('\u{00ad}', '\u{00ad}'),
+    ('\u{0600}', '\u{0605}'),
+    ('\u{061c}', '\u{061c}'),
+    ('\u{06dd}', '\u{06dd}'),
+    ('\u{070f}', '\u{070f}'),
+    ('\u{0890}', '\u{0891}'),
+    ('\u{08e2}', '\u{08e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+fn is_format_character(character: char) -> bool {
+    FORMAT_CHARACTERS
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&character))
+}
+
+fn joins_letters(characters: &[char], position: usize, joiner: char) -> bool {
+    let before = position
+        .checked_sub(1)
+        .and_then(|previous| characters.get(previous));
+    let after = characters.get(position.saturating_add(1));
+    matches!(joiner, '\u{200c}' | '\u{200d}')
+        && matches!((before, after), (Some(&before), Some(&after)) if is_joinable(before) && is_joinable(after) && same_script(before, after))
+}
+
+fn letter_script(character: char) -> Option<Script> {
+    let script = character.script();
+    (!matches!(script, Script::Common | Script::Inherited)).then_some(script)
+}
+
+fn same_script(first: char, second: char) -> bool {
+    letter_script(first) == letter_script(second)
+}
+
+fn restriction_violation(text: &str) -> Option<char> {
+    let letters: Vec<char> = text
+        .chars()
+        .filter(|&character| letter_script(character).is_some())
+        .collect();
+    let letter_text: String = letters.iter().collect();
+    if letter_text.as_str().detect_restriction_level() <= RestrictionLevel::HighlyRestrictive {
+        return None;
+    }
+    let first_script = letters.first().copied().and_then(letter_script);
+    letters
+        .iter()
+        .copied()
+        .find(|&character| letter_script(character) != first_script)
+        .or_else(|| {
+            letters
+                .iter()
+                .copied()
+                .find(|character| !character.identifier_allowed())
+        })
+}
+
+static JOINABLE: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{M}\p{S}\p{Emoji}]$").ok());
+
+fn is_joinable(character: char) -> bool {
+    let mut buffer = [0; 4];
+    !character.is_ascii()
+        && JOINABLE
+            .as_ref()
+            .is_some_and(|pattern| pattern.is_match(character.encode_utf8(&mut buffer)))
+}
+
 impl FromStr for EntryName {
     type Err = InvalidName;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
-        check(NameKind::EntryName, text, |_, character| {
-            character != '/' && !character.is_control()
+        let characters: Vec<char> = text.chars().collect();
+        let refused = restriction_violation(text);
+        check(NameKind::EntryName, text, |position, character| {
+            character != '/'
+                && !character.is_control()
+                && Some(character) != refused
+                && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
             return Err(InvalidName::Character {
@@ -294,8 +386,68 @@ mod tests {
     }
 
     #[test]
+    fn entry_names_refuse_unicode_format_characters() {
+        for refused in [
+            "gnp\u{202e}gpj.png",
+            "pet\u{2066}x",
+            "zero\u{200b}width",
+            "bom\u{feff}name",
+            "soft\u{00ad}hyphen",
+            "word\u{2069}",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn entry_names_keep_ordinary_unicode_letters() {
+        "héros-été 猫".parse::<EntryName>().unwrap();
+    }
+
+    #[test]
     fn actors_are_visible_ascii_without_spaces() {
         "agent:claude".parse::<Actor>().unwrap();
         "two words".parse::<Actor>().unwrap_err();
+    }
+
+    #[test]
+    fn entry_names_keep_joiners_between_letters_and_emoji() {
+        for kept in [
+            "family-\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{067e}\u{06cc}\u{0634}\u{200c}\u{0646}\u{0647}\u{0627}\u{062f}",
+            "\u{00e9}\u{200d}\u{00e8}",
+        ] {
+            kept.parse::<EntryName>().unwrap();
+        }
+    }
+
+    #[test]
+    fn entry_names_refuse_joiners_at_an_edge_or_next_to_a_space() {
+        for refused in [
+            "\u{200d}start",
+            "end\u{200c}",
+            "a\u{200d} b",
+            "a \u{200c}b",
+            "a\u{200d}\u{202e}b",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
+    }
+
+    #[test]
+    fn entry_names_refuse_joiners_next_to_ascii() {
+        for refused in [
+            "pay\u{200d}pal",
+            "pay\u{200c}pal",
+            "e\u{200d}\u{00e9}",
+            "\u{00e9}\u{200d}e",
+            "\u{00bf}\u{200d}\u{00e9}",
+        ] {
+            let error = refused.parse::<EntryName>().unwrap_err();
+            assert!(matches!(error, InvalidName::Character { .. }), "{refused:?}");
+        }
+        "paypal".parse::<EntryName>().unwrap();
     }
 }

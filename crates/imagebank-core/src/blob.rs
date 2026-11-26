@@ -16,6 +16,8 @@ const TEMP_PREFIX: &str = ".tmp";
 #[derive(Debug, Clone)]
 pub(crate) struct BlobStore {
     root: PathBuf,
+    #[cfg(test)]
+    pub(crate) refuse_removal: bool,
 }
 
 /// What a garbage collection removed.
@@ -31,7 +33,11 @@ pub struct GcReport {
 
 impl BlobStore {
     pub(crate) fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            #[cfg(test)]
+            refuse_removal: false,
+        }
     }
 
     pub(crate) fn path(&self, hash: &ImageHash, format: ImageFormat) -> PathBuf {
@@ -40,14 +46,10 @@ impl BlobStore {
             .join(format!("{hash}.{}", format.extension()))
     }
 
-    pub(crate) fn put(&self, info: &ImageInfo, bytes: &[u8]) -> Result<PathBuf, BankError> {
-        self.put_all([(info, bytes)])?;
-        Ok(self.path(&info.hash, info.format))
-    }
-
     pub(crate) fn put_all<'a>(
         &self,
         images: impl IntoIterator<Item = (&'a ImageInfo, &'a [u8])>,
+        written: &mut Vec<ImageInfo>,
     ) -> Result<(), BankError> {
         let mut shards = BTreeSet::new();
         let mut created_shard = false;
@@ -55,6 +57,7 @@ impl BlobStore {
             if let Some(created) = self.write_new(info, bytes)? {
                 shards.insert(info.hash.shard());
                 created_shard |= created;
+                written.push(info.clone());
             }
         }
         for directory in directories_to_sync(&self.root, &shards, created_shard) {
@@ -63,6 +66,21 @@ impl BlobStore {
                 .map_err(BankError::io(FileAction::Write, &directory))?;
         }
         Ok(())
+    }
+
+    pub(crate) fn remove(&self, info: &ImageInfo) -> Result<(), BankError> {
+        let path = self.path(&info.hash, info.format);
+        #[cfg(test)]
+        if self.refuse_removal {
+            return Err(BankError::io(FileAction::Remove, path)(io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            )));
+        }
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(BankError::io(FileAction::Remove, path)(error)),
+        }
     }
 
     fn write_new(&self, info: &ImageInfo, bytes: &[u8]) -> Result<Option<bool>, BankError> {
@@ -186,14 +204,19 @@ mod tests {
     use super::*;
     use crate::image::fixture;
 
+    fn put(store: &BlobStore, info: &ImageInfo, bytes: &[u8]) -> PathBuf {
+        store.put_all([(info, bytes)], &mut Vec::new()).unwrap();
+        store.path(&info.hash, info.format)
+    }
+
     #[test]
     fn the_same_bytes_are_written_once_and_read_back() {
         let directory = tempfile::tempdir().unwrap();
         let store = BlobStore::new(directory.path().join("blobs"));
         let bytes = fixture::png(8, 8, 1);
         let info = ImageInfo::read(&bytes).unwrap();
-        let first = store.put(&info, &bytes).unwrap();
-        let second = store.put(&info, &bytes).unwrap();
+        let first = put(&store, &info, &bytes);
+        let second = put(&store, &info, &bytes);
         assert_eq!(first, second);
         assert_eq!(store.read(&info.hash, info.format).unwrap(), bytes);
     }
@@ -206,8 +229,8 @@ mod tests {
         let dropped = fixture::png(8, 8, 2);
         let kept_info = ImageInfo::read(&kept).unwrap();
         let dropped_info = ImageInfo::read(&dropped).unwrap();
-        store.put(&kept_info, &kept).unwrap();
-        store.put(&dropped_info, &dropped).unwrap();
+        put(&store, &kept_info, &kept);
+        put(&store, &dropped_info, &dropped);
         let referenced = HashSet::from([kept_info.hash.to_string()]);
         let report = store.collect_garbage(&referenced, Duration::ZERO).unwrap();
         assert_eq!(report.blobs_removed, 1);
@@ -221,13 +244,13 @@ mod tests {
         let store = BlobStore::new(directory.path().join("blobs"));
         let bytes = fixture::png(8, 8, 3);
         let info = ImageInfo::read(&bytes).unwrap();
-        let path = store.put(&info, &bytes).unwrap();
+        let path = put(&store, &info, &bytes);
         let two_hours_ago = SystemTime::now() - Duration::from_secs(7200);
         fs::File::open(&path)
             .unwrap()
             .set_modified(two_hours_ago)
             .unwrap();
-        store.put(&info, &bytes).unwrap();
+        put(&store, &info, &bytes);
         let modified = fs::metadata(&path).unwrap().modified().unwrap();
         assert!(SystemTime::now().duration_since(modified).unwrap() < Duration::from_secs(60));
     }

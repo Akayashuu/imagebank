@@ -1,13 +1,14 @@
 use jiff::Timestamp;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Error, OptionalExtension, Transaction, ffi, params};
 use serde_json::{Map, Value};
 
 use super::read::{entry_in, project_id};
 use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
+use crate::confusables::skeleton_of;
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
-use crate::image::ImageInfo;
+use crate::image::{ImageHash, ImageInfo};
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 
@@ -24,29 +25,43 @@ impl Catalog {
         image: &ImageInfo,
         actor: &Actor,
     ) -> Result<Entry, BankError> {
-        self.add_entries(&[(entry, image)], actor)?
-            .pop()
-            .flatten()
-            .ok_or_else(|| BankError::Conflict {
-                project: entry.project.clone(),
-                collection: entry.collection.clone(),
-                name: entry.name.clone(),
-            })
+        self.write(|transaction| {
+            entry.annotation.check_limits()?;
+            add_in(transaction, entry, image, actor)
+        })?
+        .ok_or_else(|| BankError::Conflict {
+            project: entry.project.clone(),
+            collection: entry.collection.clone(),
+            name: entry.name.clone(),
+        })
     }
 
     pub(crate) fn add_entries(
         &self,
         items: &[(&NewEntry, &ImageInfo)],
         actor: &Actor,
-    ) -> Result<Vec<Option<Entry>>, BankError> {
+    ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
         self.write(|transaction| {
             items
                 .iter()
                 .map(|(entry, image)| {
                     entry.annotation.check_limits()?;
-                    add_in(transaction, entry, image, actor)
+                    match add_in(transaction, entry, image, actor) {
+                        Err(refusal @ BankError::Confusable { .. }) => Ok(Err(refusal)),
+                        outcome => outcome.map(Ok),
+                    }
                 })
                 .collect()
+        })
+    }
+
+    pub(crate) fn check_name_free(&self, entry: &NewEntry) -> Result<(), BankError> {
+        self.read(|connection| name_free_in(connection, entry))
+    }
+
+    pub(crate) fn image_stored(&self, hash: &ImageHash) -> Result<bool, BankError> {
+        self.read(|connection| {
+            Ok(id_of(connection, "SELECT 1 FROM image WHERE hash = ?", [hash.as_str()])?.is_some())
         })
     }
 
@@ -116,20 +131,12 @@ fn add_in(
     if taken.is_some() {
         return Ok(None);
     }
+    let key = skeleton_of(entry.name.as_str());
+    if let Some(other) = clashing_name(transaction, placement, &key)? {
+        return Err(confusable(entry, other));
+    }
     insert_image(transaction, image, at)?;
-    transaction.execute(
-        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at) \
-         VALUES (?, ?, ?, ?, ?, ?)",
-        params![
-            placement.collection_id,
-            image.hash.as_str(),
-            entry.name.as_str(),
-            entry.origin.as_str(),
-            entry.source_path,
-            to_millis(at)
-        ],
-    )?;
-    let id = EntryId::from_row(transaction.last_insert_rowid());
+    let id = insert_entry(transaction, entry, image, placement, &key, at)?;
     if let Some(generation) = &entry.generation {
         insert_generation(transaction, id, generation)?;
     }
@@ -145,6 +152,114 @@ fn add_in(
     journal(transaction, id, actor, at, &[added])?;
     journal(transaction, id, actor, at, &moved)?;
     entry_in(transaction, id).map(Some)
+}
+
+fn insert_entry(
+    transaction: &Transaction<'_>,
+    entry: &NewEntry,
+    image: &ImageInfo,
+    placement: Placement,
+    key: &str,
+    at: Timestamp,
+) -> Result<EntryId, BankError> {
+    let inserted = transaction.execute(
+        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![
+            placement.collection_id,
+            image.hash.as_str(),
+            entry.name.as_str(),
+            entry.origin.as_str(),
+            entry.source_path,
+            to_millis(at),
+            key
+        ],
+    );
+    match inserted {
+        Ok(_) => Ok(EntryId::from_row(transaction.last_insert_rowid())),
+        Err(error) if is_unique_violation(&error) => Err(unique_clash(
+            transaction,
+            entry,
+            placement.collection_id,
+            key,
+            error,
+        )),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub(super) fn unique_clash(
+    connection: &Connection,
+    entry: &NewEntry,
+    collection_id: i64,
+    key: &str,
+    error: Error,
+) -> BankError {
+    match clashing_name(connection, Placement { collection_id }, key) {
+        Ok(Some(other)) => confusable(entry, other),
+        _ => error.into(),
+    }
+}
+
+fn is_unique_violation(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::SqliteFailure(failure, _) if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE
+    )
+}
+
+fn name_free_in(connection: &Connection, entry: &NewEntry) -> Result<(), BankError> {
+    let Some(project_id) = project_id(connection, &entry.project)? else {
+        return Ok(());
+    };
+    let Some(collection_id) = id_of(
+        connection,
+        "SELECT id FROM collection WHERE project_id = ? AND name = ?",
+        params![project_id, entry.collection.as_str()],
+    )?
+    else {
+        return Ok(());
+    };
+    let taken = id_of(
+        connection,
+        "SELECT id FROM entry WHERE collection_id = ? AND name = ?",
+        params![collection_id, entry.name.as_str()],
+    )?;
+    if taken.is_some() {
+        return Err(BankError::Conflict {
+            project: entry.project.clone(),
+            collection: entry.collection.clone(),
+            name: entry.name.clone(),
+        });
+    }
+    let key = skeleton_of(entry.name.as_str());
+    match clashing_name(connection, Placement { collection_id }, &key)? {
+        Some(other) => Err(confusable(entry, other)),
+        None => Ok(()),
+    }
+}
+
+fn clashing_name(
+    connection: &Connection,
+    placement: Placement,
+    key: &str,
+) -> Result<Option<String>, BankError> {
+    Ok(connection
+        .query_row(
+            "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
+            params![placement.collection_id, key],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+fn confusable(entry: &NewEntry, other: String) -> BankError {
+    BankError::Confusable {
+        project: entry.project.clone(),
+        collection: entry.collection.clone(),
+        name: entry.name.clone(),
+        other,
+    }
 }
 
 fn ensure_collection(

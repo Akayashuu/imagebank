@@ -35,6 +35,8 @@ The directory is created with mode `0700` on first use.
   GIF block or WebP RIFF size that does not add up, a file cut short, or bytes
   after the end marker is refused, as is anything that is not PNG, WebP, GIF or
   JPEG, and an image with a zero width or a zero height (415 `unsupported_image`).
+  An image whose header declares more than 16384 pixels on a side, or more
+  than 64 Mpx in all, is refused the same way, before any pixel is read.
   PNG chunk checksums are not verified.
   A file the bank reads must be a regular file: a device, a pipe or a folder
   is refused, and a file over the limit is refused without being read whole.

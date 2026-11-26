@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::*;
 use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
@@ -5,6 +7,7 @@ use crate::image::fixture::png;
 
 fn staged(bytes: usize) -> StagedImage {
     StagedImage {
+        path: PathBuf::from("frame.png"),
         entry: NewEntry {
             project: "pets".parse().unwrap(),
             collection: "batch".parse().unwrap(),
@@ -44,6 +47,7 @@ fn a_chunk_closes_once_it_reaches_the_image_cap() {
 fn staged_image(name: &str, salt: u8) -> StagedImage {
     let bytes = png(1, 1, salt);
     StagedImage {
+        path: PathBuf::from(format!("{name}.png")),
         entry: NewEntry {
             project: "pets".parse().unwrap(),
             collection: "batch".parse().unwrap(),
@@ -88,4 +92,64 @@ fn a_lookup_overflow_fails_only_its_image() {
         failure.reason,
         "the index entry points at the reference 3, which the reference table does not hold"
     );
+}
+
+#[test]
+fn a_chunk_that_fails_after_writing_one_blob_leaves_none_behind() {
+    let directory = tempfile::tempdir().unwrap();
+    let data = directory.path().join("data");
+    let bank = Bank::open(&data).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let first = staged_image("first", 1);
+    let second = staged_image("second", 2);
+    assert_ne!(first.image.hash.shard(), second.image.hash.shard());
+    let blobs = data.join("blobs");
+    fs::write(blobs.join(second.image.hash.shard()), b"").unwrap();
+    let blob = blobs.join(first.image.hash.shard()).join(format!(
+        "{}.{}",
+        first.image.hash,
+        first.image.format.extension()
+    ));
+    assert!(matches!(
+        bank.add_chunk(&[first, second], &actor),
+        Err(BankError::Io { .. })
+    ));
+    assert!(!blob.exists());
+}
+
+#[test]
+fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    let mut chunk = vec![staged_image("сор", 2)];
+    let mut report = ImportReport::default();
+    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    assert_eq!((report.added, report.skipped), (0, 0));
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
+    assert!(report.failures[0].reason.contains("cop"));
+}
+
+#[test]
+fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    bank.blobs.refuse_removal = true;
+    let mut chunk = vec![staged_image("fresh", 2), staged_image("cop", 3)];
+    let mut report = ImportReport::default();
+    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    assert_eq!((report.added, report.skipped), (1, 1));
+    assert_eq!(report.failures, Vec::new());
+    let leftover = staged_image("cop", 3).image.hash;
+    assert_eq!(
+        report.cleanup_failures,
+        vec![format!("blob {leftover}: left for garbage collection")]
+    );
+    let page = bank.search(&SearchQuery::default()).unwrap();
+    assert_eq!(page.total, 2);
+    assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
 }

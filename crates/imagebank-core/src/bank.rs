@@ -17,6 +17,12 @@ use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, Se
 use crate::name::{Actor, Slug};
 use crate::private_file::open_private;
 
+#[derive(Debug)]
+pub(crate) struct ChunkOutcome {
+    pub(crate) outcomes: Vec<Result<Option<Entry>, BankError>>,
+    pub(crate) leftovers: Vec<ImageHash>,
+}
+
 const INDEX_FILE: &str = "imagebank.db";
 const BLOB_DIR: &str = "blobs";
 pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
@@ -69,6 +75,7 @@ fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
 }
 
 pub(crate) struct StagedImage {
+    pub(crate) path: PathBuf,
     pub(crate) entry: NewEntry,
     pub(crate) image: ImageInfo,
     pub(crate) bytes: Vec<u8>,
@@ -119,33 +126,78 @@ impl Bank {
     ///
     /// Returns [`BankError::Image`] when the bytes are not a stored format,
     /// [`BankError::Held`] when a collection holds the bank past the wait,
-    /// [`BankError::Conflict`] when the name is taken in that collection, and
+    /// [`BankError::Conflict`] when the name is taken in that collection,
+    /// [`BankError::Confusable`] when another name there reads the same, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
     pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
         entry.annotation.check_limits()?;
-        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        self.blobs.put(&image, bytes)?;
-        self.catalog.add_entry(entry, &image, actor)
+        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
+        self.catalog.check_name_free(entry)?;
+        let mut written = Vec::new();
+        let outcome = self
+            .blobs
+            .put_all([(&image, bytes)], &mut written)
+            .and_then(|()| self.catalog.add_entry(entry, &image, actor));
+        drop(writing);
+        match outcome {
+            Ok(added) => Ok(added),
+            Err(error) => {
+                self.remove_unreferenced(&written);
+                Err(error)
+            }
+        }
     }
 
-    pub(crate) fn add_chunk(
-        &self,
-        chunk: &[StagedImage],
-        actor: &Actor,
-    ) -> Result<Vec<Option<Entry>>, BankError> {
-        let _writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
-        self.blobs.put_all(
-            chunk
-                .iter()
-                .map(|staged| (&staged.image, staged.bytes.as_slice())),
-        )?;
+    pub(crate) fn add_chunk(&self, chunk: &[StagedImage], actor: &Actor) -> Result<ChunkOutcome, BankError> {
+        let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
             .map(|staged| (&staged.entry, &staged.image))
             .collect();
-        self.catalog.add_entries(&items, actor)
+        let mut written = Vec::new();
+        let outcomes = self
+            .blobs
+            .put_all(
+                chunk
+                    .iter()
+                    .map(|staged| (&staged.image, staged.bytes.as_slice())),
+                &mut written,
+            )
+            .and_then(|()| self.catalog.add_entries(&items, actor));
+        drop(writing);
+        match outcomes {
+            Ok(outcomes) => {
+                let leftovers = if outcomes.iter().any(|outcome| !matches!(outcome, Ok(Some(_)))) {
+                    self.remove_unreferenced(&written)
+                } else {
+                    Vec::new()
+                };
+                Ok(ChunkOutcome { outcomes, leftovers })
+            }
+            Err(error) => {
+                self.remove_unreferenced(&written);
+                Err(error)
+            }
+        }
+    }
+
+    fn remove_unreferenced(&self, written: &[ImageInfo]) -> Vec<ImageHash> {
+        if written.is_empty() {
+            return Vec::new();
+        }
+        let Ok(_sweeping) = lock_exclusive(&self.root) else {
+            return written.iter().map(|info| info.hash.clone()).collect();
+        };
+        written
+            .iter()
+            .filter(|info| match self.catalog.image_stored(&info.hash) {
+                Ok(stored) => !stored && self.blobs.remove(info).is_err(),
+                Err(_) => true,
+            })
+            .map(|info| info.hash.clone())
+            .collect()
     }
 
     /// Reads an image file from disk, refusing anything over the size limit before reading it.

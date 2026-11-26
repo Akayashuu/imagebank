@@ -146,3 +146,14 @@ async fn a_range_answers_the_bytes_asked_for_and_nothing_else() {
     let several_bytes = body::to_bytes(several.into_body(), usize::MAX).await.unwrap();
     assert_eq!(several_bytes.as_ref(), whole.as_slice());
 }
+
+#[tokio::test]
+async fn an_upload_confusable_with_a_stored_name_answers_conflict() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    json_of(&app, upload(&png(9), "cop.png", &entry)).await;
+    assert_eq!(
+        error_of(&app, upload(&png(10), "сор.png", &entry)).await,
+        (StatusCode::CONFLICT, "conflict".to_owned())
+    );
+}

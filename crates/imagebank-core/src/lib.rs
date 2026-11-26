@@ -21,6 +21,7 @@ mod annotation;
 mod bank;
 mod blob;
 mod catalog;
+mod confusables;
 mod entry;
 mod error;
 mod export;
@@ -41,9 +42,10 @@ pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
 pub use error::{BankError, FileAction, InvalidInput, Missing};
 pub use export::ExportReport;
 pub use image::{
-    ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, StructureFault, UnsupportedImage,
+    ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
+    StructureFault, UnsupportedImage,
 };
-pub use import::{ImportFailure, ImportOptions, ImportReport};
+pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
     CollectionSummary, JournalField, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
 };
