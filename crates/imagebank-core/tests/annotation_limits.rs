@@ -64,3 +64,37 @@ fn a_note_over_the_limit_is_refused_and_one_at_the_limit_is_kept() {
     let annotation = bank.annotate(added.id, &at_limit, &owner()).unwrap();
     assert_eq!(annotation.note.len(), MAX_NOTE_BYTES);
 }
+
+#[test]
+fn an_upload_over_the_tag_cap_is_refused_and_stores_nothing() {
+    let (_directory, bank) = bank();
+    let mut entry = new_entry("ferret");
+    entry.annotation = AnnotationChange {
+        tags_add: (0..=MAX_TAGS_PER_CHANGE)
+            .map(|index| slug(&format!("tag-{index}")))
+            .collect(),
+        ..AnnotationChange::default()
+    };
+    let error = bank.add(&png(8, 8, 12), &entry, &owner()).unwrap_err();
+    assert!(matches!(
+        error,
+        BankError::Input(InvalidInput::TooManyTags { count, max })
+            if count == MAX_TAGS_PER_CHANGE + 1 && max == MAX_TAGS_PER_CHANGE
+    ));
+    bank.add(&png(8, 8, 12), &new_entry("ferret"), &owner()).unwrap();
+}
+
+#[test]
+fn an_upload_over_the_note_limit_is_refused() {
+    let (_directory, bank) = bank();
+    let mut entry = new_entry("otter");
+    entry.annotation = AnnotationChange {
+        note: Some("n".repeat(MAX_NOTE_BYTES + 1)),
+        ..AnnotationChange::default()
+    };
+    let error = bank.add(&png(8, 8, 13), &entry, &owner()).unwrap_err();
+    assert!(matches!(
+        error,
+        BankError::Input(InvalidInput::NoteTooLong { .. })
+    ));
+}

@@ -172,7 +172,6 @@ impl Bank {
         change: &AnnotationChange,
         actor: &Actor,
     ) -> Result<Annotation, BankError> {
-        change.check_limits()?;
         self.catalog.annotate(id, change, actor)
     }
 

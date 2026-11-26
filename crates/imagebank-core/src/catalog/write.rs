@@ -24,6 +24,7 @@ impl Catalog {
         image: &ImageInfo,
         actor: &Actor,
     ) -> Result<Entry, BankError> {
+        entry.annotation.check_limits()?;
         self.write(|transaction| {
             let at = now();
             let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
@@ -76,6 +77,7 @@ impl Catalog {
         change: &AnnotationChange,
         actor: &Actor,
     ) -> Result<Annotation, BankError> {
+        change.check_limits()?;
         self.write(|transaction| {
             let mut annotation = entry_in(transaction, id)?.annotation;
             let at = now();
