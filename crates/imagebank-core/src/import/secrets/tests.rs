@@ -298,6 +298,21 @@ fn a_fullwidth_equals_sign_separates_a_secret_key() {
 }
 
 #[test]
+fn a_ratio_sign_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password\u{2236}LEAKG4A", "LEAKG4A");
+    assert_keyed_secret_redacted("apikey\u{2236}LEAKG4B", "LEAKG4B");
+    assert_keyed_secret_redacted("\"api_key\"\u{2236}\"LEAKG4C\"", "LEAKG4C");
+}
+
+#[test]
+fn colon_and_equals_look_alikes_separate_a_secret_key() {
+    for separator in ['\u{2237}', '\u{a789}', '\u{2f8}', '\u{fe55}'] {
+        let text = format!("password{separator}LEAKG4D");
+        assert_keyed_secret_redacted(&text, "LEAKG4D");
+    }
+}
+
+#[test]
 fn a_no_break_space_before_the_separator_is_ignored() {
     assert_keyed_secret_redacted("password\u{a0}=LEAKG2H", "LEAKG2H");
 }

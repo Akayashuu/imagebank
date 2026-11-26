@@ -48,11 +48,21 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
 }
 
 fn is_separator(character: char) -> bool {
-    if character.is_ascii() {
-        return matches!(character, ':' | '=');
+    if character.is_whitespace() || is_ignorable(character) {
+        return false;
     }
-    let mut folded = character.nfkc();
-    matches!((folded.next(), folded.next()), (Some(':' | '='), None))
+    if character.is_ascii() {
+        return !character.is_alphanumeric();
+    }
+    !character.nfkd().any(char::is_alphanumeric) || is_colon_or_equals_look_alike(character)
+}
+
+fn is_colon_or_equals_look_alike(character: char) -> bool {
+    let mut buffer = [0; 4];
+    matches!(
+        skeleton_of(character.encode_utf8(&mut buffer)).as_str(),
+        ":" | "="
+    )
 }
 
 fn key_before(text: &str, separator: usize) -> &str {
