@@ -71,6 +71,11 @@ Files that `bank_import` finds inside an allowed folder are read as the import
 discovers them. The check covers the folder the client names, not each file the
 import walks into.
 
+The check runs before the read, so a local process that can write inside an
+allowed folder could replace a folder on the path with a link between the two.
+The final file is still opened without following links. The MCP client cannot
+create links, so this residual needs a process running as the same user.
+
 ## Guidance for agents
 
 The tool descriptions carry the rules an agent needs:
