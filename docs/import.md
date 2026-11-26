@@ -175,10 +175,12 @@ its options in its own catalog row.
 Scrubbing has a cost that grows with the jobs. Each job is scrubbed once when the
 batch is described, to find its options size and its refusal, and a linked job keeps
 that scrubbed copy for its images. A dry run over a manifest of 185 000 named jobs
-takes about 0.52 s, against 0.23 s before the options cap, and its peak memory is
-unchanged at about 225 MB. On the 16 MB manifest bomb the run takes about 0.55 s,
-against 0.42 s before, about 30% more. The extra time is the one scrub per job, not
-a cost per image.
+takes about 0.6 s, against about 0.55 s at the commit before the secret
+separator and ignorable rules, and its peak memory is about 225 MB in both. The
+ASCII fast path skips the keyed scan for text with no separator byte, which
+gives the same output. The 16 MB manifest bomb figures were measured before
+those rules and have not been measured since. The extra time is the one scrub
+per job, not a cost per image.
 
 An image with no match is imported without a generation record.
 
@@ -255,12 +257,15 @@ is redacted and the key is recorded as holding a credential:
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
-  NFKD with combining marks dropped, then the confusables skeleton, with
-  format and zero-width characters, every Unicode space (no-break space
-  included), newlines, `_`, `-`, `.` and literal `\uXXXX` escapes removed, so
-  `pаssword=` (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`,
-  `p.a.s.s=` and `api key:` all name a secret. Separators may be the
-  fullwidth `：` and `＝` forms. `bypass` and `compass` do not;
+  literal `\uXXXX` escapes decoded, then NFKD applied, then every code point
+  that is Default_Ignorable_Code_Point, a variation selector, or a Format,
+  Nonspacing Mark or Enclosing Mark dropped, then every Unicode whitespace,
+  `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
+  (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
+  and `api key:` all name a secret. A separator is any other code point that
+  is not alphanumeric after NFKD, so `:`, `=`, `：`, `＝`, `∶` and a
+  spacing mark all separate a key from its value. Whitespace is not a
+  separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
   `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
@@ -282,6 +287,9 @@ Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
+Punctuation directly after a secret word counts as that separator too, so
+`the token.`, `token,` and `token-based` also lose the rest of their line. The
+cost is deliberate: a secret written with an unusual separator is redacted.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
