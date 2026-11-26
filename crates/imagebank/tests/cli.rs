@@ -1,6 +1,7 @@
 //! The command line run as a process: the exit code a failed command leaves.
 
-use std::process::{Command, Output};
+use std::io::Write;
+use std::process::{Command, Output, Stdio};
 
 use tempfile::TempDir;
 
@@ -30,4 +31,25 @@ fn a_missing_image_file_exits_66_no_input() {
         ],
     );
     assert_eq!(output.status.code(), Some(66));
+}
+
+#[test]
+fn an_mcp_client_that_leaves_before_the_reply_is_a_clean_exit() {
+    let data = TempDir::new().unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .arg("--data")
+        .arg(data.path())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    drop(child.stdout.take());
+    let mut stdin = child.stdin.take().unwrap();
+    stdin
+        .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}\n")
+        .unwrap();
+    drop(stdin);
+    assert_eq!(child.wait().unwrap().code(), Some(0));
 }
