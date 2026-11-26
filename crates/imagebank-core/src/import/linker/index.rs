@@ -1,6 +1,4 @@
 use std::cmp::Reverse;
-use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::iter::{self, once};
 
 use serde_json::{Map, Value};
@@ -19,7 +17,7 @@ pub(super) struct Index {
     too_deep: Vec<TooDeep>,
 }
 
-type Slots = HashMap<u64, Vec<Slot>>;
+type Slots = Vec<Slot>;
 
 #[derive(Debug, Clone, Copy)]
 struct Slot {
@@ -104,6 +102,10 @@ impl Index {
                 }
             }
         }
+        settle(&mut index.names, &index.references);
+        settle(&mut index.paths, &index.references);
+        settle(&mut index.file_names, &index.references);
+        settle(&mut index.folders, &index.references);
         index
     }
 
@@ -145,40 +147,41 @@ fn offer(
     end: usize,
     candidate: Best,
 ) {
-    let Some(key) = references.get(reference).and_then(|text| text.get(start..end)) else {
-        return;
-    };
-    let bucket = slots.entry(hash_of(key)).or_default();
-    match bucket
-        .iter_mut()
-        .find(|slot| slot_text(references, slot) == Some(key))
+    if references
+        .get(reference)
+        .and_then(|text| text.get(start..end))
+        .is_some()
     {
-        Some(slot) => slot.best = slot.best.max(candidate),
-        None => bucket.push(Slot {
+        slots.push(Slot {
             reference,
             start,
             end,
             best: candidate,
-        }),
+        });
     }
+}
+
+fn settle(slots: &mut Slots, references: &[Box<str>]) {
+    slots.sort_unstable_by(|left, right| slot_text(references, left).cmp(&slot_text(references, right)));
+    slots.dedup_by(|later, kept| {
+        let same_text = slot_text(references, later) == slot_text(references, kept);
+        if same_text {
+            kept.best = kept.best.max(later.best);
+        }
+        same_text
+    });
 }
 
 fn best_for(slots: &Slots, references: &[Box<str>], key: &str) -> Option<Best> {
     slots
-        .get(&hash_of(key))?
-        .iter()
-        .find(|slot| slot_text(references, slot) == Some(key))
+        .binary_search_by(|slot| slot_text(references, slot).cmp(&Some(key)))
+        .ok()
+        .and_then(|position| slots.get(position))
         .map(|slot| slot.best)
 }
 
 fn slot_text<'a>(references: &'a [Box<str>], slot: &Slot) -> Option<&'a str> {
     references.get(slot.reference)?.get(slot.start..slot.end)
-}
-
-fn hash_of(text: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    text.hash(&mut hasher);
-    hasher.finish()
 }
 
 fn references(job: &Map<String, Value>) -> impl Iterator<Item = &str> {
