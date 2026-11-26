@@ -67,8 +67,8 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         .map_err(Failure::Runtime)?;
     runtime.block_on(async {
         let shutdown = Shutdown::install().map_err(Failure::Runtime)?;
-        if socket.parent() == Some(bank.root()) {
-            make_private(bank.root())?;
+        if socket.parent() == Some(bank.root()) && make_private(bank.root())? {
+            tracing::info!(data = %bank.root().display(), "set the bank directory to owner-only (0700)");
         }
         let listener = imagebank_server::bind(socket).await?;
         tracing::info!(socket = %socket.display(), data = %bank.root().display(), "serving");

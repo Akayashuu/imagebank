@@ -121,3 +121,11 @@ async fn dropping_a_listener_keeps_a_socket_another_one_bound_at_its_path() {
     drop(first);
     assert!(fs::symlink_metadata(&path).unwrap().file_type().is_socket());
 }
+
+#[tokio::test]
+async fn making_a_directory_private_reports_whether_it_changed_its_mode() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(make_private(directory.path()).unwrap());
+    assert!(!make_private(directory.path()).unwrap());
+}

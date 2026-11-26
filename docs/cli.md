@@ -20,7 +20,7 @@ defaults to `owner`.
 | `import <dir> --project <p> [--generator <name>] [--dry-run]` | imports generation batches |
 | `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
-| `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory |
+| `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
 | `mcp` | runs the MCP server on stdio |
 
 `export` refuses, before it writes anything, a target that names no folder of

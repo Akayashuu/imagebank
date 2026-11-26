@@ -3,6 +3,8 @@
 `imagebank serve` listens on the Unix socket `imagebank.sock` in the bank
 directory (`--socket` names another path). The directory is made private to
 the account that runs the server, and the socket accepts that account only.
+When the bank directory is open to other accounts, `serve` sets it to mode 0700
+and logs one line on stderr saying so; it does not change it otherwise.
 There is no TCP port and no authentication
 ([ADR 0008](adr/0008-owner-only-unix-socket.md)).
 

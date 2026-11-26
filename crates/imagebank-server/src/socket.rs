@@ -13,6 +13,7 @@ use crate::ServeError;
 
 const OWNER_ONLY_SOCKET: u32 = 0o600;
 const OWNER_ONLY_DIRECTORY: u32 = 0o700;
+const PERMISSION_BITS: u32 = 0o777;
 const CLOSED_TO_OTHERS: u32 = 0o077;
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
 
@@ -122,16 +123,27 @@ pub async fn bind(path: &Path) -> Result<SocketListener, ServeError> {
 
 /// Makes `directory` private to its owner, so no other account can reach a socket in it.
 ///
+/// Returns `true` when the mode had to change and `false` when it was already private.
+///
 /// # Errors
 ///
-/// Returns [`ServeError::Directory`] when its permissions cannot be set.
-pub fn make_private(directory: &Path) -> Result<(), ServeError> {
-    fs::set_permissions(directory, fs::Permissions::from_mode(OWNER_ONLY_DIRECTORY)).map_err(|source| {
-        ServeError::Directory {
-            path: directory.to_owned(),
-            source,
-        }
-    })
+/// Returns [`ServeError::Directory`] when its permissions cannot be read or set.
+pub fn make_private(directory: &Path) -> Result<bool, ServeError> {
+    let directory_error = |source| ServeError::Directory {
+        path: directory.to_owned(),
+        source,
+    };
+    let mode = fs::metadata(directory)
+        .map_err(directory_error)?
+        .permissions()
+        .mode()
+        & PERMISSION_BITS;
+    if mode == OWNER_ONLY_DIRECTORY {
+        return Ok(false);
+    }
+    fs::set_permissions(directory, fs::Permissions::from_mode(OWNER_ONLY_DIRECTORY))
+        .map_err(directory_error)?;
+    Ok(true)
 }
 
 fn is_owner(peer: u32, owner: u32) -> bool {
