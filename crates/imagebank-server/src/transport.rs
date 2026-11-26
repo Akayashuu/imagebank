@@ -19,14 +19,14 @@ pub(crate) const RESERVED_CONNECTIONS: usize = 8;
 pub(crate) const RESERVED_DEADLINE: Duration = Duration::from_secs(2);
 pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-enum Slot {
-    General(OwnedSemaphorePermit),
-    Reserved(OwnedSemaphorePermit),
+struct Slot {
+    _permit: OwnedSemaphorePermit,
+    reserved: bool,
 }
 
 impl Slot {
     fn is_reserved(&self) -> bool {
-        matches!(self, Self::Reserved(_))
+        self.reserved
     }
 }
 
@@ -34,10 +34,10 @@ async fn take_slot(general: &Arc<Semaphore>, reserved: &Arc<Semaphore>) -> io::R
     tokio::select! {
         biased;
         permit = Arc::clone(general).acquire_owned() => {
-            Ok(Slot::General(permit.map_err(io::Error::other)?))
+            Ok(Slot { _permit: permit.map_err(io::Error::other)?, reserved: false })
         }
         permit = Arc::clone(reserved).acquire_owned() => {
-            Ok(Slot::Reserved(permit.map_err(io::Error::other)?))
+            Ok(Slot { _permit: permit.map_err(io::Error::other)?, reserved: true })
         }
     }
 }
