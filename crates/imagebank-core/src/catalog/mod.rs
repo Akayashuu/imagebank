@@ -1,5 +1,8 @@
+mod migrate;
 mod read;
 mod row;
+#[cfg(test)]
+mod tests;
 mod write;
 
 use std::path::{Path, PathBuf};
@@ -11,8 +14,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
 use crate::error::{BankError, FileAction};
 use crate::private_file::open_private;
 
+use self::migrate::migrate;
+
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
-const MIGRATIONS: [&str; 1] = [include_str!("../../migrations/0001_init.sql")];
 
 /// The SQLite index: one connection per operation, opened on demand.
 #[derive(Debug, Clone)]
@@ -58,19 +62,6 @@ impl Catalog {
         transaction.commit()?;
         Ok(value)
     }
-}
-
-fn migrate(connection: &mut Connection) -> Result<(), BankError> {
-    let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    for (version, script) in (1_i64..).zip(MIGRATIONS) {
-        if version > current {
-            transaction.execute_batch(script)?;
-            transaction.pragma_update(None, "user_version", version)?;
-        }
-    }
-    transaction.commit()?;
-    Ok(())
 }
 
 pub(crate) fn now() -> Timestamp {

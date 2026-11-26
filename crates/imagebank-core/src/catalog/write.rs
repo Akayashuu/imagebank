@@ -1,11 +1,11 @@
 use jiff::Timestamp;
-use rusqlite::{Connection, Transaction, params};
+use rusqlite::{Connection, Error, Transaction, ffi, params};
 use serde_json::{Map, Value};
 
-use super::read::{collection_names, entry_in, project_id};
+use super::read::{entry_in, project_id};
 use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
-use crate::confusables::clash;
+use crate::confusables::skeleton_of;
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::BankError;
 use crate::image::ImageInfo;
@@ -41,29 +41,8 @@ impl Catalog {
                     name: entry.name.clone(),
                 });
             }
-            let existing = collection_names(transaction, &entry.project, &entry.collection)?;
-            if let Some(other) = clash(existing.iter().map(String::as_str), entry.name.as_str()) {
-                return Err(BankError::Confusable {
-                    project: entry.project.clone(),
-                    collection: entry.collection.clone(),
-                    name: entry.name.clone(),
-                    other: other.to_owned(),
-                });
-            }
             insert_image(transaction, image, at)?;
-            transaction.execute(
-                "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
-                params![
-                    placement.collection_id,
-                    image.hash.as_str(),
-                    entry.name.as_str(),
-                    entry.origin.as_str(),
-                    entry.source_path,
-                    to_millis(at)
-                ],
-            )?;
-            let id = EntryId::from_row(transaction.last_insert_rowid());
+            let id = insert_entry(transaction, entry, image, placement, at)?;
             if let Some(generation) = &entry.generation {
                 insert_generation(transaction, id, generation)?;
             }
@@ -172,6 +151,60 @@ fn insert_image(transaction: &Transaction<'_>, image: &ImageInfo, at: Timestamp)
         ],
     )?;
     Ok(())
+}
+
+fn insert_entry(
+    transaction: &Transaction<'_>,
+    entry: &NewEntry,
+    image: &ImageInfo,
+    placement: Placement,
+    at: Timestamp,
+) -> Result<EntryId, BankError> {
+    let inserted = transaction.execute(
+        "INSERT INTO entry (collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![
+            placement.collection_id,
+            image.hash.as_str(),
+            entry.name.as_str(),
+            entry.origin.as_str(),
+            entry.source_path,
+            to_millis(at),
+            skeleton_of(entry.name.as_str())
+        ],
+    );
+    match inserted {
+        Ok(_) => Ok(EntryId::from_row(transaction.last_insert_rowid())),
+        Err(error) if is_skeleton_clash(&error) => Err(confusable(transaction, entry, placement)?),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn is_skeleton_clash(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::SqliteFailure(failure, Some(message))
+            if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE
+                && message.ends_with("entry.name_skeleton")
+    )
+}
+
+fn confusable(
+    transaction: &Transaction<'_>,
+    entry: &NewEntry,
+    placement: Placement,
+) -> Result<BankError, BankError> {
+    let other: String = transaction.query_row(
+        "SELECT name FROM entry WHERE collection_id = ? AND name_skeleton = ?",
+        params![placement.collection_id, skeleton_of(entry.name.as_str())],
+        |row| row.get(0),
+    )?;
+    Ok(BankError::Confusable {
+        project: entry.project.clone(),
+        collection: entry.collection.clone(),
+        name: entry.name.clone(),
+        other,
+    })
 }
 
 fn insert_generation(

@@ -14,7 +14,7 @@ use self::secrets::Findings;
 use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::Bank;
-use crate::confusables::clash;
+use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::image::ImageFormat;
@@ -150,6 +150,10 @@ impl Bank {
             }
         };
         let mut existing = self.catalog.entry_names(&options.project, &batch.collection)?;
+        let mut keys: HashMap<String, String> = existing
+            .iter()
+            .map(|name| (skeleton_of(name), name.clone()))
+            .collect();
         if let Some(manifest) = &manifest {
             let mut findings = Findings::default();
             let metadata = manifest.metadata(&mut findings);
@@ -172,14 +176,15 @@ impl Bank {
                 report.skipped = report.skipped.saturating_add(1);
                 continue;
             }
+            let key = skeleton_of(name.as_str());
             if options.dry_run
-                && let Some(other) = clash(existing.iter().map(String::as_str), name.as_str())
+                && let Some(other) = keys.get(&key)
             {
                 let refusal = BankError::Confusable {
                     project: options.project.clone(),
                     collection: batch.collection.clone(),
                     name,
-                    other: other.to_owned(),
+                    other: other.clone(),
                 };
                 report.failures.push(ImportFailure {
                     path,
@@ -212,6 +217,7 @@ impl Bank {
             match outcome {
                 Ok(()) => {
                     existing.insert(entry.name.as_str().to_owned());
+                    keys.entry(key).or_insert_with(|| entry.name.as_str().to_owned());
                     report.added = report.added.saturating_add(1);
                     report.linked = report.linked.saturating_add(u64::from(linked));
                 }
