@@ -137,9 +137,9 @@ async fn a_request_other_than_health_on_a_reserved_slot_is_refused_503() {
     let answer = timeout(HEALTH_BOUND, read_to_end(&mut refused))
         .await
         .expect("a reserved slot answers at once");
-    let head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
+    let refusal_head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
     assert!(answer.starts_with(b"HTTP/1.1 503"));
-    assert!(head.contains("\r\nretry-after: 10\r\n"));
+    assert!(refusal_head.contains("\r\nretry-after: 10\r\n"));
     drop(held);
 }
 
