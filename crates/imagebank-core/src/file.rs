@@ -78,11 +78,6 @@ impl HeldRoot {
         read_capped(file, &path, limit)
     }
 
-    pub(crate) fn entries(&self, relative: &Path) -> Result<Vec<Entry>, BankError> {
-        let folder = self.folder_at(relative)?;
-        self.list_folder(&folder, relative)
-    }
-
     pub(crate) fn folder_at(&self, relative: &Path) -> Result<OwnedFd, BankError> {
         let path = self.path.join(relative);
         self.open_folder(relative, &path)

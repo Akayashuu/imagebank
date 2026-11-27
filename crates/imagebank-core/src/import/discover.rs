@@ -49,16 +49,6 @@ impl ImagesByFolder {
         }
         index
     }
-
-    fn take_folder(&mut self, name: &OsStr) -> Option<Vec<PathBuf>> {
-        self.in_folders.remove(name)
-    }
-
-    fn into_all(self) -> Vec<PathBuf> {
-        let mut all = self.at_root;
-        all.extend(self.in_folders.into_values().flatten());
-        all
-    }
 }
 
 fn top_folder_of(image: &Path) -> Option<OsString> {
@@ -102,20 +92,10 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
         push_batch(&mut found, Path::new(""), scan.images, tree)?;
         return Ok(found);
     }
-    let mut index = ImagesByFolder::grouped(scan.images);
-    let mut directories = Vec::new();
-    for entry in tree.entries(Path::new(""))? {
-        if entry.kind != Kind::Folder {
-            continue;
-        }
-        if let Some(images) = index.take_folder(&entry.name) {
-            directories.push((PathBuf::from(&entry.name), images));
-        }
-    }
-    if directories.is_empty() {
-        let images = index.into_all();
-        if !images.is_empty() {
-            push_batch(&mut found, Path::new(""), images, tree)?;
+    let index = ImagesByFolder::grouped(scan.images);
+    if index.in_folders.is_empty() {
+        if !index.at_root.is_empty() {
+            push_batch(&mut found, Path::new(""), index.at_root, tree)?;
         }
         return Ok(found);
     }
@@ -125,8 +105,8 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
             reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
         });
     }
-    for (directory, images) in directories {
-        push_batch(&mut found, &directory, images, tree)?;
+    for (folder, images) in index.in_folders {
+        push_batch(&mut found, Path::new(&folder), images, tree)?;
     }
     Ok(found)
 }

@@ -26,10 +26,6 @@ impl<'a> Tree<'a> {
         self.folder.file_name().or_else(|| self.root.path().file_name())
     }
 
-    pub(super) fn entries(&self, relative: &Path) -> Result<Vec<Entry>, BankError> {
-        self.root.entries(&self.folder.join(relative))
-    }
-
     pub(super) fn kind(&self, relative: &Path) -> Result<Option<Kind>, BankError> {
         self.root.kind(&self.folder.join(relative))
     }
