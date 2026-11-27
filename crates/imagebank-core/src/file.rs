@@ -1,11 +1,13 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Component, Path, PathBuf};
 
-use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, openat, statat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, RawMode, open, openat, statat};
+use rustix::io::Errno;
 
 use crate::error::{BankError, FileAction, InvalidInput, Refusal};
 use crate::image::MAX_IMAGE_BYTES;
@@ -27,13 +29,6 @@ pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Bank
     }
     let file = open_without_following(path)?;
     read_capped(file, path, limit)
-}
-
-pub(crate) fn read_regular_file_within(base: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
-    let Ok(relative) = path.strip_prefix(base) else {
-        return Err(outside_root(path));
-    };
-    HeldRoot::open(base)?.read(relative, limit)
 }
 
 /// A folder opened once and kept open, so later reads walk from the same folder.
@@ -77,39 +72,118 @@ impl HeldRoot {
         self.read(relative, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
     }
 
-    fn read(&self, relative: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
+    pub(crate) fn read(&self, relative: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
         let path = self.path.join(relative);
         let file = self.open_file(relative, &path)?;
         read_capped(file, &path, limit)
     }
 
+    pub(crate) fn entries(&self, relative: &Path) -> Result<Vec<Entry>, BankError> {
+        let path = self.path.join(relative);
+        let folder = self.open_folder(relative, &path)?;
+        let mut listing = Dir::read_from(&folder).map_err(|errno| errno_error(&path, errno))?;
+        let mut entries = Vec::new();
+        for item in &mut listing {
+            let item = item.map_err(|errno| errno_error(&path, errno))?;
+            let name = item.file_name();
+            if matches!(name.to_bytes(), b"." | b"..") {
+                continue;
+            }
+            let kind = match statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) => kind_of(stat.st_mode),
+                Err(Errno::NOENT) => continue,
+                Err(errno) => return Err(errno_error(&path, errno)),
+            };
+            entries.push(Entry {
+                name: OsStr::from_bytes(name.to_bytes()).to_owned(),
+                kind,
+            });
+        }
+        entries.sort_by(|left, right| left.name.cmp(&right.name));
+        Ok(entries)
+    }
+
+    pub(crate) fn kind(&self, relative: &Path) -> Result<Option<Kind>, BankError> {
+        let path = self.path.join(relative);
+        let Some(name) = relative.file_name() else {
+            return Ok(None);
+        };
+        let parent = self.open_folder(relative.parent().unwrap_or(Path::new("")), &path)?;
+        match statat(&parent, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(stat) => Ok(Some(kind_of(stat.st_mode))),
+            Err(Errno::NOENT) => Ok(None),
+            Err(errno) => Err(errno_error(&path, errno)),
+        }
+    }
+
+    fn open_folder(&self, relative: &Path, path: &Path) -> Result<OwnedFd, BankError> {
+        let names = components_of(relative, path)?;
+        self.open_names(&names, path)
+    }
+
+    fn open_names(&self, names: &[&OsStr], path: &Path) -> Result<OwnedFd, BankError> {
+        let mut current = self
+            .descriptor
+            .try_clone()
+            .map_err(BankError::io(FileAction::Read, path))?;
+        for &name in names {
+            refuse_link(&current, name, path)?;
+            current = openat(&current, name, FOLDER_FLAGS, Mode::empty())
+                .map_err(|errno| errno_error(path, errno))?;
+        }
+        Ok(current)
+    }
+
     fn open_file(&self, relative: &Path, path: &Path) -> Result<File, BankError> {
-        let names = relative
-            .components()
-            .map(|component| match component {
-                Component::Normal(name) => Ok(name),
-                Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
-                    Err(outside_root(path))
-                }
-            })
-            .collect::<Result<Vec<&OsStr>, BankError>>()?;
-        let Some((file_name, folders)) = names.split_last() else {
+        let names = components_of(relative, path)?;
+        let Some((&file_name, folders)) = names.split_last() else {
             return Err(not_regular(path));
         };
-        let mut current: Option<OwnedFd> = None;
-        for folder in folders {
-            let parent = current.as_ref().unwrap_or(&self.descriptor);
-            refuse_link(parent, folder, path)?;
-            let next = openat(parent, *folder, FOLDER_FLAGS, Mode::empty())
-                .map_err(|errno| errno_error(path, errno))?;
-            current = Some(next);
-        }
-        let parent = current.as_ref().unwrap_or(&self.descriptor);
-        refuse_link(parent, file_name, path)?;
-        let file = openat(parent, *file_name, FILE_FLAGS, Mode::empty())
+        let parent = self.open_names(folders, path)?;
+        refuse_link(&parent, file_name, path)?;
+        let file = openat(&parent, file_name, FILE_FLAGS, Mode::empty())
             .map_err(|errno| errno_error(path, errno))?;
         Ok(File::from(file))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Folder,
+    File,
+    Link,
+    Other,
+}
+
+#[derive(Debug)]
+pub(crate) struct Entry {
+    pub(crate) name: OsString,
+    pub(crate) kind: Kind,
+}
+
+fn kind_of(mode: RawMode) -> Kind {
+    let file_type = FileType::from_raw_mode(mode);
+    if file_type == FileType::Symlink {
+        Kind::Link
+    } else if file_type == FileType::Directory {
+        Kind::Folder
+    } else if file_type == FileType::RegularFile {
+        Kind::File
+    } else {
+        Kind::Other
+    }
+}
+
+fn components_of<'a>(relative: &'a Path, path: &Path) -> Result<Vec<&'a OsStr>, BankError> {
+    relative
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => Ok(name),
+            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
+                Err(outside_root(path))
+            }
+        })
+        .collect()
 }
 
 fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
@@ -209,7 +283,9 @@ mod tests {
         fs::write(outside.join("image.bin"), b"abcd").unwrap();
         symlink(&outside, root.join("folder")).unwrap();
         assert!(matches!(
-            read_regular_file_within(&root, &root.join("folder").join("image.bin"), 4),
+            HeldRoot::open(&root)
+                .unwrap()
+                .read(Path::new("folder/image.bin"), 4),
             Err(BankError::Refused {
                 refusal: Refusal::Link,
                 ..
@@ -224,7 +300,10 @@ mod tests {
         fs::create_dir_all(root.join("folder")).unwrap();
         fs::write(root.join("folder").join("image.bin"), b"abcd").unwrap();
         assert_eq!(
-            read_regular_file_within(&root, &root.join("folder").join("image.bin"), 4).unwrap(),
+            HeldRoot::open(&root)
+                .unwrap()
+                .read(Path::new("folder/image.bin"), 4)
+                .unwrap(),
             b"abcd"
         );
     }

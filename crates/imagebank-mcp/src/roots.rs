@@ -52,8 +52,12 @@ impl Admitted {
         self.root.read_image(&self.relative)
     }
 
-    pub(crate) fn resolved(&self) -> PathBuf {
-        self.root.path().join(&self.relative)
+    pub(crate) fn root(&self) -> &HeldRoot {
+        &self.root
+    }
+
+    pub(crate) fn relative(&self) -> &Path {
+        &self.relative
     }
 }
 

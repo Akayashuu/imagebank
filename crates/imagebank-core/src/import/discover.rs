@@ -1,13 +1,12 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
-use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use walkdir::WalkDir;
-
+use super::tree::Tree;
 use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE};
 use crate::Report;
-use crate::error::{BankError, FileAction};
+use crate::error::BankError;
+use crate::file::{Entry, Kind};
 use crate::image::ImageFormat;
 use crate::name::{EntryName, InvalidName, NameKind, Slug};
 
@@ -26,56 +25,93 @@ pub(super) enum ImageName {
 pub(super) struct Discovery {
     pub(super) batches: Vec<Batch>,
     pub(super) failures: Vec<ImportFailure>,
+    pub(super) images: Vec<PathBuf>,
 }
 
-pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
+#[derive(Default)]
+struct Scan {
+    links: Vec<PathBuf>,
+    images: Vec<PathBuf>,
+}
+
+pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
+    let mut scan = Scan::default();
+    walk(tree, Path::new(""), &mut scan)?;
     let mut found = Discovery {
         batches: Vec::new(),
-        failures: Vec::new(),
+        failures: scan
+            .links
+            .into_iter()
+            .map(|path| ImportFailure {
+                path,
+                reason: LINK_NOT_FOLLOWED.to_owned(),
+            })
+            .collect(),
+        images: scan.images,
     };
-    for path in linked_entries(root) {
-        found.failures.push(ImportFailure {
-            path,
-            reason: LINK_NOT_FOLLOWED.to_owned(),
-        });
-    }
-    let canonical = root
-        .canonicalize()
-        .map_err(BankError::io(FileAction::List, root))?;
-    if canonical.join(MANIFEST_FILE).is_file() {
-        push_batch(&mut found, &canonical)?;
+    if is_file(tree, Path::new(MANIFEST_FILE))? {
+        push_batch(&mut found, Path::new(""), tree)?;
         return Ok(found);
     }
-    let listing = fs::read_dir(root).map_err(BankError::io(FileAction::List, root))?;
     let mut directories = Vec::new();
-    for entry in listing {
-        let entry = entry.map_err(BankError::io(FileAction::List, root))?;
-        let kind = entry.file_type().map_err(BankError::io(FileAction::List, root))?;
-        let path = entry.path();
-        if kind.is_dir() && holds_images(&path) {
+    for entry in tree.entries(Path::new(""))? {
+        let path = PathBuf::from(&entry.name);
+        if entry.kind == Kind::Folder && found.images.iter().any(|image| image.starts_with(&path)) {
             directories.push(path);
         }
     }
-    directories.sort();
     if !directories.is_empty() {
-        for path in image_files(root).filter(|path| path.parent() == Some(root)) {
+        for image in found
+            .images
+            .iter()
+            .filter(|image| image.parent() == Some(Path::new("")))
+        {
             found.failures.push(ImportFailure {
-                path,
+                path: image.clone(),
                 reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
             });
         }
     }
-    if directories.is_empty() && holds_images(root) {
-        directories.push(canonical);
+    if directories.is_empty() && !found.images.is_empty() {
+        directories.push(PathBuf::new());
     }
     for directory in &directories {
-        push_batch(&mut found, directory)?;
+        push_batch(&mut found, directory, tree)?;
     }
     Ok(found)
 }
 
-fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
-    match batch_of(directory) {
+fn walk(tree: &Tree<'_>, relative: &Path, scan: &mut Scan) -> Result<(), BankError> {
+    for entry in tree.entries(relative)? {
+        let path = relative.join(&entry.name);
+        match entry.kind {
+            Kind::Link => scan.links.push(path),
+            Kind::Folder => match walk(tree, &path, scan) {
+                Ok(()) | Err(BankError::Io { .. }) => {}
+                Err(error) => return Err(error),
+            },
+            Kind::File if is_image(&entry) => scan.images.push(path),
+            Kind::File | Kind::Other => {}
+        }
+    }
+    Ok(())
+}
+
+fn is_image(entry: &Entry) -> bool {
+    ImageFormat::has_image_extension(&entry.name.to_string_lossy())
+}
+
+fn is_file(tree: &Tree<'_>, relative: &Path) -> Result<bool, BankError> {
+    Ok(tree.kind(relative)? == Some(Kind::File))
+}
+
+fn push_batch(found: &mut Discovery, directory: &Path, tree: &Tree<'_>) -> Result<(), BankError> {
+    let folder_name = if directory.as_os_str().is_empty() {
+        tree.folder_name()
+    } else {
+        directory.file_name()
+    };
+    match batch_of(directory, folder_name) {
         Ok(batch) => found.batches.push(batch),
         Err(BankError::Name(error)) => found.failures.push(ImportFailure {
             path: directory.to_owned(),
@@ -86,48 +122,23 @@ fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> 
     Ok(())
 }
 
-fn batch_of(directory: &Path) -> Result<Batch, BankError> {
-    let folder_name = directory
-        .file_name()
+fn batch_of(directory: &Path, folder_name: Option<&OsStr>) -> Result<Batch, BankError> {
+    let name = folder_name
         .and_then(OsStr::to_str)
         .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
     Ok(Batch {
-        collection: Slug::normalize(folder_name)?,
+        collection: Slug::normalize(name)?,
         directory: directory.to_owned(),
     })
 }
 
-fn image_files(directory: &Path) -> impl Iterator<Item = PathBuf> {
-    WalkDir::new(directory)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_file())
-        .filter(|entry| ImageFormat::has_image_extension(&entry.file_name().to_string_lossy()))
-        .map(walkdir::DirEntry::into_path)
-}
-
-fn linked_entries(root: &Path) -> impl Iterator<Item = PathBuf> {
-    WalkDir::new(root)
-        .min_depth(1)
-        .sort_by_file_name()
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(walkdir::DirEntry::path_is_symlink)
-        .map(walkdir::DirEntry::into_path)
-}
-
-fn holds_images(directory: &Path) -> bool {
-    image_files(directory).next().is_some()
-}
-
-pub(super) fn image_names(directory: &Path) -> Vec<(PathBuf, ImageName)> {
+pub(super) fn image_names(directory: &Path, images: &[PathBuf]) -> Vec<(PathBuf, ImageName)> {
     let mut found = Vec::new();
     let mut refused = Vec::new();
-    for path in image_files(directory) {
+    for path in images.iter().filter(|path| path.starts_with(directory)) {
         match path.strip_prefix(directory).ok().and_then(slash_path) {
-            Some(relative) => found.push((path, relative)),
-            None => refused.push((path, ImageName::Refused(NOT_UTF8.to_owned()))),
+            Some(relative) => found.push((path.clone(), relative)),
+            None => refused.push((path.clone(), ImageName::Refused(NOT_UTF8.to_owned()))),
         }
     }
     let mut named = name_images(&found);

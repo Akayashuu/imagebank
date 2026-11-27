@@ -10,7 +10,7 @@ use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, InvalidInput, Missing};
-use crate::file::{read_regular_file, read_regular_file_within};
+use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
 use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within, lock_sweep_within};
@@ -238,16 +238,6 @@ impl Bank {
     /// [`BankError::Image`] when its bytes are not an accepted image.
     pub fn check_image_file(path: &Path) -> Result<(), BankError> {
         let bytes = Self::read_image_file(path)?;
-        ImageInfo::read(&bytes)?;
-        Ok(())
-    }
-
-    pub(crate) fn read_image_within(base: &Path, path: &Path) -> Result<Vec<u8>, BankError> {
-        read_regular_file_within(base, path, image_limit())
-    }
-
-    pub(crate) fn check_image_within(base: &Path, path: &Path) -> Result<(), BankError> {
-        let bytes = Self::read_image_within(base, path)?;
         ImageInfo::read(&bytes)?;
         Ok(())
     }

@@ -1,4 +1,7 @@
 use std::fs;
+use std::os::unix::fs::symlink;
+
+use crate::error::Refusal;
 
 use super::*;
 use crate::SearchQuery;
@@ -152,4 +155,38 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let page = bank.search(&SearchQuery::default()).unwrap();
     assert_eq!(page.total, 2);
     assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
+}
+
+#[test]
+fn a_folder_swapped_for_a_link_after_admission_is_refused_and_nothing_behind_it_is_imported() {
+    let directory = tempfile::tempdir().unwrap();
+    let admitted = directory.path().join("admitted");
+    let sub = admitted.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    fs::write(sub.join("frame.png"), png(1, 1, 1)).unwrap();
+    let root = HeldRoot::open(&admitted).unwrap();
+    let outside = directory.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("frame.png"), png(2, 2, 2)).unwrap();
+    fs::remove_dir_all(&sub).unwrap();
+    symlink(&outside, &sub).unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "generator".parse().unwrap(),
+        dry_run: false,
+    };
+    let outcome = bank.import_held(&root, Path::new("sub"), &options, &actor);
+    assert!(
+        matches!(
+            outcome,
+            Err(BankError::Refused {
+                refusal: Refusal::Link,
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
 }

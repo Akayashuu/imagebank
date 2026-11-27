@@ -185,8 +185,13 @@ fn call_json(
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            let directory = roots.admit(&args.path)?.resolved();
-            Ok(vec![text(&bank.import(&directory, &options, actor)?)])
+            let admitted = roots.admit(&args.path)?;
+            Ok(vec![text(&bank.import_held(
+                admitted.root(),
+                admitted.relative(),
+                &options,
+                actor,
+            )?)])
         }
         _unknown => Err(ToolError::Unknown {
             name: name.to_owned(),

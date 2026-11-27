@@ -12,9 +12,9 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::secrets::{self, Findings};
+use super::tree::Tree;
 use crate::entry::Generation;
 use crate::error::BankError;
-use crate::file::read_regular_file_within;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -41,8 +41,8 @@ pub(super) struct Manifest {
 }
 
 impl Manifest {
-    pub(super) fn load(base: &Path, path: &Path) -> Result<Option<Self>, ManifestError> {
-        let bytes = match read_regular_file_within(base, path, MAX_MANIFEST_BYTES) {
+    pub(super) fn load(tree: &Tree<'_>, path: &Path) -> Result<Option<Self>, ManifestError> {
+        let bytes = match tree.read(path, MAX_MANIFEST_BYTES) {
             Ok(bytes) => bytes,
             Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(None);
@@ -223,7 +223,8 @@ mod tests {
         fs::create_dir_all(&outside).unwrap();
         fs::write(outside.join("manifest.json"), "{}").unwrap();
         symlink(&outside, root.join("batch")).unwrap();
-        let outcome = Manifest::load(&root, &root.join("batch").join("manifest.json"));
+        let held = crate::HeldRoot::open(&root).unwrap();
+        let outcome = Manifest::load(&Tree::new(&held, Path::new("")), Path::new("batch/manifest.json"));
         assert!(matches!(outcome, Err(ManifestError::File(_))));
     }
 
