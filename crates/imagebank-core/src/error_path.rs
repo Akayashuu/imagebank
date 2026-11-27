@@ -1,7 +1,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-/// A path an error names: the full path for a log, and the path a client may read.
+/// A path an error names, as the client may read it.
 ///
 /// A new value shows only the file name, so an error that is not rebased
 /// cannot name a directory. [`BankError::rebased`] shows the path relative to
@@ -18,12 +18,6 @@ impl ErrorPath {
             shown: path.clone(),
             full: path,
         }
-    }
-
-    /// The path as the system knows it, for the server's or a tool's own log.
-    #[must_use]
-    pub fn full(&self) -> &Path {
-        &self.full
     }
 
     pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
