@@ -1,3 +1,5 @@
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
@@ -119,10 +121,37 @@ fn fold_character(character: char, folded: &mut FoldedTail) {
         if is_ignorable(piece) || is_name_separator(piece) {
             continue;
         }
-        for folded_character in skeleton_of(&piece.to_string()).chars() {
-            folded.push(folded_character);
+        match decimal_value(piece).and_then(|value| char::from_digit(value, 10)) {
+            Some(digit) => folded.push(digit),
+            None => {
+                for folded_character in skeleton_of(&piece.to_string()).chars() {
+                    folded.push(folded_character);
+                }
+            }
         }
     }
+}
+
+pub(super) fn decimal_value(character: char) -> Option<u32> {
+    if character.is_ascii_digit() {
+        return character.to_digit(10);
+    }
+    if !is_decimal(character) {
+        return None;
+    }
+    let code = u32::from(character);
+    let mut first = code;
+    while let Some(previous) = first.checked_sub(1).and_then(char::from_u32) {
+        if !is_decimal(previous) {
+            break;
+        }
+        first = first.saturating_sub(1);
+    }
+    Some(code.saturating_sub(first) % 10)
+}
+
+fn is_decimal(character: char) -> bool {
+    CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::DecimalNumber
 }
 
 #[derive(Clone, Copy, Default)]

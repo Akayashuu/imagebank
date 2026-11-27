@@ -4,13 +4,13 @@ use super::keyed::{
     PASS_WORDS, REDACTED, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator,
     is_separator, value_after,
 };
-use super::keyed_fold::KeyScan;
+use super::keyed_fold::{KeyScan, decimal_value};
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
-    "pass", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":", "=", "\\u0070",
-    "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a", "1", "\n", ",",
-    "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é",
+    "pass", "passw", "rd", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":",
+    "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
+    "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é",
 ];
 
 fn reference_redact(text: &str) -> Option<String> {
@@ -73,6 +73,11 @@ fn reference_fold_name(name: &str) -> String {
     let stripped: String = reference_decode(name)
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
+        .map(|character| {
+            decimal_value(character)
+                .and_then(|value| char::from_digit(value, 10))
+                .unwrap_or(character)
+        })
         .collect();
     skeleton_of(&stripped)
 }
@@ -149,5 +154,39 @@ fn the_scanner_matches_the_reference_on_random_short_texts() {
     for _ in 0..200_000 {
         let text = random_text(&mut state);
         assert_eq!(scanned_redact(&text), reference_redact(&text), "text: {text:?}");
+    }
+}
+
+#[test]
+fn every_decimal_digit_has_the_value_of_its_ascii_form_and_counts_up_in_blocks_of_ten() {
+    use icu_properties::CodePointMapData;
+    use icu_properties::props::GeneralCategory;
+
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let digits: Vec<char> = (0..=0x0010_FFFF_u32)
+        .filter_map(char::from_u32)
+        .filter(|character| categories.get(*character) == GeneralCategory::DecimalNumber)
+        .collect();
+    assert!(digits.len() >= 600);
+    for pair in digits.windows(2) {
+        if let [before, after] = pair
+            && u32::from(*after) == u32::from(*before) + 1
+        {
+            assert_eq!(
+                decimal_value(*after),
+                decimal_value(*before).map(|value| (value + 1) % 10),
+                "U+{:04X} after U+{:04X}",
+                u32::from(*after),
+                u32::from(*before)
+            );
+        }
+    }
+    for digit in digits {
+        let compatibility: Vec<char> = digit.nfkd().collect();
+        if let [only] = compatibility.as_slice()
+            && let Some(value) = only.to_digit(10)
+        {
+            assert_eq!(decimal_value(digit), Some(value), "U+{:04X}", u32::from(digit));
+        }
     }
 }
