@@ -46,7 +46,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ENTRIES_PATH: &str = "/v1/entries";
 const MAX_WRITES: usize = 4;
 const WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
-/// Images streamed at once; the rest answer busy, which leaves connection slots for other requests.
 const MAX_IMAGE_STREAMS: usize = 128;
 const STREAM_CHUNK: usize = 64 * 1024;
 const ACTOR_HEADER: &str = "x-imagebank-actor";

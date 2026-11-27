@@ -17,7 +17,6 @@ use tokio::time::{sleep, timeout, timeout_at};
 
 use crate::routes::MAX_BODY_BYTES;
 
-/// How long a connection may move no bytes in either direction before it is closed.
 pub(crate) const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const DRAIN_BOUND: Duration = Duration::from_secs(5);
 const DRAIN_BYTES: usize = MAX_BODY_BYTES;
@@ -205,10 +204,8 @@ pub(crate) const BODY_FLOOR_BYTES_PER_SECOND: u64 = 16 * 1024;
 pub(crate) const BODY_GRACE: Duration = Duration::from_secs(5);
 pub(crate) const BODY_WINDOW_SECONDS: u64 = 5;
 pub(crate) const BODY_WINDOW_MIN_BYTES: u64 = BODY_FLOOR_BYTES_PER_SECOND * BODY_WINDOW_SECONDS;
-/// How long a request body may go without a chunk before it is cut with 408, which frees its budget at once.
 pub(crate) const BODY_STALL_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Request body bytes that may be received at once across the server, charged as they arrive.
 pub(crate) const MAX_IN_FLIGHT_BODY_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Clone)]
