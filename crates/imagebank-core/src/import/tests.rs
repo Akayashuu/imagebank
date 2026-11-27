@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 
+use super::secrets::REDACTIONS_RUN;
 use super::*;
 use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
@@ -246,4 +248,44 @@ fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
     let report = bank.import_named(&resolved, &typed, &options, &actor).unwrap();
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
+}
+
+fn redactions_of_an_import_of(images: usize) -> usize {
+    let work = tempfile::tempdir().unwrap();
+    let batch = work.path().join("import").join("batch");
+    let images_dir = batch.join("images");
+    fs::create_dir_all(&images_dir).unwrap();
+    for index in 0..images {
+        let salt = u8::try_from(index % 256).unwrap();
+        fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
+    }
+    fs::write(
+        batch.join("manifest.json"),
+        r#"{"purpose":"pets","jobs":[{"name":"photo","description":"a cat","api_key":"sk-LEAKKEY123456789","candidates":["x"],"output":"images"}]}"#,
+    )
+    .unwrap();
+    let bank = Bank::open(work.path().join("bank")).unwrap();
+    let options = ImportOptions {
+        project: "scrub-proj".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: false,
+    };
+    let actor: Actor = "scrub".parse().unwrap();
+    REDACTIONS_RUN.with(|count| count.set(0));
+    let report = bank
+        .import(&work.path().join("import"), &options, &actor)
+        .unwrap();
+    assert_eq!(report.added, u64::try_from(images).unwrap());
+    REDACTIONS_RUN.with(Cell::get)
+}
+
+#[test]
+fn a_job_is_scrubbed_once_however_many_images_it_yields() {
+    let few = redactions_of_an_import_of(3);
+    let many = redactions_of_an_import_of(30);
+    assert!(few > 0, "the job carries a secret to scrub");
+    assert_eq!(
+        many, few,
+        "scrubbing repeats per image: {few} for 3 images, {many} for 30"
+    );
 }

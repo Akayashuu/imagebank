@@ -1,4 +1,4 @@
-//! Importing a job's images stays linear in their count, with a bounded cost per image.
+//! Importing a job's images stays linear in their count.
 
 use std::fs;
 use std::time::{Duration, Instant};
@@ -15,7 +15,6 @@ const NOTES_BYTES: usize = MAX_OPTIONS_BYTES - CANONICAL_OVERHEAD - 4 * 1024;
 const SMALL_IMAGES: usize = 250;
 const LARGE_IMAGES: usize = 1000;
 const LINEAR_GROWTH_LIMIT: f64 = 8.0;
-const PER_IMAGE_CEILING: Duration = Duration::from_millis(10);
 
 #[cfg(test)]
 fn time_import(images: usize) -> Duration {
@@ -59,15 +58,5 @@ fn import_time_grows_linearly_with_the_image_count() {
     assert!(
         growth < LINEAR_GROWTH_LIMIT,
         "{LARGE_IMAGES} images took {large:?}, {growth:.1}x the {SMALL_IMAGES}-image time {small:?}"
-    );
-}
-
-#[test]
-fn import_costs_a_bounded_time_per_image() {
-    let large = time_import(LARGE_IMAGES);
-    let per_image = large / u32::try_from(LARGE_IMAGES).unwrap();
-    assert!(
-        per_image < PER_IMAGE_CEILING,
-        "{per_image:?} per image over {LARGE_IMAGES} images, ceiling {PER_IMAGE_CEILING:?}"
     );
 }

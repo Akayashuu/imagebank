@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -8,6 +10,11 @@ mod keyed;
 mod keyed_fold;
 
 const REDACTED: &str = "[redacted]";
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static REDACTIONS_RUN: Cell<usize> = const { Cell::new(0) };
+}
 
 const ALLOWED_KEYS: &[&str] = &[
     "action",
@@ -203,6 +210,8 @@ fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Redaction) -
 }
 
 fn redact(text: &str) -> Option<String> {
+    #[cfg(test)]
+    REDACTIONS_RUN.with(|count| count.set(count.get().saturating_add(1)));
     let mut clean = if is_opaque_value(text) {
         REDACTED.to_owned()
     } else {
