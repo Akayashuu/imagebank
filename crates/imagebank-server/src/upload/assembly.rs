@@ -2,11 +2,12 @@ use std::mem;
 
 use axum::body::Bytes;
 
+const RESERVED_PER_RECEIVED: usize = 2;
+
 enum Received {
     Nothing,
-    One(Bytes),
-    Joined(Vec<u8>),
     Pieces { chunks: Vec<Bytes>, total: usize },
+    Joined(Vec<u8>),
 }
 
 pub(super) struct PartAssembly {
@@ -24,44 +25,64 @@ impl PartAssembly {
 
     pub(super) fn push(&mut self, chunk: Bytes) {
         self.received = match mem::replace(&mut self.received, Received::Nothing) {
-            Received::Nothing => Received::One(chunk),
-            Received::One(first) => self.second_chunk(first, chunk),
+            Received::Nothing => Received::Pieces {
+                total: chunk.len(),
+                chunks: vec![chunk],
+            },
+            Received::Pieces { mut chunks, total } => {
+                let total = total.saturating_add(chunk.len());
+                chunks.push(chunk);
+                self.joined_once_affordable(chunks, total)
+            }
             Received::Joined(mut joined) => {
                 joined.extend_from_slice(&chunk);
                 Received::Joined(joined)
             }
-            Received::Pieces { mut chunks, total } => {
-                let total = total.saturating_add(chunk.len());
-                chunks.push(chunk);
-                Received::Pieces { chunks, total }
-            }
         };
     }
 
-    fn second_chunk(&self, first: Bytes, second: Bytes) -> Received {
-        let received = first.len().saturating_add(second.len());
+    fn joined_once_affordable(&self, chunks: Vec<Bytes>, total: usize) -> Received {
+        let affordable = total.saturating_mul(RESERVED_PER_RECEIVED);
+        let capacity = match self.capacity_hint {
+            Some(hint) if hint <= affordable => hint.max(total),
+            Some(_) | None => return Received::Pieces { chunks, total },
+        };
         let mut joined = Vec::new();
-        let reserved = self
-            .capacity_hint
-            .is_some_and(|hint| joined.try_reserve_exact(hint.max(received)).is_ok());
-        if reserved {
-            joined.extend_from_slice(&first);
-            joined.extend_from_slice(&second);
-            Received::Joined(joined)
-        } else {
-            Received::Pieces {
-                chunks: vec![first, second],
-                total: received,
-            }
+        if joined.try_reserve_exact(capacity).is_err() {
+            return Received::Pieces { chunks, total };
         }
+        for chunk in &chunks {
+            joined.extend_from_slice(chunk);
+        }
+        Received::Joined(joined)
     }
 
     pub(super) fn finish(self) -> Bytes {
         match self.received {
             Received::Nothing => Bytes::new(),
-            Received::One(whole) => whole,
+            Received::Pieces { mut chunks, total } => match chunks.len() {
+                1 => chunks.pop().unwrap_or_default(),
+                _ => join_exact(&chunks, total),
+            },
             Received::Joined(joined) => Bytes::from(joined),
-            Received::Pieces { chunks, total } => join_exact(&chunks, total),
+        }
+    }
+}
+
+#[cfg(test)]
+impl PartAssembly {
+    fn received(&self) -> usize {
+        match &self.received {
+            Received::Nothing => 0,
+            Received::Pieces { total, .. } => *total,
+            Received::Joined(joined) => joined.len(),
+        }
+    }
+
+    fn reserved(&self) -> usize {
+        match &self.received {
+            Received::Joined(joined) => joined.capacity(),
+            Received::Nothing | Received::Pieces { .. } => 0,
         }
     }
 }

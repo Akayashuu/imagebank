@@ -107,14 +107,15 @@ plateau is not explained. glibc arena retention is the likely cause, which is no
 verified. Resident memory is therefore not bounded by the 128 MiB budget, and no
 bound tighter than these measurements is claimed.
 
-The `image` part is copied into one buffer as each chunk arrives, and each chunk
-is released once copied, so the received chunks are not held beside the joined
-copy. That buffer is reserved from the request's `Content-Length`, capped at
-40 MiB. The reservation is address space, not a budget charge: only the pages
-written are touched, and those bytes were charged when they arrived. When the
-reservation is refused, or the request has no `Content-Length`, the chunks are
-kept and joined once at the end. A part that arrives in a single chunk is passed
-on without a copy. The burst figures above predate this change.
+The `image` part keeps its received chunks until they reach half of the request's
+`Content-Length` (capped at 40 MiB). It then reserves one buffer of that length,
+copies the chunks into it and releases them, and copies each later chunk in as
+it arrives, so the part is copied once and never held twice. The reservation is
+made only once it is at most twice the bytes already received, and those bytes
+are charged to the budget. When the reservation is refused, the request has no
+`Content-Length`, or the part ends first, the chunks are joined once at the end.
+A part that arrives in a single chunk is passed on without a copy. The burst
+figures above predate this change.
 
 A request body must deliver at least 16 KiB per second (the minimum rate),
 measured over a sliding window of 5 whole seconds. From the end of a 5 second

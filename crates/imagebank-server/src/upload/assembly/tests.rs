@@ -1,10 +1,11 @@
 use axum::body::Bytes;
 
-use super::PartAssembly;
+use super::{PartAssembly, RESERVED_PER_RECEIVED};
 
 const CHUNK_BYTES: usize = 4096;
 const CHUNK_COUNT: usize = 64;
 const DECLARED_BODY: usize = CHUNK_BYTES * CHUNK_COUNT + 512;
+const CLAIMED_BODY: usize = 40 * 1024 * 1024;
 
 fn numbered_chunk(index: usize) -> Bytes {
     let fill = u8::try_from(index % 251).unwrap();
@@ -33,22 +34,26 @@ fn a_single_chunk_part_is_handed_over_without_a_copy() {
 }
 
 #[test]
-fn a_chunked_part_keeps_at_most_one_chunk_besides_the_joined_buffer() {
+fn a_chunked_part_holds_no_more_than_its_declared_length() {
     let mut sent = Vec::new();
     let mut expected = Vec::new();
     let mut assembly = PartAssembly::new(Some(DECLARED_BODY));
-    let mut peak_retained = 0;
+    let mut peak_held = 0;
     for index in 0..CHUNK_COUNT {
         let chunk = numbered_chunk(index);
         expected.extend_from_slice(&chunk);
         assembly.push(chunk.clone());
         sent.push(chunk);
-        peak_retained = peak_retained.max(retained_bytes(&mut sent));
+        peak_held = peak_held.max(retained_bytes(&mut sent) + assembly.reserved());
     }
-    let total = CHUNK_BYTES * CHUNK_COUNT;
     assert!(
-        peak_retained <= CHUNK_BYTES,
-        "the assembly pinned {peak_retained} of {total} received bytes on top of its own buffer"
+        peak_held <= DECLARED_BODY,
+        "the assembly held {peak_held} bytes for a body declared at {DECLARED_BODY}"
+    );
+    assert_eq!(
+        retained_bytes(&mut sent),
+        0,
+        "received chunks stay pinned after the join"
     );
     assert_eq!(assembly.finish(), Bytes::from(expected));
 }
@@ -80,4 +85,22 @@ fn a_reservation_the_allocator_refuses_falls_back_to_joining_at_the_end() {
 #[test]
 fn an_empty_part_is_empty() {
     assert!(PartAssembly::new(Some(DECLARED_BODY)).finish().is_empty());
+}
+
+#[test]
+fn a_part_never_reserves_more_than_twice_the_bytes_it_received() {
+    let mut assembly = PartAssembly::new(Some(CLAIMED_BODY));
+    let mut worst = (0, 0);
+    for index in 0..CHUNK_COUNT {
+        assembly.push(numbered_chunk(index));
+        let (reserved, received) = (assembly.reserved(), assembly.received());
+        if reserved > worst.0 {
+            worst = (reserved, received);
+        }
+    }
+    let (reserved, received) = worst;
+    assert!(
+        reserved <= RESERVED_PER_RECEIVED * received,
+        "the part reserved {reserved} bytes after receiving {received}"
+    );
 }
