@@ -158,13 +158,13 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
 }
 
 #[test]
-fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
+fn a_job_at_the_options_cap_imports_all_its_images_under_a_fifteen_second_smoke_bound() {
     let fixture = one_job_of(NOTES_AT_CAP - 4 * 1024, 1000, Pixels::Shared);
     let started = Instant::now();
     let report = import(&fixture);
     let elapsed = started.elapsed();
     assert_eq!(report.added, 1000, "{:?}", report.failures);
-    assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
+    assert!(elapsed < Duration::from_secs(15), "took {elapsed:?}");
 }
 
 #[test]
