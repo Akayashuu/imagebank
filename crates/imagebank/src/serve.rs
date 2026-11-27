@@ -72,8 +72,9 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
             tracing::info!(data = %bank.root().display(), "set the bank directory to owner-only (0700)");
         }
         let listener = imagebank_server::bind(socket).await?;
+        let health = imagebank_server::bind_health(&imagebank_server::health_path(socket)).await?;
         tracing::info!(socket = %socket.display(), data = %bank.root().display(), "serving");
-        imagebank_server::serve(listener, bank, shutdown.wait())
+        imagebank_server::serve(listener, health, bank, shutdown.wait())
             .await
             .map_err(Failure::Serve)
     });

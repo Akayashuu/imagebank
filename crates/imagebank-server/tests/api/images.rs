@@ -157,3 +157,23 @@ async fn an_upload_confusable_with_a_stored_name_answers_conflict() {
         (StatusCode::CONFLICT, "conflict".to_owned())
     );
 }
+
+#[tokio::test]
+async fn an_upload_keeps_no_generation_secret_and_says_what_it_dropped() {
+    let (_directory, app) = app();
+    let entry = json!({
+        "project": "enderbot", "collection": "pets",
+        "generation": {"generator": "pixellab", "options": {
+            "api_key": "sk-LEAKKEY123456789", "steps": 20, "style": "sk-LEAKTOKEN123456789"
+        }}
+    });
+    let (status, added) = json_of(&app, upload(&png(9), "secret.png", &entry)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(added["redaction"]["dropped"], 1);
+    assert_eq!(added["redaction"]["redacted"], 1);
+    let id = added["id"].as_i64().unwrap();
+    let (_, stored) = send(&app, get(&format!("/v1/entries/{id}"))).await;
+    let stored = String::from_utf8(stored).unwrap();
+    assert!(!stored.contains("LEAK"), "{stored}");
+    assert!(!stored.contains("api_key"), "{stored}");
+}

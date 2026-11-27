@@ -8,7 +8,9 @@ use serde_json::{Map, Value};
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::error::InvalidInput;
 use crate::image::ImageInfo;
+use crate::import::secrets::{self, Redaction};
 use crate::name::{EntryName, InvalidName, Slug};
+use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_options, check_text};
 
 /// The number that identifies an entry in the bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -121,6 +123,15 @@ impl Generation {
             options: Map::new(),
         }
     }
+
+    pub(crate) fn scrubbed(&self, redaction: &mut Redaction) -> Self {
+        let mut clean = self.clone();
+        clean.model = clean.model.map(|text| secrets::scrub_text(&text, redaction));
+        clean.prompt = clean.prompt.map(|text| secrets::scrub_text(&text, redaction));
+        clean.negative = clean.negative.map(|text| secrets::scrub_text(&text, redaction));
+        secrets::strip_object(&mut clean.options, redaction);
+        clean
+    }
 }
 
 /// An image placed in a collection under a name, with what is known of it.
@@ -168,6 +179,21 @@ pub struct NewEntry {
 }
 
 impl NewEntry {
+    pub(crate) fn scrubbed(&self) -> (Self, Redaction) {
+        let mut redaction = Redaction::default();
+        let generation = self
+            .generation
+            .as_ref()
+            .map(|generation| generation.scrubbed(&mut redaction));
+        (
+            Self {
+                generation,
+                ..self.clone()
+            },
+            redaction,
+        )
+    }
+
     /// Names an entry after a file's stem when no name is given.
     ///
     /// # Errors
@@ -183,6 +209,24 @@ impl NewEntry {
             .map_err(|_invalid: InvalidName| InvalidInput::NoName {
                 file: file_name.to_owned(),
             })
+    }
+}
+
+impl NewEntry {
+    pub(crate) fn check_text_limits(&self) -> Result<(), InvalidInput> {
+        if let Some(path) = &self.source_path {
+            check_text("source path", path, MAX_SOURCE_PATH_BYTES)?;
+        }
+        if let Some(generation) = &self.generation {
+            if let Some(prompt) = &generation.prompt {
+                check_text("prompt", prompt, MAX_PROMPT_BYTES)?;
+            }
+            if let Some(negative) = &generation.negative {
+                check_text("negative prompt", negative, MAX_PROMPT_BYTES)?;
+            }
+            check_options(&generation.options)?;
+        }
+        Ok(())
     }
 }
 

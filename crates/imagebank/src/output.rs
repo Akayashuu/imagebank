@@ -1,8 +1,8 @@
 use std::io::{self, StdoutLock, Write};
 
 use imagebank_core::{
-    Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow, ProjectSummary,
-    Report, SearchPage, Slug,
+    Added, Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow,
+    ProjectSummary, Report, SearchPage, Slug,
 };
 use serde::Serialize;
 
@@ -131,6 +131,20 @@ impl Printable for Entry {
             )?;
         }
         self.annotation.print(sink)
+    }
+}
+
+impl Printable for Added {
+    fn print(&self, sink: &mut dyn Write) -> io::Result<()> {
+        self.entry.print(sink)?;
+        if self.redaction.dropped > 0 || self.redaction.redacted > 0 {
+            writeln!(
+                sink,
+                "redaction\tdropped {} keys, redacted {} values",
+                self.redaction.dropped, self.redaction.redacted
+            )?;
+        }
+        Ok(())
     }
 }
 

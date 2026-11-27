@@ -11,7 +11,7 @@ use self::locations::{Locations, MAX_JOB_DEPTH};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use super::secrets::{self, Findings};
+use super::secrets::{self, Redaction};
 use crate::entry::Generation;
 use crate::error::BankError;
 use crate::file::read_regular_file;
@@ -74,7 +74,7 @@ impl Manifest {
         self.document.as_object()
     }
 
-    pub(super) fn purpose(&self, findings: &mut Findings) -> String {
+    pub(super) fn purpose(&self, findings: &mut Redaction) -> String {
         let purpose = self
             .root()
             .and_then(|root| first_text(root, &["purpose", "subject"]))
@@ -82,7 +82,7 @@ impl Manifest {
         secrets::scrub_text(&purpose, findings)
     }
 
-    pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
+    pub(super) fn metadata(&self, findings: &mut Redaction) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
             .root()
             .into_iter()
@@ -98,7 +98,7 @@ impl Manifest {
         &self,
         relative_path: &str,
         generator: &Slug,
-        findings: &mut Findings,
+        findings: &mut Redaction,
     ) -> Result<Option<Generation>, IndexOverflow> {
         let Some(job) = self.job_for(relative_path)? else {
             return Ok(None);
@@ -119,7 +119,7 @@ impl Manifest {
         }))
     }
 
-    fn batch_model(&self, findings: &mut Findings) -> Option<String> {
+    fn batch_model(&self, findings: &mut Redaction) -> Option<String> {
         let root = self.root()?;
         scrubbed(
             root.get("api")
@@ -195,7 +195,7 @@ fn pixel_size(value: &Value) -> Option<u32> {
     }
 }
 
-fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
+fn scrubbed(text: Option<String>, findings: &mut Redaction) -> Option<String> {
     text.map(|text| secrets::scrub_text(&text, findings))
 }
 
@@ -223,7 +223,7 @@ mod tests {
             .generation(
                 "sources/concepts/casino_a.png",
                 &pixellab(),
-                &mut Findings::default(),
+                &mut Redaction::default(),
             )
             .unwrap()
             .unwrap();
@@ -244,7 +244,7 @@ mod tests {
             .generation(
                 "sources/anim/north/frame_0.png",
                 &pixellab(),
-                &mut Findings::default(),
+                &mut Redaction::default(),
             )
             .unwrap()
             .unwrap();
@@ -260,7 +260,7 @@ mod tests {
             .generation(
                 "sources/animations/eating/f000.png",
                 &pixellab(),
-                &mut Findings::default(),
+                &mut Redaction::default(),
             )
             .unwrap()
             .unwrap();
@@ -271,13 +271,13 @@ mod tests {
     fn a_job_named_after_the_stem_is_the_last_resort() {
         let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
         let generation = batch
-            .generation("out/hero.png", &pixellab(), &mut Findings::default())
+            .generation("out/hero.png", &pixellab(), &mut Redaction::default())
             .unwrap()
             .unwrap();
         assert_eq!(generation.prompt.as_deref(), Some("a knight"));
         assert!(
             batch
-                .generation("out/villain.png", &pixellab(), &mut Findings::default())
+                .generation("out/villain.png", &pixellab(), &mut Redaction::default())
                 .unwrap()
                 .is_none()
         );
@@ -289,7 +289,7 @@ mod tests {
             r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
                 "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
         );
-        let mut findings = Findings::default();
+        let mut findings = Redaction::default();
         let generation = batch
             .generation("hero.png", &pixellab(), &mut findings)
             .unwrap()

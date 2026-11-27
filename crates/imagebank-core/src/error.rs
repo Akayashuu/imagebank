@@ -193,6 +193,16 @@ pub enum InvalidInput {
         /// The largest page.
         max: u32,
     },
+    /// More statuses or tags in one search than the bank takes.
+    #[error("a search takes at most {max} {what}, not {count}")]
+    TooManyFilters {
+        /// Which filter, `statuses` or `tags`.
+        what: &'static str,
+        /// How many were given.
+        count: usize,
+        /// The most that are taken.
+        max: usize,
+    },
     /// A collection filter without its project.
     #[error("filtering on a collection needs its project too")]
     CollectionWithoutProject,
@@ -234,6 +244,22 @@ pub enum InvalidInput {
         /// The tags the entry would hold.
         count: usize,
         /// The most tags an entry may hold.
+        max: usize,
+    },
+    /// A text field longer than the bank stores.
+    #[error("{field} holds at most {max} bytes, not {bytes}")]
+    TextTooLong {
+        /// Which field is too long.
+        field: &'static str,
+        /// The bytes the field holds.
+        bytes: usize,
+        /// The most the field may hold.
+        max: usize,
+    },
+    /// Generation options nested deeper than the bank keeps.
+    #[error("generation options nest at most {max} levels deep")]
+    OptionsTooDeep {
+        /// The deepest the options may nest.
         max: usize,
     },
     /// A note longer than the bank stores.
