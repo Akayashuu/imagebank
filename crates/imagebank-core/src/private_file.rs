@@ -1,4 +1,3 @@
-use std::fs;
 use std::io;
 use std::os::fd::BorrowedFd;
 use std::path::Path;
@@ -55,15 +54,6 @@ pub(crate) fn open_error(path: &Path, action: FileAction, source: io::Error) -> 
         refused(path, Refusal::Link)
     } else {
         BankError::io(action, path)(source)
-    }
-}
-
-pub(crate) fn refuse_link_if_present(path: &Path) -> Result<(), BankError> {
-    match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_symlink() => Err(refused(path, Refusal::Link)),
-        Ok(_) => Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(BankError::io(FileAction::Read, path)(error)),
     }
 }
 
