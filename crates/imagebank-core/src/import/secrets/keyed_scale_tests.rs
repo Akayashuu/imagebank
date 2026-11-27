@@ -88,3 +88,16 @@ fn a_secret_word_after_many_ignorables_inside_its_key_is_redacted() {
     let mut findings = Findings::default();
     assert!(!scrub_text(&text, &mut findings).contains(MARKER));
 }
+
+#[test]
+fn each_long_secret_word_after_a_key_longer_than_any_window_is_redacted() {
+    let leaking: Vec<&str> = ["credentials", "authorization", "privatekey", "passphrase"]
+        .into_iter()
+        .filter(|word| {
+            let text = format!("{}{word}: {MARKER}", "x".repeat(600));
+            let mut findings = Findings::default();
+            scrub_text(&text, &mut findings).contains(MARKER)
+        })
+        .collect();
+    assert!(leaking.is_empty(), "leaked after a 600-char key: {leaking:?}");
+}
