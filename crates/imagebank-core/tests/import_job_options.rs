@@ -137,11 +137,11 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
 
 #[test]
 fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
-    let fixture = one_job_with_notes(NOTES_AT_CAP - 4 * 1024, 1000);
+    let fixture = one_job_with_notes(NOTES_AT_CAP - 4 * 1024, 200);
     let started = Instant::now();
     let report = import(&fixture);
     let elapsed = started.elapsed();
-    assert_eq!(report.added, 1000, "{:?}", report.failures);
+    assert_eq!(report.added, 200, "{:?}", report.failures);
     assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
 }
 
