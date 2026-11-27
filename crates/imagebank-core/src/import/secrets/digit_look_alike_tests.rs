@@ -67,3 +67,18 @@ fn ordinary_text_with_a_dollar_or_an_at_sign_is_not_over_redacted() {
         .collect();
     assert_eq!(changed, Vec::<&str>::new());
 }
+
+const ONE_AS_L_KEYS: &[&str] = &["cr3dentia1s"];
+
+const ONE_AS_I_KEYS: &[&str] = &["pr1vatekey", "ap1key"];
+
+#[test]
+fn a_one_read_as_l_or_as_i_is_redacted_in_a_secret_word() {
+    let leaking: Vec<&str> = ONE_AS_L_KEYS
+        .iter()
+        .chain(ONE_AS_I_KEYS)
+        .copied()
+        .filter(|key| scrubbed(&format!("{key}: {MARKER}, next")).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}
