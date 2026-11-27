@@ -143,7 +143,7 @@ impl Bank {
         let mut report = discovery.report;
         report.dry_run = options.dry_run;
         for batch in discovery.batches {
-            self.import_batch(&tree, &discovery.images, &batch, options, actor, &mut report)?;
+            self.import_batch(&tree, &batch, options, actor, &mut report)?;
             report.collections = report.collections.saturating_add(1);
         }
         Ok(report)
@@ -152,7 +152,6 @@ impl Bank {
     fn import_batch(
         &self,
         tree: &Tree<'_>,
-        images: &[PathBuf],
         batch: &Batch,
         options: &ImportOptions,
         actor: &Actor,
@@ -183,7 +182,7 @@ impl Bank {
             tree,
         };
         let mut chunk = Chunk::default();
-        for (path, named) in image_names(&batch.directory, images) {
+        for (path, named) in image_names(batch) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
             if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;

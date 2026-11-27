@@ -1,5 +1,5 @@
-use std::collections::{HashMap, HashSet};
-use std::ffi::OsStr;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 use std::vec;
@@ -19,6 +19,7 @@ const MAX_SCANNED_ENTRIES: usize = 200_000;
 pub(super) struct Batch {
     pub(super) directory: PathBuf,
     pub(super) collection: Slug,
+    pub(super) images: Vec<PathBuf>,
 }
 
 pub(super) enum ImageName {
@@ -29,7 +30,45 @@ pub(super) enum ImageName {
 pub(super) struct Discovery {
     pub(super) batches: Vec<Batch>,
     pub(super) report: ImportReport,
-    pub(super) images: Vec<PathBuf>,
+}
+
+#[derive(Default)]
+struct ImagesByFolder {
+    at_root: Vec<PathBuf>,
+    in_folders: BTreeMap<OsString, Vec<PathBuf>>,
+}
+
+impl ImagesByFolder {
+    fn grouped(images: Vec<PathBuf>) -> Self {
+        let mut index = Self::default();
+        for image in images {
+            match top_folder_of(&image) {
+                Some(folder) => index.in_folders.entry(folder).or_default().push(image),
+                None => index.at_root.push(image),
+            }
+        }
+        index
+    }
+
+    fn take_folder(&mut self, name: &OsStr) -> Option<Vec<PathBuf>> {
+        self.in_folders.remove(name)
+    }
+
+    fn into_all(self) -> Vec<PathBuf> {
+        let mut all = self.at_root;
+        all.extend(self.in_folders.into_values().flatten());
+        all
+    }
+}
+
+fn top_folder_of(image: &Path) -> Option<OsString> {
+    let mut components = image.components();
+    let first = components.next()?;
+    components.next()?;
+    match first {
+        Component::Normal(name) => Some(name.to_owned()),
+        Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => None,
+    }
 }
 
 #[derive(Default)]
@@ -58,36 +97,36 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     let mut found = Discovery {
         batches: Vec::new(),
         report,
-        images: scan.images,
     };
     if is_file(tree, Path::new(MANIFEST_FILE))? {
-        push_batch(&mut found, Path::new(""), tree)?;
+        push_batch(&mut found, Path::new(""), scan.images, tree)?;
         return Ok(found);
     }
+    let mut index = ImagesByFolder::grouped(scan.images);
     let mut directories = Vec::new();
     for entry in tree.entries(Path::new(""))? {
-        let path = PathBuf::from(&entry.name);
-        if entry.kind == Kind::Folder && found.images.iter().any(|image| image.starts_with(&path)) {
-            directories.push(path);
+        if entry.kind != Kind::Folder {
+            continue;
+        }
+        if let Some(images) = index.take_folder(&entry.name) {
+            directories.push((PathBuf::from(&entry.name), images));
         }
     }
-    if !directories.is_empty() {
-        for image in found
-            .images
-            .iter()
-            .filter(|image| image.parent() == Some(Path::new("")))
-        {
-            found.report.refuse(ImportFailure {
-                path: image.clone(),
-                reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
-            });
+    if directories.is_empty() {
+        let images = index.into_all();
+        if !images.is_empty() {
+            push_batch(&mut found, Path::new(""), images, tree)?;
         }
+        return Ok(found);
     }
-    if directories.is_empty() && !found.images.is_empty() {
-        directories.push(PathBuf::new());
+    for image in index.at_root {
+        found.report.refuse(ImportFailure {
+            path: image,
+            reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
+        });
     }
-    for directory in &directories {
-        push_batch(&mut found, directory, tree)?;
+    for (directory, images) in directories {
+        push_batch(&mut found, &directory, images, tree)?;
     }
     Ok(found)
 }
@@ -178,13 +217,18 @@ fn is_file(tree: &Tree<'_>, relative: &Path) -> Result<bool, BankError> {
     Ok(tree.kind(relative)? == Some(Kind::File))
 }
 
-fn push_batch(found: &mut Discovery, directory: &Path, tree: &Tree<'_>) -> Result<(), BankError> {
+fn push_batch(
+    found: &mut Discovery,
+    directory: &Path,
+    images: Vec<PathBuf>,
+    tree: &Tree<'_>,
+) -> Result<(), BankError> {
     let folder_name = if directory.as_os_str().is_empty() {
         tree.folder_name()
     } else {
         directory.file_name()
     };
-    match batch_of(directory, folder_name) {
+    match batch_of(directory, folder_name, images) {
         Ok(batch) => found.batches.push(batch),
         Err(BankError::Name(error)) => found.report.refuse(ImportFailure {
             path: directory.to_owned(),
@@ -195,20 +239,22 @@ fn push_batch(found: &mut Discovery, directory: &Path, tree: &Tree<'_>) -> Resul
     Ok(())
 }
 
-fn batch_of(directory: &Path, folder_name: Option<&OsStr>) -> Result<Batch, BankError> {
+fn batch_of(directory: &Path, folder_name: Option<&OsStr>, images: Vec<PathBuf>) -> Result<Batch, BankError> {
     let name = folder_name
         .and_then(OsStr::to_str)
         .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
     Ok(Batch {
         collection: Slug::normalize(name)?,
         directory: directory.to_owned(),
+        images,
     })
 }
 
-pub(super) fn image_names(directory: &Path, images: &[PathBuf]) -> Vec<(PathBuf, ImageName)> {
+pub(super) fn image_names(batch: &Batch) -> Vec<(PathBuf, ImageName)> {
+    let directory = batch.directory.as_path();
     let mut found = Vec::new();
     let mut refused = Vec::new();
-    for path in images.iter().filter(|path| path.starts_with(directory)) {
+    for path in batch.images.iter().filter(|path| path.starts_with(directory)) {
         match path.strip_prefix(directory).ok().and_then(slash_path) {
             Some(relative) => found.push((path.clone(), relative)),
             None => refused.push((path.clone(), ImageName::Refused(NOT_UTF8.to_owned()))),
