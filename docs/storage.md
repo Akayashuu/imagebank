@@ -196,6 +196,12 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
+`manifest.json` is one valid JSON object that is not pretty-printed: its header
+fields (`project`, `collection`, `purpose`, `metadata`, `exported_at`) open the
+file, then each element of `entries` is written compact on its own line, so a
+line-by-line reader gets one entry per line and a JSON parser reads the whole
+object.
+
 The summary and every entry are read inside one read transaction, which is one
 snapshot of the index. An add or an annotation that lands while the export runs
 does not appear in it, and it does not make the export skip an entry. The `entry` table has no
