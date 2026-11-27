@@ -273,7 +273,8 @@ impl Bank {
             generation,
             annotation: AnnotationChange::default(),
         };
-        if let Err(refused) = entry.scrubbed().0.check_text_limits() {
+        let (entry, _redaction) = entry.scrubbed();
+        if let Err(refused) = entry.check_text_limits() {
             report.refuse(ImportFailure {
                 path,
                 reason: refused.to_string(),
