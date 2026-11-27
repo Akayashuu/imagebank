@@ -16,6 +16,8 @@ use crate::bank::PRIVATE_DIR_MODE;
 use crate::error::{BankError, FileAction, Refusal};
 use crate::private_file::{ensure_free_space_on, ensure_owned, errno_error, refused};
 
+const CHILD_CHUNK: usize = 1024;
+
 pub(super) const STAGING_PREFIX: &str = ".imagebank-export-";
 const ATTEMPTS: usize = 16;
 const FILE_MODE: u32 = 0o600;
@@ -192,22 +194,31 @@ fn write_error(path: &Path, errno: Errno) -> BankError {
 }
 
 fn empty_directory(directory: BorrowedFd<'_>) -> io::Result<()> {
-    for name in child_names(directory)? {
-        let listed = statat(directory, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)?;
-        if FileType::from_raw_mode(listed.st_mode) == FileType::Directory {
-            let child = openat(directory, name.as_c_str(), directory_flags(), Mode::empty())?;
-            empty_directory(child.as_fd())?;
-            unlinkat(directory, name.as_c_str(), AtFlags::REMOVEDIR)?;
-        } else {
-            unlinkat(directory, name.as_c_str(), AtFlags::empty())?;
+    let mut entries = Dir::read_from(directory)?;
+    loop {
+        let names = next_names(&mut entries)?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        for name in names {
+            let listed = statat(directory, name.as_c_str(), AtFlags::SYMLINK_NOFOLLOW)?;
+            if FileType::from_raw_mode(listed.st_mode) == FileType::Directory {
+                let child = openat(directory, name.as_c_str(), directory_flags(), Mode::empty())?;
+                empty_directory(child.as_fd())?;
+                unlinkat(directory, name.as_c_str(), AtFlags::REMOVEDIR)?;
+            } else {
+                unlinkat(directory, name.as_c_str(), AtFlags::empty())?;
+            }
         }
     }
-    Ok(())
 }
 
-fn child_names(directory: BorrowedFd<'_>) -> io::Result<Vec<CString>> {
-    let mut names = Vec::new();
-    for entry in Dir::read_from(directory)? {
+fn next_names(entries: &mut Dir) -> io::Result<Vec<CString>> {
+    let mut names = Vec::with_capacity(CHILD_CHUNK);
+    while names.len() < CHILD_CHUNK {
+        let Some(entry) = entries.next() else {
+            break;
+        };
         let entry = entry?;
         let name = entry.file_name();
         if name.to_bytes() != b"." && name.to_bytes() != b".." {
@@ -224,6 +235,19 @@ mod tests {
 
     use super::Staging;
     use crate::error::BankError;
+
+    #[test]
+    fn a_staging_folder_holding_more_entries_than_one_chunk_is_emptied_on_drop() {
+        let parent = tempfile::tempdir().unwrap();
+        let path = {
+            let staging = Staging::create(parent.path()).unwrap();
+            for index in 0..(2 * 1024 + 3) {
+                staging.write_new(&format!("sources/{index}.bin"), b"x").unwrap();
+            }
+            staging.path().to_path_buf()
+        };
+        assert!(!path.exists());
+    }
 
     #[test]
     fn a_new_staged_file_is_owner_only() {
