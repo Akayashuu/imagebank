@@ -36,7 +36,7 @@ use imagebank_core::Bank;
 use thiserror::Error;
 
 use routes::reserved_router;
-pub use routes::{MAX_BODY_BYTES, router, router_with_timeout};
+pub use routes::{MAX_BODY_BYTES, router};
 pub use socket::{SocketListener, bind, make_private};
 
 /// Why the server could not start.

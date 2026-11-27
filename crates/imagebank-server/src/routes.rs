@@ -81,8 +81,7 @@ pub fn router(bank: Arc<Bank>) -> Router {
     router_with_timeout(bank, REQUEST_TIMEOUT)
 }
 
-/// The same API, with every request and every upload read given `timeout` instead of 60 seconds.
-pub fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
+pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
     let bodies = BodyBudget::new();
     let state = AppState {
         bank,
