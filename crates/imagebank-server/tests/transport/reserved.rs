@@ -1,10 +1,10 @@
 use super::*;
 
 const UPLOAD_BYTES: usize = 1024 * 1024;
-const REFUSAL_STATUS: &[u8] = b"HTTP/1.1 404";
+const REFUSAL_STATUS: &[u8] = b"HTTP/1.1 400";
 
 #[tokio::test]
-async fn a_body_upload_on_the_health_socket_is_refused_404_unread_while_the_general_pool_is_full() {
+async fn a_body_upload_on_the_health_socket_is_refused_400_while_the_general_pool_is_full() {
     let (directory, path) = start().await;
     let mut held = Vec::with_capacity(CONNECTION_CAP);
     for _ in 0..CONNECTION_CAP {
@@ -18,13 +18,12 @@ async fn a_body_upload_on_the_health_socket_is_refused_404_unread_while_the_gene
     let mut status = [0_u8; REFUSAL_STATUS.len()];
     timeout(HEALTH_BOUND, upload.read_exact(&mut status))
         .await
-        .expect("the 404 is answered")
-        .expect("the 404 is read");
+        .expect("the 400 is answered")
+        .expect("the 400 is read");
     assert_eq!(&status, REFUSAL_STATUS);
     let mut rest = Vec::new();
-    timeout(HEALTH_BOUND, upload.read_to_end(&mut rest))
+    let _ended = timeout(HEALTH_BOUND, upload.read_to_end(&mut rest))
         .await
-        .expect("the refused connection is closed")
-        .expect("the refused connection ends");
+        .expect("the refused connection is closed");
     drop((held, directory));
 }

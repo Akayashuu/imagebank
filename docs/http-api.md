@@ -46,8 +46,11 @@ running the server:
   A connection past that waits until one closes.
 - `health.sock` (`health_path` next to the main socket) serves only
   `GET /v1/health`, with at most 8 connections at once and a listen backlog of
-  8. Any other request on it answers 404 and closes the connection, without
-  serving its body.
+  8. It never reads a body. Before routing, a request with a `Content-Length`
+  above 0 or a `Transfer-Encoding` answers 400, and any other method than `GET`
+  answers 405; any other path answers 404. Each of these answers closes the
+  connection at once, without draining the request, and `health.sock` never
+  keeps a connection alive.
 
 The main socket is never queued behind health: a flood that fills its 256 slots
 leaves `health.sock` free, and a flood on `health.sock` fills only its own 8
@@ -56,7 +59,7 @@ shutdown, and a stale file left by an earlier run is replaced at start, as for
 the main socket.
 
 A connection on `health.sock` is closed 2 seconds after it was accepted
-(`RESERVED_DEADLINE`), even while a body on it is still unread, so a ninth health
+(`RESERVED_DEADLINE`), so a ninth health
 request during a flood of eight held health connections waits at most about
 2 seconds. Measured over three runs, a ninth request waited 1991 to 1997 ms. With
 all 256 connections of `imagebank.sock` held, health on `health.sock` answered in

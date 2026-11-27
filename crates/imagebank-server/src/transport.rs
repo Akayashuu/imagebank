@@ -44,6 +44,8 @@ pub(crate) async fn run(
         .http1()
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT);
+    let mut health_builder = builder.clone();
+    health_builder.http1().keep_alive(false);
     let graceful = GracefulShutdown::new();
     let general = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let reserve = Arc::new(Semaphore::new(RESERVED_CONNECTIONS));
@@ -62,8 +64,12 @@ pub(crate) async fn run(
         };
         let activity = Activity::new();
         let service = service.layer(Extension(activity.clone()));
-        let connection = builder
-            .clone()
+        let serving = if bounded {
+            health_builder.clone()
+        } else {
+            builder.clone()
+        };
+        let connection = serving
             .serve_connection_with_upgrades(
                 TokioIo::new(Watched::new(stream, activity.clone(), permit)),
                 TowerToHyperService::new(service),

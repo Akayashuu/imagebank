@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use futures_util::stream::{self, Stream};
 use imagebank_core::{
     Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Entry, EntryId, FileAction,
@@ -122,21 +122,37 @@ pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router 
 }
 
 pub(crate) fn health_router() -> Router {
+    let guard = Arc::new(Guard::localhost());
     Router::new()
-        .route("/v1/health", get(health))
-        .fallback(refuse_reserved)
+        .route(
+            "/v1/health",
+            get(health)
+                .layer(middleware::from_fn_with_state(guard, enforce))
+                .layer(middleware::from_fn(refuse_body)),
+        )
         .method_not_allowed_fallback(refuse_reserved)
-        .layer(middleware::from_fn_with_state(
-            Arc::new(Guard::localhost()),
-            enforce,
-        ))
+        .fallback(refuse_reserved)
 }
 
-async fn refuse_reserved(headers: HeaderMap, Extension(activity): Extension<Activity>) -> Response {
-    if declares_body(&headers) {
-        activity.leave_unread();
+async fn refuse_body(request: Request, next: Next) -> Response {
+    if declares_body(request.headers()) {
+        return refusal(StatusCode::BAD_REQUEST);
     }
-    ([(CONNECTION, "close")], StatusCode::NOT_FOUND).into_response()
+    next.run(request).await
+}
+
+async fn refuse_reserved(method: Method, headers: HeaderMap) -> Response {
+    if declares_body(&headers) {
+        return refusal(StatusCode::BAD_REQUEST);
+    }
+    if method != Method::GET {
+        return refusal(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    refusal(StatusCode::NOT_FOUND)
+}
+
+fn refusal(status: StatusCode) -> Response {
+    ([(CONNECTION, "close")], status).into_response()
 }
 
 fn declares_body(headers: &HeaderMap) -> bool {
