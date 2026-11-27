@@ -1,3 +1,4 @@
+use super::crc32;
 use crate::image::fixture;
 use crate::image::{ImageFormat, ImageInfo, StructureFault, UnsupportedImage};
 
@@ -109,6 +110,29 @@ fn assert_refused(bytes: &[u8], reason: StructureFault) {
 #[test]
 fn the_test_crc_matches_the_published_value_of_an_empty_iend() {
     assert_eq!(oracle_crc(b"IEND", &[]), 0xae42_6082);
+}
+
+#[test]
+fn the_block_crc_matches_the_published_check_values() {
+    assert_eq!(crc32(&[b"123456789"]), 0xcbf4_3926);
+    assert_eq!(crc32(&[b"IEND", &[]]), 0xae42_6082);
+    assert_eq!(crc32(&[]), 0);
+}
+
+#[test]
+fn the_block_crc_matches_the_bitwise_oracle_over_split_inputs() {
+    let data: Vec<u8> = (0..4099_u32)
+        .map(|index| u8::try_from(index.wrapping_mul(31) % 251).unwrap())
+        .collect();
+    for length in [0, 1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 1000, 4099] {
+        let slice = &data[..length];
+        let split = length / 3;
+        assert_eq!(
+            crc32(&[&slice[..split], &slice[split..]]),
+            oracle_crc(&slice[..split], &slice[split..]),
+            "length {length}"
+        );
+    }
 }
 
 #[test]
