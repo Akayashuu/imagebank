@@ -81,6 +81,51 @@ const POINT_PARENTS: &[&str] = &["mask", "window"];
 
 const POINT_KEYS: &[&str] = &["x", "y"];
 
+const PREFIXED_TOKENS: &str = concat!(
+    r"\b(?:",
+    r"npm_[A-Za-z0-9]{36,}",
+    r"|pypi-AgE[A-Za-z0-9_-]{16,}",
+    r"|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}",
+    r"|ya29\.[A-Za-z0-9_-]{20,}",
+    r"|do[opr]_v1_[A-Za-z0-9]{32,}",
+    r"|glsa_[A-Za-z0-9_]{24,}",
+    r"|glc_[A-Za-z0-9+/]{32,}={0,2}",
+    r"|gl(?:rt|dt|ptt|ft|soat|cbt|imt|agent)-[A-Za-z0-9_-]{20,}",
+    r"|[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}",
+    r"|xapp-[A-Za-z0-9-]{20,}",
+    r"|ASIA[A-Z0-9]{16}",
+    r"|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32,}",
+    r"|sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}",
+    r"|hv[sb]\.[A-Za-z0-9_-]{24,}",
+    r"|dp\.(?:pt|st|sa|ct|scim|audit)\.[A-Za-z0-9]{40,}",
+    r"|PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34,}",
+    r"|lin_api_[A-Za-z0-9]{40,}",
+    r"|pscale_(?:tkn|pw|oauth)_[A-Za-z0-9=._-]{32,}",
+    r"|dckr_pat_[A-Za-z0-9_-]{20,}",
+    r"|ATATT3[A-Za-z0-9_=-]{50,}",
+    r"|GOCSPX-[A-Za-z0-9_-]{24,}",
+    r"|whsec_[A-Za-z0-9+/=]{24,}",
+    r"|sntry[su]_[A-Za-z0-9+/=_-]{40,}",
+    r"|NRAK-[A-Z0-9]{27,}",
+    r"|AGE-SECRET-KEY-1[0-9A-Z]{58,}",
+    r"|dapi[a-f0-9]{32,}",
+    r"|key-[a-f0-9]{32,}",
+    r"|SK[A-Fa-f0-9]{32,}",
+    r"|sk\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}",
+    r"|pul-[a-f0-9]{40,}",
+    r"|figd_[A-Za-z0-9_-]{40,}",
+    r"|ntn_[0-9]{11}[A-Za-z0-9]{32,}",
+    r"|sbp_[a-f0-9]{40,}",
+    r"|r8_[A-Za-z0-9]{37,}",
+    r"|gsk_[A-Za-z0-9]{52,}",
+    r"|pplx-[A-Za-z0-9]{48,}",
+    r"|xai-[A-Za-z0-9]{70,}",
+    r"|lsv2_(?:pt|sk)_[a-f0-9]{32}_[a-f0-9]{10,}",
+    r"|rubygems_[a-f0-9]{48,}",
+    r"|HRKU-[A-Za-z0-9_-]{40,}",
+    r")",
+);
+
 const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (
         r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)",
@@ -102,10 +147,12 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         "$1[redacted]",
     ),
     (
-        r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|hf_|sk-|AKIA)[A-Za-z0-9_-]{8,}",
+        r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[abposre]-|hf_|sk-|AKIA)[A-Za-z0-9_-]{8,}",
         REDACTED,
     ),
     (r"\bAIza[0-9A-Za-z_-]{20,}", REDACTED),
+    (PREFIXED_TOKENS, REDACTED),
+    (r"[0-9]{8,10}:AA[A-Za-z0-9_-]{33,}", REDACTED),
     (
         r"\beyJ[A-Za-z0-9_-]{4,}\.eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}",
         REDACTED,
@@ -289,6 +336,8 @@ mod nested_key_tests;
 mod over_redaction_tests;
 #[cfg(test)]
 mod pem_tests;
+#[cfg(test)]
+mod prefixed_token_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]

@@ -278,8 +278,10 @@ is redacted and the key is recorded as holding a credential:
   `₨` and `℀` all separate a key from its value. Whitespace is not a
   separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
-  `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
-  `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
+  `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
+  `account_key`, and `pwd`, `pass` or `sig` as whole words, so `db_pass`,
+  Azure `AccountKey=`, `SharedAccessKey=` and a SAS `&sig=` match while
+  `compass` and `signal` do not)
   may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
   space before its value. The rest of the line after its separator is
   replaced, whatever its words, so `password: correct horse battery staple`
@@ -292,6 +294,25 @@ is redacted and the key is recorded as holding a credential:
   the token on the next line, both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
+- a token with a distinctive provider shape is replaced when its tail has the
+  provider's charset and length: npm `npm_`, PyPI `pypi-AgE`, SendGrid
+  `SG.x.y`, Google `ya29.` and `GOCSPX-`, DigitalOcean `dop_v1_`, `doo_v1_`
+  and `dor_v1_`, Grafana `glsa_` and `glc_`, the other GitLab tokens (`glrt-`,
+  `gldt-`, `glptt-`, `glft-`, `glsoat-`, `glcbt-`, `glimt-`, `glagent-`), a
+  Discord bot token (three dotted base64url parts, the first starting with
+  `M`, `N` or `O`), Slack `xapp-`, AWS `ASIA`, Shopify `shpat_`, `shpca_`,
+  `shppa_` and `shpss_`, Square `sq0atp-` and `sq0csp-`, Vault `hvs.` and
+  `hvb.`, Doppler `dp.pt.`, Postman `PMAK-`, Linear `lin_api_`, PlanetScale
+  `pscale_tkn_`, Docker `dckr_pat_`, Atlassian `ATATT3`, Stripe webhook
+  `whsec_`, Sentry `sntrys_` and `sntryu_`, New Relic `NRAK-`, age
+  `AGE-SECRET-KEY-1`, Databricks `dapi`, Mailgun `key-` with 32 hex, Twilio
+  `SK` with 32 hex, Mapbox `sk.eyJ`, Pulumi `pul-`, Figma `figd_`, Notion
+  `ntn_`, Supabase `sbp_`, Replicate `r8_`, Groq `gsk_`, Perplexity `pplx-`,
+  xAI `xai-`, LangSmith `lsv2_`, RubyGems `rubygems_`, Heroku `HRKU-`, and a
+  Telegram bot token (`123456789:AA...`, also inside a URL path). Words that
+  only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG.
+  Singapore`) are kept, because the tail is too short or has the wrong
+  charset;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,
