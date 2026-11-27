@@ -17,6 +17,7 @@
 //! # }
 //! ```
 
+mod added;
 mod annotation;
 mod bank;
 mod blob;
@@ -33,6 +34,7 @@ mod listing;
 mod lock;
 mod name;
 mod private_file;
+mod refusal;
 mod report;
 mod root;
 mod text;
