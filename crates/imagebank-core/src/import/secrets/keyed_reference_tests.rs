@@ -49,7 +49,20 @@ fn reference_key_before(text: &str, separator: usize) -> &str {
 fn reference_names_a_secret(key: &str) -> bool {
     let decoded = reference_decode(key);
     let after_last_symbol = decoded.rsplit(['$', '@']).next().unwrap_or_default();
-    reference_reads_a_secret(&decoded) || reference_reads_a_secret(after_last_symbol)
+    reference_reads_a_secret(&decoded)
+        || reference_reads_a_secret(after_last_symbol)
+        || reference_symbol_run_ends(&decoded)
+            .filter_map(|end| decoded.get(end..))
+            .any(|rest| PASS_WORDS.contains(&reference_fold_name(rest).as_str()))
+}
+
+fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ {
+    let is_symbol = |character: char| matches!(character, '$' | '@');
+    decoded
+        .char_indices()
+        .zip(decoded.chars().skip(1))
+        .filter(move |((_, character), next)| is_symbol(*character) && !is_symbol(*next))
+        .map(|((index, character), _)| index.saturating_add(character.len_utf8()))
 }
 
 fn reference_reads_a_secret(decoded: &str) -> bool {

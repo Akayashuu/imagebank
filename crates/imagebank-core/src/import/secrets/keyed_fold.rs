@@ -140,6 +140,16 @@ impl Readings {
         })
     }
 
+    fn shortest(&self) -> usize {
+        self.live_forks().map_or(self.shared.total, |forks| {
+            forks.iter().map(|tail| tail.total).min().unwrap_or_default()
+        })
+    }
+
+    fn could_be_a_pass_word(&self) -> bool {
+        self.shortest() <= *LONGEST_PASS_WORD
+    }
+
     fn could_hold_a_name(&self) -> bool {
         self.longest() >= *SHORTEST_NAME
     }
@@ -283,12 +293,58 @@ fn is_decimal(character: char) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::DecimalNumber
 }
 
+const RESTARTS: usize = 4;
+
+#[derive(Clone, Default)]
+struct SymbolRestarts {
+    readings: [Readings; RESTARTS],
+    newest: usize,
+    in_run: bool,
+    seen: bool,
+}
+
+impl SymbolRestarts {
+    fn clear(&mut self) {
+        for readings in &mut self.readings {
+            readings.clear();
+        }
+        self.in_run = false;
+        self.seen = false;
+    }
+
+    fn push(&mut self, decoded: char, symbol: bool) {
+        if symbol {
+            self.in_run = true;
+            self.seen = true;
+        } else if mem::take(&mut self.in_run) {
+            self.newest = self.newest.saturating_add(1) % RESTARTS;
+            if let Some(readings) = self.readings.get_mut(self.newest) {
+                readings.clear();
+            }
+        }
+        if !self.seen {
+            return;
+        }
+        for readings in self
+            .readings
+            .iter_mut()
+            .filter(|readings| readings.could_be_a_pass_word())
+        {
+            fold_character(decoded, readings);
+        }
+    }
+
+    fn hold_a_pass_word(&self) -> bool {
+        self.seen && self.readings.iter().any(|readings| readings.is_any(PASS_WORDS))
+    }
+}
+
 #[derive(Clone, Default)]
 struct KeyNames {
     whole: Readings,
     last_word: Readings,
     after_last_symbol: Readings,
-    symbol_seen: bool,
+    restarts: SymbolRestarts,
     word_break: bool,
 }
 
@@ -297,17 +353,17 @@ impl KeyNames {
         self.whole.clear();
         self.last_word.clear();
         self.after_last_symbol.clear();
-        self.symbol_seen = false;
+        self.restarts.clear();
         self.word_break = false;
     }
 
     fn push(&mut self, decoded: char) {
         fold_character(decoded, &mut self.whole);
         let symbol = leet_symbol(decoded).is_some();
+        self.restarts.push(decoded, symbol);
         if symbol {
-            self.symbol_seen = true;
             self.after_last_symbol.clear();
-        } else if self.symbol_seen {
+        } else if self.restarts.seen {
             fold_character(decoded, &mut self.after_last_symbol);
         }
         if is_name_separator(decoded) {
@@ -323,7 +379,8 @@ impl KeyNames {
     fn names_a_secret(&self) -> bool {
         names_a_secret_key(&self.whole)
             || self.last_word.is_any(PASS_WORDS)
-            || (self.symbol_seen && names_a_secret_key(&self.after_last_symbol))
+            || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
+            || self.restarts.hold_a_pass_word()
     }
 }
 
@@ -364,6 +421,14 @@ impl KeyRun {
 fn names_a_secret_key(key: &Readings) -> bool {
     key.could_hold_a_name() && (key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS))
 }
+
+static LONGEST_PASS_WORD: LazyLock<usize> = LazyLock::new(|| {
+    PASS_WORDS
+        .iter()
+        .map(|word| word.chars().count())
+        .max()
+        .unwrap_or_default()
+});
 
 static SHORTEST_NAME: LazyLock<usize> = LazyLock::new(|| {
     SECRET_WORDS

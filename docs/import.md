@@ -318,8 +318,14 @@ and `@` as `a`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
 a new name, and the part after the last one is read on its own, so `$pass`,
 `@pwd`, `my$pass`, `user@pwd` and `$token` are redacted while `US$5` and
 `user@host` are not over-redacted. An escaped symbol counts as the symbol, so
-`\u0024pass`, `\u0040pwd` and `my\u0024pass` are redacted too, and an escaped
-`_`, `-`, `.` or space ends a word like a raw one (`x\u005fpass`). A word
+`\u0024pass`, `\u0040pwd` and `my\u0024pass` are redacted too. The part
+after each run of symbols is also matched against the pass words, keeping the
+later symbols as look-alike letters, so `@p@ss`, `$pa$$`, `$p@$$`, `@pa$$` and
+`my@a$pa$s` are redacted while `user@passage` and `$passable` are kept. A pass
+word folds to at most four letters, each symbol run inside it holds at least
+one, so only the parts after the last four runs are kept, each until it grows
+longer than a pass word. An escaped `_`, `-`,
+`.` or space ends a word like a raw one (`x\u005fpass`). A word
 ends only when another character follows its separator, so `pwd_` and
 `pwd\u0020` still read as `pwd`.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its

@@ -35,7 +35,7 @@ fn a_plain_name_character_is_pushed_once_per_stream() {
     let scan = scanned(&"a".repeat(1000));
     assert!(pushed_once_into_one_tail(&scan.run.names.whole, 1000));
     assert!(pushed_once_into_one_tail(&scan.run.names.last_word, 1000));
-    assert!(!scan.run.names.symbol_seen);
+    assert!(!scan.run.names.restarts.seen);
 }
 
 #[test]
@@ -53,13 +53,34 @@ fn a_forking_name_pushes_each_character_once_into_each_reading() {
         for (stream, readings) in [
             ("last word", &names.last_word),
             ("after the last symbol", &names.after_last_symbol),
-        ] {
+        ]
+        .into_iter()
+        .chain(
+            names
+                .restarts
+                .readings
+                .iter()
+                .map(|readings| ("after a symbol run", readings)),
+        ) {
             assert!(
                 most_pushes(readings) <= expected,
                 "{unit:?}: {stream} holds {} pushes, more than the {expected} characters",
                 most_pushes(readings)
             );
         }
+    }
+}
+
+#[test]
+fn a_reading_after_a_symbol_run_stops_once_longer_than_any_pass_word() {
+    for unit in ["a$", "a@_", "ab$$", "abcdefgh@"] {
+        let scan = scanned(&unit.repeat(1000));
+        let names = settled_names(&scan);
+        let pushes: Vec<usize> = names.restarts.readings.iter().map(most_pushes).collect();
+        assert!(
+            pushes.iter().all(|total| *total <= 2 * *super::LONGEST_PASS_WORD),
+            "{unit:?}: readings after symbol runs hold {pushes:?} pushes"
+        );
     }
 }
 

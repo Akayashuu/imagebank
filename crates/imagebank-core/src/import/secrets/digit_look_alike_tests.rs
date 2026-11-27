@@ -48,6 +48,8 @@ const ORDINARY_TEXTS: &[&str] = &[
     "contact: user@host",
     "cost: US$5, paid",
     "total: US$5 and 5 units",
+    "mail: me@pa$$ive.org",
+    "user@a$passage: here",
 ];
 
 #[test]
@@ -123,6 +125,32 @@ const ESCAPED_SYMBOL_PREFIXED_PASSWORDS: &[&str] = &[
 #[test]
 fn an_escaped_dollar_or_at_sign_before_a_secret_name_does_not_hide_it() {
     let leaking: Vec<&str> = ESCAPED_SYMBOL_PREFIXED_PASSWORDS
+        .iter()
+        .copied()
+        .filter(|text| scrubbed(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}
+
+const SYMBOL_NAME_START_AND_LEET_LETTER: &[&str] = &[
+    "@p@ss: Zq7LeakMark",
+    "$pa$$: Zq7LeakMark",
+    "$p@$$=Zq7LeakMark",
+    "@pa$$='Zq7LeakMark'",
+    "@p\\u0040ss: Zq7LeakMark",
+    "a$pa\\u0024s = Zq7LeakMark",
+    "\\u0040p@ss=Zq7LeakMark",
+    "$$p@ssword: Zq7LeakMark",
+    "@$@pa$$=Zq7LeakMark",
+    "key@a$pas\\u0024: Zq7LeakMark",
+    "my@a$pa\\u0024s=Zq7LeakMark",
+    "auth$a$pa$s = Zq7LeakMark",
+    "x@p\u{200b}@\u{200b}$s: Zq7LeakMark",
+];
+
+#[test]
+fn a_dollar_or_at_sign_both_starting_the_name_and_spelling_a_letter_does_not_hide_it() {
+    let leaking: Vec<&str> = SYMBOL_NAME_START_AND_LEET_LETTER
         .iter()
         .copied()
         .filter(|text| scrubbed(text).contains(MARKER))
