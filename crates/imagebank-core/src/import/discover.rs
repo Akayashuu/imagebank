@@ -7,7 +7,7 @@ use std::vec;
 use super::tree::Tree;
 use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE, MANIFEST_IS_LINK};
 use crate::Report;
-use crate::error::{BankError, InvalidInput};
+use crate::error::{BankError, InvalidInput, Refusal};
 use crate::file::{Entry, Kind};
 use crate::image::ImageFormat;
 use crate::name::{EntryName, InvalidName, NameKind, Slug};
@@ -93,6 +93,23 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     Ok(found)
 }
 
+fn folder_failure_reason(error: &BankError) -> String {
+    if let BankError::Io { source, .. } = error {
+        return format!("cannot read this folder: {}", source.kind());
+    }
+    if let BankError::Refused {
+        refusal: Refusal::Link,
+        ..
+    } = error
+    {
+        return LINK_NOT_FOLLOWED.to_owned();
+    }
+    if let BankError::Refused { refusal, .. } = error {
+        return format!("the folder is refused, it {refusal}");
+    }
+    "cannot read this folder".to_owned()
+}
+
 fn link_reason(path: &Path) -> &'static str {
     if path.file_name() == Some(OsStr::new(MANIFEST_FILE)) {
         MANIFEST_IS_LINK
@@ -135,7 +152,7 @@ fn walk(tree: &Tree<'_>, scan: &mut Scan) -> Result<(), BankError> {
                     Ok(level) => stack.push(level),
                     Err(error) => scan.failures.push(ImportFailure {
                         path,
-                        reason: Report(&error).to_string(),
+                        reason: folder_failure_reason(&error),
                     }),
                 }
             }
