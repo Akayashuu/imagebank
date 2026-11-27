@@ -216,23 +216,33 @@ fn ten_thousand_symlinks_and_ten_thousand_invalid_manifests_give_a_bounded_repor
 }
 
 #[test]
-fn a_thousand_distinct_reasons_give_one_thousand_lines_and_no_more() {
+fn distinct_reasons_past_the_budget_give_one_thousand_lines_and_no_more() {
     let fixture = fixture();
-    for index in 0..1_100 {
-        let batch = fixture.import.join(format!("batch_{index:05}"));
-        fs::create_dir_all(&batch).unwrap();
-        fs::write(batch.join("photo_0000.png"), png(4, 4, 0)).unwrap();
-        fs::write(batch.join("manifest.json"), format!("{}{{x", " ".repeat(index))).unwrap();
+    let batches = 1_100;
+    for index in 0..batches {
+        let images = fixture.import.join(format!("batch_{index:05}")).join("images");
+        fs::create_dir_all(&images).unwrap();
+        fs::write(images.join("photo_0000.png"), png(4, 4, 0)).unwrap();
+        fs::write(
+            images.with_file_name("manifest.json"),
+            manifest_with_notes(NOTES_AT_CAP + 1 + index),
+        )
+        .unwrap();
     }
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0);
-    let reasons: HashSet<&str> = report
+    let listed_reasons: HashSet<&str> = report
         .failures
         .iter()
         .map(|failure| failure.reason.as_str())
         .collect();
-    assert_eq!(reasons.len(), MAX_LISTED, "{:?}", report.failures.len());
-    assert_capped(&report, 1_100);
+    assert_eq!(
+        listed_reasons.len(),
+        MAX_LISTED / 2,
+        "{:?}",
+        report.failures.len()
+    );
+    assert_capped(&report, 2 * batches);
 }
 
 #[test]

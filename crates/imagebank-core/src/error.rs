@@ -7,6 +7,7 @@ use rusqlite::ErrorCode;
 use thiserror::Error;
 
 use crate::entry::EntryId;
+use crate::error_path::ErrorPath;
 use crate::image::{ImageHash, InvalidHash, UnsupportedImage};
 use crate::name::{EntryName, InvalidName, Slug};
 
@@ -29,7 +30,7 @@ pub enum BankError {
     #[error("{0} does not exist")]
     NotFound(Missing),
     /// The entry name is already taken in that collection.
-    #[error("`{name}` already exists in {project}/{collection}")]
+    #[error("the name is already taken in the collection")]
     Conflict {
         /// The project of the collection.
         project: Slug,
@@ -39,7 +40,7 @@ pub enum BankError {
         name: EntryName,
     },
     /// The name reads like another name in that collection once confusable characters are folded.
-    #[error("`{name}` is confusable with `{other}` in {project}/{collection}")]
+    #[error("the name reads like another name in the collection")]
     Confusable {
         /// The project of the collection.
         project: Slug,
@@ -70,8 +71,24 @@ pub enum BankError {
         source: io::Error,
     },
     /// The index refused a statement.
-    #[error("the index failed")]
-    Database(#[source] rusqlite::Error),
+    #[error("the index failed to {action}")]
+    Database {
+        /// What the index was doing.
+        action: IndexAction,
+        /// What the index reported.
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// A schema migration refused a statement.
+    #[error("migration {version} failed to run a statement")]
+    Migration {
+        /// The step that failed.
+        version: i64,
+        /// The SQLite result code, for the log only.
+        code: ErrorCode,
+        /// The SQLite extended result code, for the log only.
+        extended_code: i32,
+    },
     /// The index holds a value this version cannot read.
     #[error("the index holds an unreadable value: {reason}")]
     Corrupt {
@@ -87,8 +104,41 @@ impl From<rusqlite::Error> for BankError {
         {
             Self::Busy(error)
         } else {
-            Self::Database(error)
+            Self::Database {
+                action: IndexAction::Statement,
+                source: error,
+            }
         }
+    }
+}
+
+/// What the index was doing when a statement failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexAction {
+    Open,
+    Search,
+    Count,
+    Read,
+    Add,
+    Annotate,
+    Describe,
+    CreateProject,
+    Statement,
+}
+
+impl fmt::Display for IndexAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Open => "open",
+            Self::Search => "search",
+            Self::Count => "count",
+            Self::Read => "read",
+            Self::Add => "add an entry",
+            Self::Annotate => "annotate an entry",
+            Self::Describe => "describe a collection",
+            Self::CreateProject => "create a project",
+            Self::Statement => "run a statement",
+        })
     }
 }
 
@@ -96,6 +146,45 @@ impl BankError {
     pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
         let path = ErrorPath::from(path.into());
         move |source| Self::Io { action, path, source }
+    }
+
+    pub(crate) fn import_reason(&self) -> String {
+        if let Self::Io { action, .. } = self {
+            return action.reason().to_owned();
+        }
+        if let Self::Input(input) = self {
+            return input.import_reason();
+        }
+        self.to_string()
+    }
+
+    pub(crate) fn during(self, action: IndexAction) -> Self {
+        if let Self::Database {
+            action: IndexAction::Statement,
+            source,
+        } = self
+        {
+            Self::Database { action, source }
+        } else {
+            self
+        }
+    }
+
+    pub(crate) fn in_migration(self, version: i64) -> Self {
+        if let Self::Database {
+            action: IndexAction::Statement,
+            source,
+        } = self
+        {
+            let (code, extended_code) = sqlite_codes(&source);
+            Self::Migration {
+                version,
+                code,
+                extended_code,
+            }
+        } else {
+            self
+        }
     }
 
     pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
@@ -114,7 +203,8 @@ impl BankError {
             | Self::Confusable { .. }
             | Self::Busy(_)
             | Self::Held { .. }
-            | Self::Database(_)
+            | Self::Database { .. }
+            | Self::Migration { .. }
             | Self::Corrupt { .. }) => other,
         }
     }
@@ -141,6 +231,19 @@ pub enum FileAction {
     Remove,
     /// Opening or locking the bank's lock file.
     Lock,
+}
+
+impl FileAction {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Read => "the file cannot be read",
+            Self::Write => "the file cannot be written",
+            Self::CreateDir => "the directory cannot be created",
+            Self::List => "the directory cannot be listed",
+            Self::Remove => "the file cannot be removed",
+            Self::Lock => "the lock file cannot be opened",
+        }
+    }
 }
 
 impl fmt::Display for FileAction {
@@ -177,8 +280,8 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Project(project) => write!(f, "project `{project}`"),
-            Self::Collection { project, collection } => write!(f, "collection `{project}/{collection}`"),
+            Self::Project(_) => f.write_str("the project"),
+            Self::Collection { .. } => f.write_str("the collection"),
             Self::Entry(id) => write!(f, "entry {id}"),
             Self::Image(hash) => write!(f, "image {hash}"),
         }
@@ -195,17 +298,11 @@ pub enum InvalidInput {
         rating: i64,
     },
     /// A rating that is not a whole number.
-    #[error("a rating is 0 to 5, not `{text}`")]
-    RatingText {
-        /// The refused text, as written.
-        text: String,
-    },
+    #[error("a rating is a whole number from 0 to 5")]
+    RatingText,
     /// A status that is not one of the four.
-    #[error("`{status}` is not a status: unreviewed, keep, maybe or reject")]
-    Status {
-        /// The refused status.
-        status: String,
-    },
+    #[error("this is not a status: use unreviewed, keep, maybe or reject")]
+    Status,
     /// A page size outside 1 to the maximum.
     #[error("a page holds 1 to {max} entries, not {limit}")]
     Limit {
@@ -233,6 +330,9 @@ pub enum InvalidInput {
         /// Which value was refused.
         what: &'static str,
     },
+    /// A search cursor that was not taken from a previous page.
+    #[error("`after` is not a search cursor, pass the `next` of a previous page")]
+    Cursor,
     /// A file name without a usable stem to name the entry after.
     #[error("`{file}` has no usable name, pass one")]
     NoName {
@@ -314,6 +414,19 @@ pub enum InvalidInput {
 }
 
 impl InvalidInput {
+    fn import_reason(&self) -> String {
+        if let Self::NotARegularFile { .. } = self {
+            return "the file is not a regular file".to_owned();
+        }
+        if let Self::FileTooLarge { limit, .. } = self {
+            return format!("the file is larger than the {limit} byte limit");
+        }
+        if let Self::NothingToImport { .. } = self {
+            return "the directory holds no image to import".to_owned();
+        }
+        self.to_string()
+    }
+
     pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
             Self::ExportTarget { path } => Self::ExportTarget {
@@ -333,69 +446,25 @@ impl InvalidInput {
                 limit,
             },
             other @ (Self::Rating { .. }
-            | Self::RatingText { .. }
-            | Self::Status { .. }
+            | Self::RatingText
+            | Self::Status
             | Self::Limit { .. }
+            | Self::TooManyFilters { .. }
             | Self::CollectionWithoutProject
             | Self::NotAnObject { .. }
+            | Self::Cursor
             | Self::NoName { .. }
             | Self::TooManyTags { .. }
             | Self::TooManyTagsOnEntry { .. }
-            | Self::NoteTooLong { .. }
-            | Self::TooManyFilters { .. }
             | Self::TextTooLong { .. }
-            | Self::OptionsTooDeep { .. }) => other,
+            | Self::OptionsTooDeep { .. }
+            | Self::NoteTooLong { .. }) => other,
         }
     }
 }
 
-/// A path an error names: the full path for a log, and the path a client may read.
-///
-/// A new value shows only the file name, so an error that is not rebased
-/// cannot name a directory. [`BankError::rebased`] shows the path relative to
-/// the root the operation works in.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ErrorPath {
-    full: PathBuf,
-    shown: PathBuf,
-}
-
-impl ErrorPath {
-    pub(crate) fn as_typed(path: PathBuf) -> Self {
-        Self {
-            shown: path.clone(),
-            full: path,
-        }
-    }
-
-    /// The path as the system knows it, for the server's or a tool's own log.
-    #[must_use]
-    pub fn full(&self) -> &Path {
-        &self.full
-    }
-
-    fn rebased(self, base: &Path, root: &Path) -> Self {
-        let shown = match self.full.strip_prefix(base) {
-            Ok(relative) if relative.as_os_str().is_empty() => root.to_path_buf(),
-            Ok(relative) => relative.to_path_buf(),
-            Err(_) => self.shown,
-        };
-        Self {
-            full: self.full,
-            shown,
-        }
-    }
-}
-
-impl From<PathBuf> for ErrorPath {
-    fn from(full: PathBuf) -> Self {
-        let shown = full.file_name().map_or_else(|| PathBuf::from("."), PathBuf::from);
-        Self { full, shown }
-    }
-}
-
-impl fmt::Display for ErrorPath {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.shown.display())
-    }
+fn sqlite_codes(source: &rusqlite::Error) -> (ErrorCode, i32) {
+    source
+        .sqlite_error()
+        .map_or((ErrorCode::Unknown, 0), |error| (error.code, error.extended_code))
 }

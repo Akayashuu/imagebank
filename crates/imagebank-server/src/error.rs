@@ -21,6 +21,8 @@ pub(crate) enum ApiError {
     Bank(#[from] BankError),
     #[error("{reason}")]
     Invalid { reason: String },
+    #[error("the body does not fit the request")]
+    Malformed { detail: String },
     #[error("the body is over the size limit")]
     TooLarge,
     #[error("the Host header is not this server's address")]
@@ -48,10 +50,16 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn malformed(detail: impl Display) -> Self {
+        Self::Malformed {
+            detail: detail.to_string(),
+        }
+    }
+
     fn status(&self) -> (StatusCode, &'static str) {
         match self {
             Self::Bank(error) => bank_status(error),
-            Self::Invalid { .. } => (StatusCode::BAD_REQUEST, "invalid"),
+            Self::Invalid { .. } | Self::Malformed { .. } => (StatusCode::BAD_REQUEST, "invalid"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::MisdirectedHost => (StatusCode::MISDIRECTED_REQUEST, "misdirected"),
             Self::ForeignOrigin => (StatusCode::FORBIDDEN, "forbidden_origin"),
@@ -79,9 +87,10 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::NotFound(_) => (StatusCode::NOT_FOUND, "not_found"),
         BankError::Conflict { .. } | BankError::Confusable { .. } => (StatusCode::CONFLICT, "conflict"),
         BankError::Busy(_) | BankError::Held { .. } => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
-        BankError::Io { .. } | BankError::Database(_) | BankError::Corrupt { .. } => {
-            (StatusCode::INTERNAL_SERVER_ERROR, "internal")
-        }
+        BankError::Io { .. }
+        | BankError::Database { .. }
+        | BankError::Migration { .. }
+        | BankError::Corrupt { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
 }
 
@@ -104,7 +113,10 @@ impl IntoResponse for ApiError {
             tracing::error!(error = %Report(&self), detail = ?self, "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
-            Report(&self).to_string()
+            if let Self::Malformed { detail } = &self {
+                tracing::debug!(%detail, "request body rejected");
+            }
+            self.to_string()
         };
         let body = ErrorBody {
             error: ErrorDetail { code, message },
@@ -133,14 +145,14 @@ impl From<MultipartError> for ApiError {
         } else if timed_out(&error) {
             Self::Stalled
         } else {
-            Self::invalid(error.body_text())
+            Self::malformed(error.body_text())
         }
     }
 }
 
 impl From<MultipartRejection> for ApiError {
     fn from(rejection: MultipartRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
 }
 
@@ -153,20 +165,20 @@ impl From<JsonRejection> for ApiError {
         } else if timed_out(&rejection) {
             Self::Stalled
         } else {
-            Self::invalid(rejection.body_text())
+            Self::malformed(rejection.body_text())
         }
     }
 }
 
 impl From<QueryRejection> for ApiError {
     fn from(rejection: QueryRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
 }
 
 impl From<PathRejection> for ApiError {
     fn from(rejection: PathRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
 }
 

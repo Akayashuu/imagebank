@@ -1,8 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, CollectionSummary, DEFAULT_PAGE, EntryId, EntryName,
-    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, Report, SearchQuery, Slug, Status,
+    Actor, AnnotationChange, Bank, BankError, CollectionSummary, Cursor, DEFAULT_PAGE, EntryId, EntryName,
+    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, SearchQuery, Slug, Status,
     source_label,
 };
 use serde::de::DeserializeOwned;
@@ -20,11 +20,11 @@ pub(crate) enum ToolError {
     #[error(transparent)]
     Bank(#[from] BankError),
     #[error("the arguments do not fit the tool")]
-    Arguments(#[source] serde_json::Error),
-    #[error("`{key}` is not an argument of this tool")]
-    Unexpected { key: String },
-    #[error("`{name}` is not a tool of this server")]
-    Unknown { name: String },
+    Arguments,
+    #[error("this tool has no argument of that name")]
+    Unexpected,
+    #[error("this server has no tool of that name")]
+    Unknown,
     #[error("this server reads local files only from its allowed folders")]
     Outside,
 }
@@ -44,6 +44,7 @@ struct SearchArgs {
     text: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
+    after: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -141,8 +142,8 @@ fn call_json(
     match name {
         "bank_projects" => {
             let extra: Map<String, Value> = parse(arguments)?;
-            if let Some(key) = extra.keys().next() {
-                return Err(ToolError::Unexpected { key: key.clone() });
+            if !extra.is_empty() {
+                return Err(ToolError::Unexpected);
             }
             let mut views = Vec::new();
             for project in bank.projects()? {
@@ -153,7 +154,8 @@ fn call_json(
         }
         "bank_search" => {
             let args: SearchArgs = parse(arguments)?;
-            Ok(vec![text(&bank.search(&search_query(args))?)])
+            let query = search_query(args)?;
+            Ok(vec![text(&bank.search(&query)?)])
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
@@ -192,22 +194,20 @@ fn call_json(
                 &bank.import_named(&resolved, &args.path, &options, actor)?,
             )])
         }
-        _unknown => Err(ToolError::Unknown {
-            name: name.to_owned(),
-        }),
+        _unknown => Err(ToolError::Unknown),
     }
 }
 
 pub(crate) fn failure(error: &ToolError) -> Value {
     json!({
-        "content": [{"type": "text", "text": Report(error).to_string()}],
+        "content": [{"type": "text", "text": error.to_string()}],
         "isError": true
     })
 }
 
 fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {
     let arguments = if arguments.is_null() { json!({}) } else { arguments };
-    serde_json::from_value(arguments).map_err(ToolError::Arguments)
+    serde_json::from_value(arguments).map_err(|_malformed| ToolError::Arguments)
 }
 
 fn text(value: &impl Serialize) -> Value {
@@ -216,8 +216,9 @@ fn text(value: &impl Serialize) -> Value {
     json!({"type": "text", "text": rendered})
 }
 
-fn search_query(args: SearchArgs) -> SearchQuery {
-    SearchQuery {
+fn search_query(args: SearchArgs) -> Result<SearchQuery, BankError> {
+    let after = args.after.map(|text| text.parse::<Cursor>()).transpose()?;
+    Ok(SearchQuery {
         project: args.project,
         collection: args.collection,
         statuses: args.status,
@@ -228,7 +229,8 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         text: args.text,
         limit: args.limit.unwrap_or(DEFAULT_PAGE),
         offset: args.offset.unwrap_or_default(),
-    }
+        after,
+    })
 }
 
 fn new_entry(args: AddArgs, source: &Path) -> Result<NewEntry, BankError> {
@@ -271,7 +273,7 @@ mod tests {
             source: io::Error::other("denied"),
         });
         let text = failure(&error)["content"][0]["text"].as_str().unwrap().to_owned();
-        assert_eq!(text, "cannot write hash.png: denied");
+        assert_eq!(text, "cannot write hash.png");
         assert!(!text.contains(&*directory.path().to_string_lossy()));
     }
 }

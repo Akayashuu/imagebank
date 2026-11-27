@@ -137,18 +137,21 @@ impl McpServer {
 
     fn handle(&mut self, line: &[u8]) -> Option<Reply> {
         let request: Request = match serde_json::from_slice::<Value>(line) {
-            Err(error) => {
+            Err(_) => {
                 return Some(Reply::answer(
                     Value::Null,
-                    Err(RpcError::new(PARSE_ERROR, error.to_string())),
+                    Err(RpcError::new(PARSE_ERROR, "the message is not valid JSON")),
                 ));
             }
             Ok(message) => match serde_json::from_value(message) {
                 Ok(request) => request,
-                Err(error) => {
+                Err(_) => {
                     return Some(Reply::answer(
                         Value::Null,
-                        Err(RpcError::new(INVALID_REQUEST, error.to_string())),
+                        Err(RpcError::new(
+                            INVALID_REQUEST,
+                            "the message is not a JSON-RPC request",
+                        )),
                     ));
                 }
             },
@@ -175,14 +178,12 @@ impl McpServer {
             "ping" => Ok(Answer::Json(json!({}))),
             "tools/list" => Ok(Answer::Json(catalogue::tools())),
             "tools/call" => {
-                let call: CallParams = serde_json::from_value(params)
-                    .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
+                let call: CallParams = serde_json::from_value(params).map_err(|_malformed| {
+                    RpcError::new(INVALID_PARAMS, "the params do not fit the method")
+                })?;
                 Ok(self.call_tool(&call.name, call.arguments))
             }
-            _unknown => Err(RpcError::new(
-                METHOD_NOT_FOUND,
-                format!("`{method}` is not a method of this server"),
-            )),
+            _unknown => Err(RpcError::new(METHOD_NOT_FOUND, "this server has no such method")),
         }
     }
 

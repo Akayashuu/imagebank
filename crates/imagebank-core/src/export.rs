@@ -13,8 +13,8 @@ use tempfile::TempDir;
 use crate::annotation::Annotation;
 use crate::bank::{Bank, PRIVATE_DIR_MODE};
 use crate::entry::{Entry, Generation};
-use crate::error::ErrorPath;
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
+use crate::error_path::ErrorPath;
 use crate::image::ImageInfo;
 use crate::name::Slug;
 

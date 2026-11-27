@@ -11,7 +11,6 @@ use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Linking, Manifest};
 pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
 use self::secrets::Redaction;
-use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
@@ -159,7 +158,7 @@ impl Bank {
             Err(error) => {
                 report.refuse(ImportFailure {
                     path: manifest_path,
-                    reason: Report(&error.rebased(base, base)).to_string(),
+                    reason: error.rebased(base, base).to_string(),
                 });
                 return Ok(());
             }
@@ -174,10 +173,10 @@ impl Bank {
             manifest: manifest.as_ref(),
             base,
         };
-        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        let mut chunk = Chunk::default();
         for (path, named) in image_names(&batch.directory) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
-            if chunk_is_full(&chunk) {
+            if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
@@ -220,7 +219,7 @@ impl Bank {
         taken: &mut Names,
         path: PathBuf,
         named: ImageName,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         report: &mut ImportReport,
     ) {
         let (relative_path, name) = match named {
@@ -292,7 +291,7 @@ impl Bank {
                 }
                 Err(error) => report.refuse(ImportFailure {
                     path,
-                    reason: Report(&error).to_string(),
+                    reason: error.to_string(),
                 }),
             }
             return;
@@ -313,18 +312,18 @@ impl Bank {
             }
             Err(error) => report.refuse(ImportFailure {
                 path,
-                reason: Report(&error).to_string(),
+                reason: error.to_string(),
             }),
         }
     }
 
     fn flush_chunk(
         &self,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         actor: &Actor,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        let staged = mem::take(chunk);
+        let staged = chunk.take();
         if staged.is_empty() {
             return Ok(());
         }
@@ -352,6 +351,28 @@ impl Bank {
     }
 }
 
+#[derive(Default)]
+struct Chunk {
+    images: Vec<StagedImage>,
+    bytes: usize,
+}
+
+impl Chunk {
+    fn push(&mut self, staged: StagedImage) {
+        self.bytes = self.bytes.saturating_add(staged.bytes.len());
+        self.images.push(staged);
+    }
+
+    fn is_full(&self) -> bool {
+        self.images.len() >= IMPORT_CHUNK || self.bytes >= IMPORT_CHUNK_BYTES
+    }
+
+    fn take(&mut self) -> Vec<StagedImage> {
+        self.bytes = 0;
+        mem::take(&mut self.images)
+    }
+}
+
 fn shown_root(root: &Path) -> PathBuf {
     if root.is_absolute() {
         root.file_name().map_or_else(|| PathBuf::from("."), PathBuf::from)
@@ -360,15 +381,10 @@ fn shown_root(root: &Path) -> PathBuf {
     }
 }
 
-fn chunk_is_full(chunk: &[StagedImage]) -> bool {
-    chunk.len() >= IMPORT_CHUNK
-        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
-}
-
 fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     ImportFailure {
         path,
-        reason: Report(error).to_string(),
+        reason: error.to_string(),
     }
 }
 

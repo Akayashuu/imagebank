@@ -30,7 +30,7 @@ proof of who made a change.
 | Tool | Does |
 |---|---|
 | `bank_projects` | lists projects with their collections and entry counts |
-| `bank_search` | finds entries; same filters as the HTTP search |
+| `bank_search` | finds entries; same filters as the HTTP search, and `after` takes the `next` of the previous page (a malformed one is a tool error) |
 | `bank_get` | one entry with its generation and annotation; `view: true` also returns the image itself so the agent can look at it |
 | `bank_add` | adds a local image file with its generation parameters and an optional first annotation |
 | `bank_annotate` | changes status, rating, note, tags of one entry; one change moves at most 256 tags, an entry holds at most 1024 tags, and a note holds at most 64 KiB; over any of these the tool answers an error and writes nothing |
@@ -89,6 +89,13 @@ a link given as that folder is followed. It never follows a symbolic link found
 under that folder. A link to a file, a link to a folder, and a batch folder that
 is a link to another place are each listed in the report's `failures` with the
 reason "a link is not followed", and nothing behind them is read or imported.
+
+## Paths in replies
+
+A reply to an MCP client may carry a path only relative to a folder the client
+admitted with `--allow-root`, such as `pets/sub/secret.png` under an allowed
+folder. It never carries an absolute path, a host directory, or OS, SQL or
+parser text. The full path goes only to the server's log.
 
 ## Guidance for agents
 

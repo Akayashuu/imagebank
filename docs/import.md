@@ -391,9 +391,9 @@ returns a bounded answer. The CLI prints the named lines, then one
 `omitted` line reading `N more not listed`, where N is the sum of the three
 counts.
 
-Paths in the report are relative to the imported folder. The client message
-never shows a machine's absolute path: a file error names the file, and the
-full path goes only to the server's log and to the MCP server's stderr log.
+Paths in the report are relative to the imported folder. A client reply follows
+the rule in [mcp.md](mcp.md#paths-in-replies). The full path goes only to the
+server's log and to the MCP server's stderr log.
 
 ## Idempotence
 

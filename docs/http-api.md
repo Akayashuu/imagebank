@@ -221,9 +221,17 @@ All parameters are optional and combine with AND.
 | `text` | case-insensitive substring of the name, prompt, negative or note |
 | `limit` | 1 to 500, default 100 |
 | `offset` | default 0 |
+| `after` | the `next` of the previous page, passed back unchanged; any other text answers 400 `invalid` |
 
 Entries come newest first. A `project` or a `collection` that does not exist
 answers 404 `not_found`, not an empty page.
+
+The response is `{"entries", "total", "next"}`. `next` is the cursor of the last
+entry of a full page, and `null` when there is no following page. Send it back
+as `after` to read the page that follows. The cursor is opaque: a forged one
+reads from some position in the bank, and a malformed one answers 400 `invalid`.
+A walk is not a snapshot: entries added during it are not returned, and none
+is returned twice.
 
 ### Adding an entry
 

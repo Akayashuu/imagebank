@@ -28,24 +28,37 @@ fn staged(bytes: usize) -> StagedImage {
 
 #[test]
 fn a_chunk_closes_once_it_reaches_the_byte_cap() {
-    let mut chunk = vec![staged(IMPORT_CHUNK_BYTES - 1)];
-    assert!(!chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    assert!(!chunk.is_full());
     chunk.push(staged(1));
-    assert!(chunk_is_full(&chunk));
+    assert!(chunk.is_full());
 }
 
 #[test]
 fn a_chunk_closes_after_the_file_that_crosses_the_byte_cap() {
-    let chunk = vec![staged(IMPORT_CHUNK_BYTES - 1), staged(1024)];
-    assert!(chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    chunk.push(staged(1024));
+    assert!(chunk.is_full());
 }
 
 #[test]
 fn a_chunk_closes_once_it_reaches_the_image_cap() {
-    let mut chunk: Vec<StagedImage> = (1..IMPORT_CHUNK).map(|_| staged(1)).collect();
-    assert!(!chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    (1..IMPORT_CHUNK).for_each(|_| chunk.push(staged(1)));
+    assert!(!chunk.is_full());
     chunk.push(staged(1));
-    assert!(chunk_is_full(&chunk));
+    assert!(chunk.is_full());
+}
+
+#[test]
+fn taking_a_chunk_starts_the_byte_count_over() {
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    assert_eq!(chunk.take().len(), 1);
+    chunk.push(staged(1));
+    assert!(!chunk.is_full());
 }
 
 fn staged_image(name: &str, salt: u8) -> StagedImage {
@@ -127,13 +140,17 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
     bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
-    let mut chunk = vec![staged_image("сор", 2)];
+    let mut chunk = Chunk::default();
+    chunk.push(staged_image("сор", 2));
     let mut report = ImportReport::default();
     bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
     assert_eq!((report.added, report.skipped), (0, 0));
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
-    assert!(report.failures[0].reason.contains("cop"));
+    assert_eq!(
+        report.failures[0].reason,
+        "the name reads like another name in the collection"
+    );
 }
 
 #[test]
@@ -143,7 +160,9 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let actor: Actor = "owner".parse().unwrap();
     bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
     bank.blobs.refuse_removal = true;
-    let mut chunk = vec![staged_image("fresh", 2), staged_image("cop", 3)];
+    let mut chunk = Chunk::default();
+    chunk.push(staged_image("fresh", 2));
+    chunk.push(staged_image("cop", 3));
     let mut report = ImportReport::default();
     bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
     assert_eq!((report.added, report.skipped), (1, 1));
@@ -179,7 +198,7 @@ fn an_oversize_manifest_is_reported_by_its_path_relative_to_the_import_root() {
     assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
     assert_eq!(
         report.failures[0].reason,
-        "manifest.json is larger than the 16777216 byte limit"
+        "the file is larger than the 16777216 byte limit"
     );
     assert!(
         !report.failures[0]

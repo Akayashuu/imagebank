@@ -6,7 +6,6 @@ use std::path::{Component, Path, PathBuf};
 use walkdir::WalkDir;
 
 use super::{ImportFailure, ImportReport, LINK_NOT_FOLLOWED, MANIFEST_FILE};
-use crate::Report;
 use crate::error::{BankError, FileAction};
 use crate::image::ImageFormat;
 use crate::name::{EntryName, InvalidName, NameKind, Slug};
@@ -79,7 +78,7 @@ fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> 
         Ok(batch) => found.batches.push(batch),
         Err(BankError::Name(error)) => found.report.refuse(ImportFailure {
             path: directory.to_owned(),
-            reason: Report(&error).to_string(),
+            reason: error.to_string(),
         }),
         Err(error) => return Err(error),
     }
@@ -173,7 +172,7 @@ fn name_images(found: &[(PathBuf, String)]) -> Vec<(PathBuf, ImageName)> {
                 relative: relative.clone(),
                 name,
             },
-            Err(error) => ImageName::Refused(Report(&error).to_string()),
+            Err(error) => ImageName::Refused(error.to_string()),
         };
         named.push((path.clone(), image));
     }

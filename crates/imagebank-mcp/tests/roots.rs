@@ -1,7 +1,7 @@
 //! Which local paths the MCP server reads for `bank_add` and `bank_import`.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use imagebank_core::Bank;
@@ -9,40 +9,10 @@ use imagebank_mcp::{AllowedRoots, McpServer, RootError};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-#[cfg(test)]
-fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
-    bytes.extend(chunk(*b"IDAT", &[1]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
+#[path = "support/png.rs"]
+mod png;
 
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&crc32(&kind, data).to_be_bytes());
-    bytes
-}
-
-#[cfg(test)]
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in kind.iter().chain(data) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
+use png::png;
 
 #[cfg(test)]
 fn tool_call(base: &Path, roots: AllowedRoots, name: &str, arguments: &Value) -> Value {
@@ -260,4 +230,29 @@ fn a_linked_manifest_in_an_allowed_batch_is_one_failure_and_its_batch_is_not_cou
             .contains("a link is not followed"),
         "{report}"
     );
+}
+
+#[test]
+fn an_unreadable_file_in_an_imported_batch_is_named_relative_to_the_admitted_folder() {
+    let (base, allowed, _outside) = layout();
+    let batch = allowed.join("pets");
+    fs::create_dir_all(batch.join("sub")).unwrap();
+    let secret = batch.join("sub").join("secret.png");
+    fs::write(&secret, png(1)).unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(
+        fs::File::open(&secret).is_err(),
+        "the file is still readable after chmod 000: a privileged uid bypasses the mode, so this probe cannot run as root"
+    );
+    let result = tool_call(
+        base.path(),
+        roots_of(&allowed),
+        "bank_import",
+        &json!({"path": allowed, "project": "enderbot"}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("sub/secret.png"), "{text}");
+    assert!(!text.contains(allowed.to_str().unwrap()), "{text}");
+    assert!(!text.contains(base.path().to_str().unwrap()), "{text}");
+    assert!(!text.contains("Permission denied"), "{text}");
 }

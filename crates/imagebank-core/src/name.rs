@@ -46,6 +46,25 @@ impl fmt::Display for NameKind {
     }
 }
 
+impl NameKind {
+    fn rule(self) -> &'static str {
+        match self {
+            Self::Slug => "must start with a letter or a digit and hold only a-z, 0-9, '-', '_' and '.'",
+            Self::EntryName => {
+                "must hold no '/', no control character, no invisible format character and no space at either end"
+            }
+            Self::Actor => "must hold only visible ASCII characters",
+        }
+    }
+
+    fn refused(self) -> InvalidName {
+        InvalidName::Character {
+            kind: self,
+            rule: self.rule(),
+        }
+    }
+}
+
 /// Why a piece of text is not a valid name.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum InvalidName {
@@ -56,14 +75,12 @@ pub enum InvalidName {
         kind: NameKind,
     },
     /// The text holds more characters than the kind allows.
-    #[error("{kind} holds at most {max} characters, `{text}` is longer")]
+    #[error("{kind} holds at most {max} characters")]
     TooLong {
         /// The kind of name that was expected.
         kind: NameKind,
         /// The limit for that kind.
         max: usize,
-        /// The refused text.
-        text: String,
     },
     /// The text is not valid UTF-8, so it has no name at all.
     #[error("{kind} is not valid UTF-8")]
@@ -72,14 +89,12 @@ pub enum InvalidName {
         kind: NameKind,
     },
     /// The text holds a character the kind refuses.
-    #[error("{kind} cannot hold {character:?}, in `{text}`")]
+    #[error("{kind} {rule}")]
     Character {
         /// The kind of name that was expected.
         kind: NameKind,
-        /// The first refused character.
-        character: char,
-        /// The refused text.
-        text: String,
+        /// The rule the text breaks.
+        rule: &'static str,
     },
 }
 
@@ -91,7 +106,6 @@ fn check(kind: NameKind, text: &str, allowed: impl Fn(usize, char) -> bool) -> R
         return Err(InvalidName::TooLong {
             kind,
             max: kind.max_chars(),
-            text: text.to_owned(),
         });
     }
     match text
@@ -99,11 +113,7 @@ fn check(kind: NameKind, text: &str, allowed: impl Fn(usize, char) -> bool) -> R
         .enumerate()
         .find(|&(position, character)| !allowed(position, character))
     {
-        Some((_, character)) => Err(InvalidName::Character {
-            kind,
-            character,
-            text: text.to_owned(),
-        }),
+        Some(_) => Err(kind.refused()),
         None => Ok(()),
     }
 }
@@ -280,11 +290,7 @@ impl FromStr for EntryName {
                 && (!is_format_character(character) || joins_letters(&characters, position, character))
         })?;
         if text.trim() != text {
-            return Err(InvalidName::Character {
-                kind: NameKind::EntryName,
-                character: ' ',
-                text: text.to_owned(),
-            });
+            return Err(NameKind::EntryName.refused());
         }
         Ok(Self(text.to_owned()))
     }
@@ -348,6 +354,22 @@ text_conversions!(Slug, EntryName, Actor);
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_name_is_refused_without_echoing_it() {
+        let text = "a".repeat(10_240);
+        let message = text.parse::<Slug>().unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+    }
+
+    #[test]
+    fn a_refused_character_is_named_without_echoing_the_text() {
+        let text = format!("{}E", "a".repeat(40));
+        let message = text.parse::<Slug>().unwrap_err().to_string();
+        assert!(!message.contains(&text), "{message}");
+        assert!(message.contains("a-z, 0-9"), "{message}");
+    }
 
     #[test]
     fn slugs_accept_dated_batch_names_and_refuse_spaces_and_capitals() {
