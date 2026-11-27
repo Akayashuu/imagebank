@@ -5,6 +5,7 @@ mod entries;
 mod support;
 
 use std::any::Any;
+use std::cmp::Reverse;
 use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,6 +20,7 @@ use support::{bank, owner, png};
 
 const BANK_ROOT: &str = "data";
 const INDEX_FILE: &str = "imagebank.db";
+const EVIDENCE_KEEP: usize = 5;
 
 #[test]
 fn a_note_written_after_the_add_is_found_by_text_ignoring_case() {
@@ -83,8 +85,10 @@ fn panic_text(payload: &(dyn Any + Send)) -> String {
 }
 
 fn keep_evidence(bank_directory: &Path, error: &BankError) -> String {
-    let root = env::var_os("IMAGEBANK_EVIDENCE_DIR")
-        .map_or_else(|| env::temp_dir().join("imagebank-evidence"), PathBuf::from);
+    let root = env::var_os("IMAGEBANK_EVIDENCE_DIR").map_or_else(
+        || PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("imagebank-evidence"),
+        PathBuf::from,
+    );
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis());
@@ -95,10 +99,28 @@ fn keep_evidence(bank_directory: &Path, error: &BankError) -> String {
         Ok(report) => report,
         Err(reason) => format!("evidence capture failed: {reason}"),
     };
+    let pruned = match prune(&root) {
+        Ok(()) => String::new(),
+        Err(reason) => format!("\nprune failed: {reason}"),
+    };
     format!(
-        "search failed: {error:?}\nkept bank directory: {}\n{report}",
+        "search failed: {error:?}\nkept bank directory: {}\n{report}{pruned}",
         kept.display()
     )
+}
+
+fn prune(root: &Path) -> Result<(), String> {
+    let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
+    let mut captures: Vec<(SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    captures.sort_by_key(|(modified, _)| Reverse(*modified));
+    for (_, path) in captures.into_iter().skip(EVIDENCE_KEEP) {
+        fs::remove_dir_all(path).map_err(|error| error.to_string())?;
+    }
+    Ok(())
 }
 
 fn copy_bank(source: &Path, kept: &Path) -> Result<(), String> {
