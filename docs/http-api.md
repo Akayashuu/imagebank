@@ -93,7 +93,9 @@ valid 819200 byte PNG (about 200 MiB sent), all started together after a barrier
 on a fresh server and bank per run. Ten runs gave a peak VmHWM between 245 and
 318 MiB. This is a measured range, not a bound: a later run can exceed 318 MiB.
 The number of uploads created (between 163 and 256) and refused (503 `busy`)
-differs between runs; 503 was absent in six runs and between 19 and 93 in four.
+differs between runs. The busy 503 count varies per run: across the thirteen runs
+measured so far (the ten above and three from an independent review) it falls
+between 0 and 93. This is a measured spread, not a bound.
 The earlier figures of 240 to 307 MiB and 324 to 331 MiB are withdrawn: the probe
 that produced them sent an invalid PNG, which was rejected before decoding, so it
 did not measure the decode path. The staggered pattern (connections opened in one
