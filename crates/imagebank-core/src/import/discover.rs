@@ -298,3 +298,31 @@ fn stem_of(path: &str) -> &str {
     let file_name = path.rsplit('/').next().unwrap_or(path);
     without_extension(file_name)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+    use std::path::Path;
+
+    use tempfile::TempDir;
+
+    use super::discover;
+    use crate::HeldRoot;
+    use crate::import::report::MAX_LISTED;
+    use crate::import::tree::Tree;
+
+    #[test]
+    fn a_flood_of_refused_images_at_the_root_is_capped_at_the_source() {
+        let directory = TempDir::new().unwrap();
+        let root = directory.path();
+        fs::create_dir_all(root.join("batch")).unwrap();
+        fs::write(root.join("batch").join("ok.png"), b"x").unwrap();
+        for index in 0..MAX_LISTED + 100 {
+            fs::write(root.join(format!("bad{index}.png")), b"x").unwrap();
+        }
+        let held = HeldRoot::open(root).unwrap();
+        let found = discover(&Tree::new(&held, Path::new(""))).unwrap();
+        assert_eq!(found.report.failures().len(), MAX_LISTED);
+        assert_eq!(found.report.failures_omitted, 100);
+    }
+}
