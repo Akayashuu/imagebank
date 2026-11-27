@@ -291,7 +291,7 @@ impl Bank {
                     path,
                     reason: refused.to_string(),
                 }),
-                Err(BankError::Io { .. }) => report.failures.push(ImportFailure {
+                Err(BankError::Io { .. }) => report.refuse(ImportFailure {
                     path,
                     reason: UNREADABLE_FILE.to_owned(),
                 }),
@@ -317,7 +317,7 @@ impl Bank {
                 path,
                 reason: refused.to_string(),
             }),
-            Err(BankError::Io { .. }) => report.failures.push(ImportFailure {
+            Err(BankError::Io { .. }) => report.refuse(ImportFailure {
                 path,
                 reason: UNREADABLE_FILE.to_owned(),
             }),

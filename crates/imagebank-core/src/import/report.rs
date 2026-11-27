@@ -18,7 +18,7 @@ pub struct ImportReport {
     /// Images already in their collection under the same name.
     pub skipped: u64,
     /// Files that look like images but are not, up to 1000 listed.
-    pub failures: Vec<ImportFailure>,
+    failures: Vec<ImportFailure>,
     /// Refusals past the 1000 listed in `failures`, counted and not listed.
     pub failures_omitted: u64,
     /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure), up to 1000 listed.
@@ -52,8 +52,13 @@ pub struct DroppedKeys {
 }
 
 impl ImportReport {
+    /// The refusals listed, at most 1000.
+    pub fn failures(&self) -> &[ImportFailure] {
+        &self.failures
+    }
+
     pub(super) fn has_refusals(&self) -> bool {
-        !self.failures.is_empty() || self.failures_omitted > 0
+        !self.failures().is_empty() || self.failures_omitted > 0
     }
 
     pub(super) fn refuse(&mut self, failure: ImportFailure) {

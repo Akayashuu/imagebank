@@ -36,7 +36,7 @@ pub(super) struct Discovery {
 struct Scan {
     links: Vec<PathBuf>,
     images: Vec<PathBuf>,
-    failures: Vec<ImportFailure>,
+    report: ImportReport,
 }
 
 struct Level {
@@ -48,15 +48,12 @@ struct Level {
 pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     let mut scan = Scan::default();
     walk(tree, &mut scan)?;
-    let mut report = ImportReport::default();
+    let mut report = scan.report;
     for path in scan.links {
         report.refuse(ImportFailure {
             reason: link_reason(&path).to_owned(),
             path,
         });
-    }
-    for failure in scan.failures {
-        report.refuse(failure);
     }
     let mut found = Discovery {
         batches: Vec::new(),
@@ -142,7 +139,7 @@ fn walk(tree: &Tree<'_>, scan: &mut Scan) -> Result<(), BankError> {
         let path = top.relative.join(&entry.name);
         match entry.kind {
             Kind::Link => scan.links.push(path),
-            Kind::Folder if depth > MAX_DEPTH => scan.failures.push(ImportFailure {
+            Kind::Folder if depth > MAX_DEPTH => scan.report.refuse(ImportFailure {
                 path,
                 reason: format!("folders nested more than {MAX_DEPTH} levels deep are not scanned"),
             }),
@@ -152,7 +149,7 @@ fn walk(tree: &Tree<'_>, scan: &mut Scan) -> Result<(), BankError> {
                     .and_then(|folder| open_level(tree, folder, path.clone()));
                 match child {
                     Ok(level) => stack.push(level),
-                    Err(error) => scan.failures.push(ImportFailure {
+                    Err(error) => scan.report.refuse(ImportFailure {
                         path,
                         reason: folder_failure_reason(&error),
                     }),

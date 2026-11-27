@@ -76,8 +76,8 @@ fn a_manifest_that_is_a_pipe_fails_its_batch_without_waiting() {
     let report = bank
         .import(&incoming, &import_options(), &"owner".parse::<Actor>().unwrap())
         .unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
-    assert!(report.failures.first().unwrap().path.ends_with("manifest.json"));
+    assert_eq!((report.added, report.failures().len()), (0, 1));
+    assert!(report.failures().first().unwrap().path.ends_with("manifest.json"));
 }
 
 #[test]
@@ -91,8 +91,8 @@ fn a_manifest_over_its_byte_cap_fails_its_batch() {
     let report = bank
         .import(&incoming, &import_options(), &"owner".parse::<Actor>().unwrap())
         .unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
-    assert!(report.failures.first().unwrap().reason.contains("byte limit"));
+    assert_eq!((report.added, report.failures().len()), (0, 1));
+    assert!(report.failures().first().unwrap().reason.contains("byte limit"));
 }
 
 #[test]
