@@ -5,6 +5,7 @@ use std::path::{Component, Path, PathBuf};
 
 use walkdir::WalkDir;
 
+use super::failures::{Kind, Pending};
 use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE};
 use crate::Report;
 use crate::error::{BankError, FileAction};
@@ -25,7 +26,7 @@ pub(super) enum ImageName {
 
 pub(super) struct Discovery {
     pub(super) batches: Vec<Batch>,
-    pub(super) failures: Vec<ImportFailure>,
+    pub(super) failures: Vec<Pending>,
 }
 
 pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
@@ -34,9 +35,12 @@ pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
         failures: Vec::new(),
     };
     for path in linked_entries(root) {
-        found.failures.push(ImportFailure {
-            path,
-            reason: LINK_NOT_FOLLOWED.to_owned(),
+        found.failures.push(Pending {
+            kind: Kind::LinkNotFollowed,
+            failure: ImportFailure {
+                path,
+                reason: LINK_NOT_FOLLOWED.to_owned(),
+            },
         });
     }
     let canonical = root
@@ -59,9 +63,12 @@ pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
     directories.sort();
     if !directories.is_empty() {
         for path in image_files(root).filter(|path| path.parent() == Some(root)) {
-            found.failures.push(ImportFailure {
-                path,
-                reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
+            found.failures.push(Pending {
+                kind: Kind::OutsideBatch,
+                failure: ImportFailure {
+                    path,
+                    reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
+                },
             });
         }
     }
@@ -77,9 +84,12 @@ pub(super) fn discover(root: &Path) -> Result<Discovery, BankError> {
 fn push_batch(found: &mut Discovery, directory: &Path) -> Result<(), BankError> {
     match batch_of(directory) {
         Ok(batch) => found.batches.push(batch),
-        Err(BankError::Name(error)) => found.failures.push(ImportFailure {
-            path: directory.to_owned(),
-            reason: Report(&error).to_string(),
+        Err(BankError::Name(error)) => found.failures.push(Pending {
+            kind: Kind::BatchName,
+            failure: ImportFailure {
+                path: directory.to_owned(),
+                reason: Report(&error).to_string(),
+            },
         }),
         Err(error) => return Err(error),
     }

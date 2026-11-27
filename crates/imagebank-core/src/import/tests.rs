@@ -125,7 +125,8 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
     let mut chunk = vec![staged_image("сор", 2)];
     let mut report = ImportReport::default();
-    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    bank.flush_chunk(&mut chunk, &actor, &mut Failures::default(), &mut report)
+        .unwrap();
     assert_eq!((report.added, report.skipped), (0, 0));
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
@@ -141,7 +142,8 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     bank.blobs.refuse_removal = true;
     let mut chunk = vec![staged_image("fresh", 2), staged_image("cop", 3)];
     let mut report = ImportReport::default();
-    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    bank.flush_chunk(&mut chunk, &actor, &mut Failures::default(), &mut report)
+        .unwrap();
     assert_eq!((report.added, report.skipped), (1, 1));
     assert_eq!(report.failures, Vec::new());
     let leftover = staged_image("cop", 3).image.hash;
