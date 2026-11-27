@@ -340,7 +340,13 @@ ends only when another character follows its separator, so `pwd_` and
 A character whose NFKD form is `$`, `@`, `_`, `-` or `.`, such as the
 fullwidth `＄`, `＠` and `＿` or the small `﹩` and `﹫`, reads as that
 character everywhere in a key, so `p＠ssword`, `pa＄＄word`, `＄ecret`, `p﹫ss`
-and `api＿key` are redacted exactly as their ASCII forms are.
+and `api＿key` are redacted exactly as their ASCII forms are. So does a
+hyphen or full-stop look-alike from the Unicode confusables list that is not a
+compatibility form: the hyphens U+2010, U+2011, U+2012, U+2013 and U+2043, the
+minus signs U+2212, U+02D7 and U+2796, U+FE58, U+06D4, U+1BF3 and U+10191 read
+as `-`, and the full stops U+3002, U+FF61, U+0701, U+0702, U+A60E, U+ABEC,
+U+10A50 and U+1D16D read as `.`, so `api‐key`, `access−key` and `private。key`
+are redacted like `api-key`, `access-key` and `private.key`.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 

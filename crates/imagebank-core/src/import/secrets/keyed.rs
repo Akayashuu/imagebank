@@ -127,11 +127,48 @@ pub(super) fn as_key_symbol(character: char) -> char {
     if character.is_ascii() {
         return character;
     }
-    let mut pieces = character.nfkd().filter(|piece| !is_ignorable(*piece));
+    let look_alike = look_alike_symbol(character);
+    if look_alike != character {
+        return look_alike;
+    }
+    let mut pieces = character
+        .nfkd()
+        .filter(|piece| !is_ignorable(*piece))
+        .map(look_alike_symbol);
     match (pieces.next(), pieces.next()) {
         (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
         _ => character,
     }
+}
+
+const LOOK_ALIKE_SYMBOLS: [(char, char); 20] = [
+    ('\u{02d7}', '-'),
+    ('\u{06d4}', '-'),
+    ('\u{1bf3}', '-'),
+    ('\u{2010}', '-'),
+    ('\u{2011}', '-'),
+    ('\u{2012}', '-'),
+    ('\u{2013}', '-'),
+    ('\u{2043}', '-'),
+    ('\u{2212}', '-'),
+    ('\u{2796}', '-'),
+    ('\u{fe58}', '-'),
+    ('\u{10191}', '-'),
+    ('\u{0701}', '.'),
+    ('\u{0702}', '.'),
+    ('\u{3002}', '.'),
+    ('\u{a60e}', '.'),
+    ('\u{abec}', '.'),
+    ('\u{ff61}', '.'),
+    ('\u{10a50}', '.'),
+    ('\u{1d16d}', '.'),
+];
+
+fn look_alike_symbol(character: char) -> char {
+    LOOK_ALIKE_SYMBOLS
+        .iter()
+        .find(|(look_alike, _)| *look_alike == character)
+        .map_or(character, |(_, symbol)| *symbol)
 }
 
 pub(super) fn is_ignorable(character: char) -> bool {
