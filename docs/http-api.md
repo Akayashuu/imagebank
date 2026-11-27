@@ -78,21 +78,29 @@ reads and discards what the client still sends, for at most 40 MiB and 5 seconds
 without charging the budget, so the client receives the 503 instead of a reset.
 The drain keeps the connection's slot, so drains count against the 256 general
 connections. A body cut by the stall rule answers 408 with `Connection: close`
-and is drained the same way. An upload refused on a reserved slot is drained
-too, against the 8 reserved slots, so at most 256 plus 8, that is 264
-connections, are open at once.
+and is drained the same way. Uploads only arrive on `imagebank.sock`, so their
+drains count against its 256 connections; `health.sock` serves no upload body.
 A write keeps the size of its body charged
 until the write finishes, so bodies waiting for a write slot count against the
 budget too, and a write whose body no longer fits answers the same 503.
 
 The budget bounds the bytes charged, not the memory the process holds. Measured
-on a release build on Linux (glibc), one burst of 256 connections each sending a
-valid 819200 byte PNG at once (about 200 MiB sent) peaked at 169 to 186 MiB resident
-(VmHWM) over three fresh-server runs. In each run 80 uploads were created (201) and
-176 were cut as stalled (408), so this burst does not serve all 256 at once. The
-earlier figures of 240 to 307 MiB and 324 to 331 MiB are withdrawn: the probe that
-produced them sent an invalid PNG, which was rejected before decoding, so it did
-not measure the decode path.
+on a release build on Linux (glibc), a burst of 256 connections each sending a
+valid 819200 byte PNG (about 200 MiB sent) peaked at no more than 316 MiB resident
+(VmHWM). Two sending patterns were run, three fresh-server runs each, on a fresh
+bank per run:
+
+- barrier: the 256 uploads start together after a barrier, and each sends its
+  whole body at once;
+- staggered: the 256 connections are opened in one `asyncio` gather, and each
+  writes its whole body as soon as it is open.
+
+The number of uploads created (201) and refused (503 `busy`, or 408 when a body
+is cut as stalled) is not fixed by the workload: it differs between runs and
+between the two patterns, so no split is claimed. The earlier figures of 240 to
+307 MiB and 324 to 331 MiB are withdrawn: the probe that produced them sent an
+invalid PNG, which was rejected before decoding, so it did not measure the
+decode path.
 Across 20 consecutive bursts of that workload (valid PNG, unique names each time),
 VmRSS rose from 84 MiB after the first burst to a plateau of about 228 to 238 MiB
 from burst 14 onwards, and the peak stayed near 292 MiB. The rise before the
@@ -128,11 +136,12 @@ socket is private to the owning uid, and `SO_PEERCRED` admits only that uid, so
 every client is the same peer, and a cap per peer would count all of them as one.
 
 Memory stays bounded in its structure: body bytes are capped by the 128 MiB
-budget, connections by 256 plus 8 reserved, and a drain holds one 64 KiB buffer,
+budget, connections by 256 on `imagebank.sock` plus 8 on `health.sock`, and a drain
+holds one 64 KiB buffer,
 so no client input grows the process without limit. The resident figures above
 come from the burst workload, not from this residual, and the peaks measured
-for that workload (169 to 186 MiB on the burst above, 292 MiB across the 20-burst
-run) are the figures to plan with, not 128 MiB.
+for that workload (no more than 316 MiB on the 256-connection burst above, 292 MiB
+across the 20-burst run) are the figures to plan with, not 128 MiB.
 Every request except an add has a 60 second limit, and a request that runs past
 it answers 408 without a JSON body. The 60 second limit is the binding bound for
 a large body: the largest accepted body, 40 MiB, must arrive at an average of
