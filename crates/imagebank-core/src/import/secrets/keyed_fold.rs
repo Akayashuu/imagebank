@@ -1,6 +1,4 @@
 use std::borrow::Cow;
-#[cfg(test)]
-use std::cell::Cell;
 
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -15,11 +13,6 @@ const TAIL: usize = 16;
 const ESCAPE_LENGTH: usize = 6;
 const READINGS: usize = 4;
 
-#[cfg(test)]
-thread_local! {
-    pub(super) static TAIL_PUSHES: Cell<usize> = const { Cell::new(0) };
-}
-
 #[derive(Clone, Copy, Default)]
 struct FoldedTail {
     total: usize,
@@ -28,8 +21,6 @@ struct FoldedTail {
 
 impl FoldedTail {
     fn push(&mut self, character: char) {
-        #[cfg(test)]
-        TAIL_PUSHES.with(|count| count.set(count.get().saturating_add(1)));
         self.total = self.total.saturating_add(1);
         self.tail.rotate_left(1);
         if let Some(last) = self.tail.last_mut() {
@@ -343,22 +334,25 @@ impl KeyScan {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use super::{KeyScan, NameStream};
 
-    use super::{KeyScan, TAIL_PUSHES};
-
-    fn tail_pushes_while_advancing(text: &str) -> usize {
-        TAIL_PUSHES.with(|count| count.set(0));
+    fn scanned(text: &str) -> KeyScan {
         let mut scan = KeyScan::default();
         for character in text.chars() {
             scan.advance(character);
         }
-        TAIL_PUSHES.with(Cell::get)
+        scan
+    }
+
+    fn pushed_once_into_one_tail(stream: &NameStream, length: usize) -> bool {
+        stream.readings.forks.is_none() && stream.readings.shared.total == length
     }
 
     #[test]
     fn a_plain_name_character_is_pushed_once_per_stream() {
-        let name = "a".repeat(1000);
-        assert_eq!(tail_pushes_while_advancing(&name), 2 * 1000);
+        let scan = scanned(&"a".repeat(1000));
+        assert!(pushed_once_into_one_tail(&scan.run.whole, 1000));
+        assert!(pushed_once_into_one_tail(&scan.run.last_word, 1000));
+        assert!(scan.run.after_symbol.is_none());
     }
 }
