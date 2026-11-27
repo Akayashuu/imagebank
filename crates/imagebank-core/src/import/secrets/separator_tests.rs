@@ -138,3 +138,31 @@ fn the_halfwidth_voiced_sound_marks_separate_a_secret_key_through_their_compatib
         );
     }
 }
+
+#[test]
+fn every_non_alphanumeric_other_symbol_separates_a_secret_key_from_its_value() {
+    for symbol in code_points_of_category(GeneralCategory::OtherSymbol) {
+        if symbol.is_alphanumeric() {
+            continue;
+        }
+        let text = format!("password{symbol}: {MARKER}, next");
+        assert!(
+            !scrubbed(&text).contains(MARKER),
+            "U+{:04X} leaks as a key tail: {text:?}",
+            u32::from(symbol)
+        );
+    }
+}
+
+#[test]
+fn a_circled_letter_after_a_key_is_a_letter_like_its_ascii_form() {
+    for text in [
+        format!("passwordⓐ: {MARKER}, next"),
+        format!("passworda: {MARKER}, next"),
+    ] {
+        assert!(
+            scrubbed(&text).contains(MARKER),
+            "{text:?} keeps its value as its ASCII form does"
+        );
+    }
+}

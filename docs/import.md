@@ -301,6 +301,8 @@ Look-alike spellings of a key are a known limit. Leetspeak (`p4ss`, `pa$$`) is
 not redacted. A decimal digit from any script is folded to the ASCII digit of
 its value before the look-alike fold, and never to a letter, so `passw٥rd`
 keeps its value exactly as `passw5rd` does: neither is a secret key.
+A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
+value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
