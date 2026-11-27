@@ -1,3 +1,7 @@
+use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
+
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
@@ -9,6 +13,12 @@ use crate::confusables::skeleton_of;
 
 const TAIL: usize = 16;
 const ESCAPE_LENGTH: usize = 6;
+const READINGS: usize = 4;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static TAIL_PUSHES: Cell<usize> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Copy, Default)]
 struct FoldedTail {
@@ -18,6 +28,8 @@ struct FoldedTail {
 
 impl FoldedTail {
     fn push(&mut self, character: char) {
+        #[cfg(test)]
+        TAIL_PUSHES.with(|count| count.set(count.get().saturating_add(1)));
         self.total = self.total.saturating_add(1);
         self.tail.rotate_left(1);
         if let Some(last) = self.tail.last_mut() {
@@ -93,33 +105,73 @@ impl Unescaper {
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct Readings {
-    value: FoldedTail,
-    skeleton: FoldedTail,
-    leet_l: FoldedTail,
-    leet_i: FoldedTail,
+    shared: FoldedTail,
+    forks: Option<Box<[FoldedTail; READINGS]>>,
 }
 
 impl Readings {
-    fn tails(&self) -> [&FoldedTail; 4] {
-        [&self.value, &self.skeleton, &self.leet_l, &self.leet_i]
+    fn any_tail(&self, mut check: impl FnMut(&FoldedTail) -> bool) -> bool {
+        match &self.forks {
+            Some(forks) => forks.iter().any(check),
+            None => check(&self.shared),
+        }
     }
 
     fn ends_with_any(&self, words: &[&str]) -> bool {
         words
             .iter()
-            .any(|word| self.tails().iter().any(|tail| tail.ends_with(word)))
+            .any(|word| self.any_tail(|tail| tail.ends_with(word)))
     }
 
     fn is_any(&self, words: &[&str]) -> bool {
-        words
-            .iter()
-            .any(|word| self.tails().iter().any(|tail| tail.is(word)))
+        words.iter().any(|word| self.any_tail(|tail| tail.is(word)))
+    }
+
+    fn push_shared(&mut self, characters: &str) {
+        match self.forks.as_deref_mut() {
+            Some(forks) => {
+                for tail in forks {
+                    push_all(tail, characters.chars());
+                }
+            }
+            None => push_all(&mut self.shared, characters.chars()),
+        }
+    }
+
+    fn forked(&mut self) -> &mut Box<[FoldedTail; READINGS]> {
+        let shared = self.shared;
+        self.forks.get_or_insert_with(|| Box::new([shared; READINGS]))
+    }
+
+    fn push_digit(&mut self, digit: u32, skeleton: &str) {
+        let digit_character = char::from_digit(digit, 10);
+        let [plain, spelled, leet_l, leet_i] = self.forked().as_mut();
+        push_all(plain, digit_character);
+        push_all(spelled, skeleton.chars());
+        push_all(leet_l, leet_letter(digit, 'l').or(digit_character));
+        push_all(leet_i, leet_letter(digit, 'i').or(digit_character));
+    }
+
+    fn push_symbol(&mut self, symbol: char, skeleton: &str) {
+        match leet_symbol(symbol)
+            .map(String::from)
+            .filter(|leet| leet != skeleton)
+        {
+            None => self.push_shared(skeleton),
+            Some(leet) => {
+                let [plain, spelled, leet_l, leet_i] = self.forked().as_mut();
+                push_all(plain, skeleton.chars());
+                push_all(spelled, skeleton.chars());
+                push_all(leet_l, leet.chars());
+                push_all(leet_i, leet.chars());
+            }
+        }
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct NameStream {
     unescaper: Unescaper,
     readings: Readings,
@@ -132,13 +184,14 @@ impl NameStream {
             .feed(character, &mut |decoded| fold_character(decoded, readings));
     }
 
-    fn finish(self) -> Readings {
-        let Self {
-            mut unescaper,
-            mut readings,
-        } = self;
+    fn finish(&self) -> Cow<'_, Readings> {
+        if self.unescaper.held_length == 0 {
+            return Cow::Borrowed(&self.readings);
+        }
+        let mut unescaper = self.unescaper;
+        let mut readings = self.readings.clone();
         unescaper.flush(&mut |decoded| fold_character(decoded, &mut readings));
-        readings
+        Cow::Owned(readings)
     }
 }
 
@@ -149,26 +202,16 @@ fn fold_character(character: char, readings: &mut Readings) {
         }
         let skeleton = skeleton_of(&piece.to_string());
         match decimal_value(piece) {
-            Some(digit) => push_digit(readings, digit, &skeleton),
-            None => push_symbol(readings, piece, &skeleton),
+            Some(digit) => readings.push_digit(digit, &skeleton),
+            None => readings.push_symbol(piece, &skeleton),
         }
     }
 }
 
-fn push_digit(readings: &mut Readings, digit: u32, skeleton: &str) {
-    let digit_character = char::from_digit(digit, 10);
-    push_all(&mut readings.value, digit_character);
-    push_all(&mut readings.skeleton, skeleton.chars());
-    push_all(&mut readings.leet_l, leet_letter(digit, 'l').or(digit_character));
-    push_all(&mut readings.leet_i, leet_letter(digit, 'i').or(digit_character));
-}
-
-fn push_symbol(readings: &mut Readings, symbol: char, skeleton: &str) {
-    push_all(&mut readings.value, skeleton.chars());
-    push_all(&mut readings.skeleton, skeleton.chars());
-    let leet = leet_symbol(symbol).map_or_else(|| skeleton.to_owned(), String::from);
-    push_all(&mut readings.leet_l, leet.chars());
-    push_all(&mut readings.leet_i, leet.chars());
+fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
+    for character in characters {
+        tail.push(character);
+    }
 }
 
 fn leet_symbol(symbol: char) -> Option<char> {
@@ -176,12 +219,6 @@ fn leet_symbol(symbol: char) -> Option<char> {
         '$' => Some('s'),
         '@' => Some('a'),
         _ => None,
-    }
-}
-
-fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
-    for character in characters {
-        tail.push(character);
     }
 }
 
@@ -219,7 +256,7 @@ fn is_decimal(character: char) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::DecimalNumber
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 struct KeyRun {
     whole: NameStream,
     last_word: NameStream,
@@ -235,36 +272,79 @@ impl KeyRun {
         }
     }
 
-    fn names_a_secret(self) -> bool {
+    #[inline]
+    fn names_a_secret(&self) -> bool {
         let whole = self.whole.finish();
         let last_word = self.last_word.finish();
         whole.ends_with_any(SECRET_WORDS) || whole.is_any(PASS_WORDS) || last_word.is_any(PASS_WORDS)
     }
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub(super) struct KeyScan {
     run: KeyRun,
     head: KeyRun,
+    pending: bool,
 }
 
 impl KeyScan {
-    pub(super) fn names_a_secret(self) -> bool {
-        self.head.names_a_secret()
+    #[inline]
+    pub(super) fn names_a_secret(&self) -> bool {
+        if self.pending {
+            self.run.names_a_secret()
+        } else {
+            self.head.names_a_secret()
+        }
+    }
+
+    fn settle(&mut self) {
+        if self.pending {
+            self.head = self.run.clone();
+            self.pending = false;
+        }
     }
 
     pub(super) fn advance(&mut self, character: char) {
         match character {
-            '"' | '\'' => self.run = KeyRun::default(),
-            whitespace if whitespace.is_whitespace() => self.run.push(whitespace),
+            '"' | '\'' => {
+                self.settle();
+                self.run = KeyRun::default();
+            }
+            whitespace if whitespace.is_whitespace() => {
+                self.settle();
+                self.run.push(whitespace);
+            }
             key if is_key_character(key) => {
                 self.run.push(key);
-                self.head = self.run;
+                self.pending = true;
             }
             _ => {
                 self.run = KeyRun::default();
                 self.head = KeyRun::default();
+                self.pending = false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::{KeyScan, TAIL_PUSHES};
+
+    fn tail_pushes_while_advancing(text: &str) -> usize {
+        TAIL_PUSHES.with(|count| count.set(0));
+        let mut scan = KeyScan::default();
+        for character in text.chars() {
+            scan.advance(character);
+        }
+        TAIL_PUSHES.with(Cell::get)
+    }
+
+    #[test]
+    fn a_plain_name_character_is_pushed_once_per_stream() {
+        let name = "a".repeat(1000);
+        assert_eq!(tail_pushes_while_advancing(&name), 2 * 1000);
     }
 }
