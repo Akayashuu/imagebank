@@ -190,7 +190,9 @@ Every add path scrubs the generation before it is stored: an import, the CLI
 generation's `options`, credential-shaped values are redacted and unknown keys
 are dropped at every depth. This is not a guarantee: a plain-text password
 under an allowed key (`description`, `prompt`, `name`) is stored unless it
-matches a credential shape, and free text under `prompt` is kept as written.
+matches a credential shape, free text under `prompt` is kept as written, and
+a secret spread over several lines can keep its later lines in clear (see the
+multi-line rules below).
 The manifest is an allowlist, not a denylist: only the keys below are kept.
 Every other key is dropped at any depth, together with its whole value, so a
 secret never has to be guessed by its name. The keys are:
@@ -348,6 +350,22 @@ spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
 `mail privat@key.[redacted]`.
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
+
+Most rules are bounded by a line, so a secret spread over several lines can
+keep its later lines in clear. Only two shapes reach past a line break: a
+private key block, redacted whole through its END line or to the end of the
+text, and a quoted value after a secret word, redacted through its closing
+quote. Every other rule stops at the first line break:
+`password: hunter2` then `  tail-of-the-secret` on the next line loses
+`hunter2` and keeps the second line. A newline between the separator and the
+value is skipped, so `password:` then `hunter2` on the next line loses
+`hunter2` and keeps the lines after it. `token = "abc` then `def" tail` on the
+next line loses both lines through the end of the second one, and
+`token = "abc` then `def` with no closing quote loses the rest of the text.
+The `Authorization:` and `Cookie:` headers lose only the rest of their line.
+A whole-value opaque token is judged on the whole value, so a base64 blob
+wrapped over two lines is kept, because the line break is not part of a
+base64 alphabet; a token shape with a prefix never crosses whitespace.
 
 A key is read five ways, and it is secret if any reading ends in a secret word
 or equals a pass word. The readings are: each decimal digit as its ASCII digit
