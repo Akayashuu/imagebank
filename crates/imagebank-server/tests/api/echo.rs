@@ -14,8 +14,17 @@ fn json_post(uri: &str, body: String) -> Request<Body> {
 }
 
 fn assert_quiet(status: StatusCode, bytes: &[u8]) {
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        String::from_utf8_lossy(bytes)
+    );
+    assert_no_echo(bytes);
+}
+
+fn assert_no_echo(bytes: &[u8]) {
     let text = String::from_utf8_lossy(bytes);
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
     assert!(!text.contains(MARKER), "{text}");
     assert!(bytes.len() < 200, "{} bytes: {text}", bytes.len());
 }
@@ -52,5 +61,24 @@ async fn a_bad_entry_id_is_answered_without_its_text() {
     for request in requests {
         let (status, bytes) = send(&app, request).await;
         assert_quiet(status, &bytes);
+    }
+}
+
+#[tokio::test]
+async fn a_marker_in_any_path_or_query_is_answered_without_its_text() {
+    let (_directory, app) = app();
+    let requests = [
+        get(&format!("/v1/projects/{MARKER}!/collections")),
+        get(&format!("/v1/images/{MARKER}")),
+        get(&format!("/v1/entries?status={MARKER}")),
+        get(&format!("/v1/entries?limit={MARKER}")),
+        get(&format!("/v1/entries?project={MARKER}!")),
+        get(&format!("/v1/entries?after={MARKER}")),
+        get(&format!("/v1/entries?{MARKER}=1")),
+    ];
+    for request in requests {
+        let (status, bytes) = send(&app, request).await;
+        assert!(status.is_client_error(), "{status}");
+        assert_no_echo(&bytes);
     }
 }
