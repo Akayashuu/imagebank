@@ -37,7 +37,7 @@ use crate::guard::{Guard, enforce};
 use crate::progress::{Activity, BodyBudget, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
-use crate::upload::read_upload;
+use crate::upload::{declared_body_length, read_upload};
 
 /// The largest request body, a little over the largest image to leave room for the form.
 pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
@@ -279,7 +279,7 @@ async fn add(
 ) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
-    let upload = read_upload(multipart).await?;
+    let upload = read_upload(multipart, declared_body_length(&headers)).await?;
     let held = state
         .bodies
         .charge(upload.bytes.len())

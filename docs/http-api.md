@@ -75,7 +75,7 @@ waits 10 seconds for a free slot answers 503 `busy`.
 The request bodies being received at once are bounded across the server by a
 budget of 128 MiB (`MAX_IN_FLIGHT_BODY_BYTES`). Each chunk is charged against
 the budget as it arrives and released when the body is read; nothing is
-reserved from `Content-Length`. A body whose next bytes do not fit answers
+charged from `Content-Length`. A body whose next bytes do not fit answers
 503 `busy` with `Retry-After: 10` and `Connection: close`. The server then
 reads and discards what the client still sends, for at most 40 MiB and 5 seconds,
 without charging the budget, so the client receives the 503 instead of a reset.
@@ -106,6 +106,15 @@ from burst 14 onwards, and the peak stayed near 292 MiB. The rise before the
 plateau is not explained. glibc arena retention is the likely cause, which is not
 verified. Resident memory is therefore not bounded by the 128 MiB budget, and no
 bound tighter than these measurements is claimed.
+
+The `image` part is copied into one buffer as each chunk arrives, and each chunk
+is released once copied, so the received chunks are not held beside the joined
+copy. That buffer is reserved from the request's `Content-Length`, capped at
+40 MiB. The reservation is address space, not a budget charge: only the pages
+written are touched, and those bytes were charged when they arrived. When the
+reservation is refused, or the request has no `Content-Length`, the chunks are
+kept and joined once at the end. A part that arrives in a single chunk is passed
+on without a copy. The burst figures above predate this change.
 
 A request body must deliver at least 16 KiB per second (the minimum rate),
 measured over a sliding window of 5 whole seconds. From the end of a 5 second
