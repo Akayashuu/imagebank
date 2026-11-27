@@ -19,15 +19,15 @@ pub struct ImportReport {
     pub skipped: u64,
     /// Files that look like images but are not, sharing one budget of 1000 listed lines with the other lists.
     pub failures: Vec<ImportFailure>,
-    /// Refusals past the shared 1000 listed lines, counted and not listed.
+    /// Refusals past the shared 1000 listed lines, counted and not listed. A refusal displaces a listed dropped-key record when the budget is full.
     pub failures_omitted: u64,
-    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure), sharing the 1000-line budget.
+    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure), sharing the 1000-line budget. A cleanup displaces a listed dropped-key record when the budget is full.
     pub cleanup_failures: Vec<String>,
     /// Cleanup messages past the shared 1000 listed lines, counted and not listed.
     pub cleanup_failures_omitted: u64,
-    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure), sharing the 1000-line budget.
+    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure), sharing the 1000-line budget and yielding it to refusals and cleanup.
     pub dropped_keys: Vec<DroppedKeys>,
-    /// Dropped-key records past the shared 1000 listed lines, counted and not listed.
+    /// Dropped-key records past the shared 1000 listed lines, or displaced by refusals and cleanup, counted and not listed.
     pub dropped_keys_omitted: u64,
 }
 
@@ -57,6 +57,7 @@ impl ImportReport {
     }
 
     pub(super) fn refuse(&mut self, failure: ImportFailure) {
+        self.displace_dropped_keys();
         if self.has_room() {
             self.failures.push(failure);
         } else {
@@ -65,6 +66,7 @@ impl ImportReport {
     }
 
     pub(super) fn leave_for_gc(&mut self, cleanup: String) {
+        self.displace_dropped_keys();
         if self.has_room() {
             self.cleanup_failures.push(cleanup);
         } else {
@@ -76,6 +78,15 @@ impl ImportReport {
         if self.has_room() {
             self.dropped_keys.push(dropped);
         } else {
+            self.dropped_keys_omitted = self.dropped_keys_omitted.saturating_add(1);
+        }
+    }
+
+    fn displace_dropped_keys(&mut self) {
+        if self.has_room() {
+            return;
+        }
+        if self.dropped_keys.pop().is_some() {
             self.dropped_keys_omitted = self.dropped_keys_omitted.saturating_add(1);
         }
     }
@@ -167,5 +178,27 @@ mod tests {
         assert_eq!(report.failures_omitted, 0);
         assert_eq!(report.cleanup_failures_omitted, 0);
         assert_eq!(report.dropped_keys_omitted, 200);
+    }
+
+    #[test]
+    fn refusals_after_a_flood_of_dropped_keys_are_all_named() {
+        let mut report = ImportReport::default();
+        for index in 0..1500 {
+            report.drop_keys(DroppedKeys {
+                path: PathBuf::from(format!("batch/{index}.json")),
+                dropped: 1,
+                redacted: 0,
+            });
+        }
+        for index in 0..5 {
+            report.refuse(ImportFailure {
+                path: PathBuf::from(format!("late/{index}.png")),
+                reason: format!("refusal {index}"),
+            });
+        }
+        assert_eq!(report.failures.len(), 5);
+        assert_eq!(report.failures_omitted, 0);
+        assert_eq!(report.dropped_keys.len(), MAX_LISTED - 5);
+        assert_eq!(report.dropped_keys_omitted, 505);
     }
 }

@@ -202,12 +202,17 @@ impl Printable for ImportReport {
                 dropped.redacted
             )?;
         }
-        let omitted = self
-            .failures_omitted
-            .saturating_add(self.cleanup_failures_omitted)
-            .saturating_add(self.dropped_keys_omitted);
-        if omitted > 0 {
-            writeln!(sink, "omitted\t{omitted} more not listed")?;
+        let omitted = [
+            self.failures_omitted,
+            self.cleanup_failures_omitted,
+            self.dropped_keys_omitted,
+        ];
+        if omitted.iter().any(|count| *count > 0) {
+            let [refused, cleanup, dropped] = omitted;
+            writeln!(
+                sink,
+                "omitted\trefused {refused}, cleanup {cleanup}, dropped keys {dropped} not listed"
+            )?;
         }
         Ok(())
     }
@@ -291,7 +296,7 @@ mod tests {
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
-            "0 collections, added 0 images (0 linked to their job), skipped 0\nomitted\t6 more not listed\n"
+            "0 collections, added 0 images (0 linked to their job), skipped 0\nomitted\trefused 3, cleanup 2, dropped keys 1 not listed\n"
         );
     }
 
