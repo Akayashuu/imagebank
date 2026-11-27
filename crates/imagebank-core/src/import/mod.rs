@@ -1,7 +1,7 @@
 mod discover;
 mod linker;
 mod report;
-mod secrets;
+pub(crate) mod secrets;
 
 use std::collections::{HashMap, HashSet};
 use std::mem;
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Manifest};
 pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
-use self::secrets::Findings;
+use self::secrets::Redaction;
 use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
@@ -195,7 +195,7 @@ impl Bank {
                 reason,
             });
         }
-        let mut findings = Findings::default();
+        let mut findings = Redaction::default();
         let metadata = manifest.metadata(&mut findings);
         let purpose = manifest.purpose(&mut findings);
         record_findings(report, manifest_path.to_path_buf(), &findings);
@@ -238,7 +238,7 @@ impl Bank {
             });
             return Ok(());
         }
-        let mut findings = Findings::default();
+        let mut findings = Redaction::default();
         let linked = intake.manifest.map_or(Ok(None), |manifest| {
             manifest.generation(&relative_path, &intake.options.generator, &mut findings)
         });
@@ -259,6 +259,13 @@ impl Bank {
             generation,
             annotation: AnnotationChange::default(),
         };
+        if let Err(refused) = entry.scrubbed().0.check_text_limits() {
+            report.failures.push(ImportFailure {
+                path,
+                reason: refused.to_string(),
+            });
+            return Ok(());
+        }
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
             match Self::check_image_file(&path) {
@@ -361,7 +368,7 @@ fn relative_to(path: &Path, base: &Path) -> PathBuf {
     )
 }
 
-fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Findings) {
+fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Redaction) {
     if findings.dropped > 0 || findings.redacted > 0 {
         report.drop_keys(DroppedKeys {
             path,

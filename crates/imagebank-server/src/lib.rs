@@ -12,14 +12,17 @@
 //!
 //! # async fn start() -> Result<(), Box<dyn std::error::Error>> {
 //! let bank = Bank::open("/tmp/bank")?;
-//! let listener = imagebank_server::bind(std::path::Path::new("/tmp/bank/imagebank.sock")).await?;
-//! imagebank_server::serve(listener, bank, std::future::pending()).await?;
+//! let socket = std::path::Path::new("/tmp/bank/imagebank.sock");
+//! let listener = imagebank_server::bind(socket).await?;
+//! let health = imagebank_server::bind_health(&imagebank_server::health_path(socket)).await?;
+//! imagebank_server::serve(listener, health, bank, std::future::pending()).await?;
 //! # Ok(())
 //! # }
 //! ```
 
 mod error;
 mod guard;
+mod progress;
 mod range;
 mod routes;
 mod search;
@@ -34,8 +37,9 @@ use std::sync::Arc;
 use imagebank_core::Bank;
 use thiserror::Error;
 
+use routes::health_router;
 pub use routes::{MAX_BODY_BYTES, router};
-pub use socket::{SocketListener, bind, make_private};
+pub use socket::{SocketListener, bind, bind_health, health_path, make_private};
 
 /// Why the server could not start.
 #[derive(Debug, Error)]
@@ -97,8 +101,16 @@ pub enum ServeError {
 /// Returns the I/O error that stopped the accept loop.
 pub async fn serve(
     listener: SocketListener,
+    health: SocketListener,
     bank: Bank,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> io::Result<()> {
-    transport::run(listener, router(Arc::new(bank)), shutdown).await
+    transport::run(
+        listener,
+        health,
+        router(Arc::new(bank)),
+        health_router(),
+        shutdown,
+    )
+    .await
 }

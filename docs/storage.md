@@ -133,9 +133,10 @@ the call fails with a `busy` error the caller may retry.
 
 The server runs at most 4 uploads at once; further uploads wait up to 10
 seconds for a slot and then answer 503 `busy`. On SIGTERM the server stops
-accepting and drains open requests, each bounded by the 60-second request
-timeout; blocking work still running after that is abandoned 15 seconds
-later, so a parked lock wait cannot keep the process alive.
+accepting and drains open requests, each bounded by its request limits (an add
+by its own phases, see [http-api](http-api.md)); blocking work still running
+after that is abandoned 15 seconds later, so a parked lock wait cannot keep the
+process alive.
 
 ## Backup
 

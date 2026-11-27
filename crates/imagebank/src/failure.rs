@@ -11,6 +11,8 @@ pub(crate) enum Failure {
     Bank(#[from] BankError),
     #[error("--options must be a JSON object")]
     Options(#[source] serde_json::Error),
+    #[error("cannot read the --options-file")]
+    OptionsFile(#[source] io::Error),
     #[error("no data directory: pass --data or set IMAGEBANK_DATA")]
     NoDataDirectory,
     #[error("cannot open the bank")]
@@ -39,6 +41,7 @@ impl Failure {
             }
             Self::Bank(_)
             | Self::Options(_)
+            | Self::OptionsFile(_)
             | Self::NoDataDirectory
             | Self::Open(_)
             | Self::Listen(_)

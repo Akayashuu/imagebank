@@ -1,7 +1,9 @@
 //! The API through its router, request by request.
 
 mod images;
+mod search_limits;
 mod support;
+mod text_limits;
 
 use support::*;
 

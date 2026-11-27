@@ -10,8 +10,8 @@ use axum::extract::multipart::MultipartRejection;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
-    X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_RANGES, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, TRANSFER_ENCODING, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -34,6 +34,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
+use crate::progress::{Activity, BodyBudget, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
@@ -45,6 +46,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const ENTRIES_PATH: &str = "/v1/entries";
 const MAX_WRITES: usize = 4;
 const WRITE_ADMISSION_WAIT: Duration = Duration::from_secs(10);
+const MAX_IMAGE_STREAMS: usize = 128;
 const STREAM_CHUNK: usize = 64 * 1024;
 const ACTOR_HEADER: &str = "x-imagebank-actor";
 const DEFAULT_ACTOR: &str = "api";
@@ -57,7 +59,14 @@ type Shared = State<Arc<Bank>>;
 struct AppState {
     bank: Arc<Bank>,
     writes: Arc<Semaphore>,
-    timeout: Duration,
+    streams: Arc<Semaphore>,
+    bodies: BodyBudget,
+}
+
+#[derive(Clone)]
+struct Limits {
+    limit: Duration,
+    bodies: BodyBudget,
 }
 
 impl FromRef<AppState> for Arc<Bank> {
@@ -68,14 +77,16 @@ impl FromRef<AppState> for Arc<Bank> {
 
 /// The whole API, over a shared bank, answering only to the `localhost` name.
 pub fn router(bank: Arc<Bank>) -> Router {
-    with_timeout(bank, REQUEST_TIMEOUT)
+    router_with_timeout(bank, REQUEST_TIMEOUT)
 }
 
-fn with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
+pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
+    let bodies = BodyBudget::new();
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
-        timeout,
+        streams: Arc::new(Semaphore::new(MAX_IMAGE_STREAMS)),
+        bodies: bodies.clone(),
     };
     Router::new()
         .route("/v1/health", get(health))
@@ -87,7 +98,13 @@ fn with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
         .route("/v1/entries/{id}/history", get(history))
         .route("/v1/images/{hash}", get(image))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(middleware::from_fn_with_state(timeout, deadline))
+        .layer(middleware::from_fn_with_state(
+            Limits {
+                limit: timeout,
+                bodies,
+            },
+            deadline,
+        ))
         .layer(TraceLayer::new_for_http())
         .layer(middleware::from_fn_with_state(
             Arc::new(Guard::localhost()),
@@ -102,6 +119,44 @@ fn with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
             HeaderValue::from_static("same-origin"),
         ))
         .with_state(state)
+}
+
+pub(crate) fn health_router() -> Router {
+    let guard = Arc::new(Guard::localhost());
+    Router::new()
+        .route(
+            "/v1/health",
+            get(health)
+                .layer(middleware::from_fn_with_state(guard, enforce))
+                .layer(middleware::from_fn(refuse_body)),
+        )
+        .method_not_allowed_fallback(refuse_reserved)
+        .fallback(refuse_reserved)
+}
+
+async fn refuse_body(request: Request, next: Next) -> Response {
+    if declares_body(request.headers()) {
+        return refusal(StatusCode::BAD_REQUEST);
+    }
+    next.run(request).await
+}
+
+async fn refuse_reserved(method: Method, headers: HeaderMap) -> Response {
+    if declares_body(&headers) {
+        return refusal(StatusCode::BAD_REQUEST);
+    }
+    if method != Method::GET {
+        return refusal(StatusCode::METHOD_NOT_ALLOWED);
+    }
+    refusal(StatusCode::NOT_FOUND)
+}
+
+fn refusal(status: StatusCode) -> Response {
+    ([(CONNECTION, "close")], status).into_response()
+}
+
+fn declares_body(headers: &HeaderMap) -> bool {
+    headers.contains_key(TRANSFER_ENCODING) || headers.get(CONTENT_LENGTH).is_some_and(|length| length != "0")
 }
 
 async fn blocking<T>(
@@ -192,11 +247,15 @@ async fn search(
     Ok(Json(blocking(bank, move |bank| bank.search(&query)).await?))
 }
 
-async fn deadline(State(limit): State<Duration>, request: Request, next: Next) -> Response {
-    if is_add(&request) {
+async fn deadline(State(limits): State<Limits>, request: Request, next: Next) -> Response {
+    let _working = request.extensions().get::<Activity>().map(Activity::work);
+    let activity = request.extensions().get::<Activity>().cloned();
+    let exempt = is_add(&request);
+    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone(), activity));
+    if exempt {
         return next.run(request).await;
     }
-    match timeout(limit, next.run(request)).await {
+    match timeout(limits.limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
@@ -220,18 +279,20 @@ async fn add(
 ) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
+    let upload = read_upload(multipart).await?;
+    let held = state
+        .bodies
+        .charge(upload.bytes.len())
+        .map_err(|_over_budget| ApiError::Saturated)?;
     let permit = admit(&state.writes).await?;
-    let Ok(upload) = timeout(state.timeout, read_upload(multipart)).await else {
-        return Ok(StatusCode::REQUEST_TIMEOUT.into_response());
-    };
-    let upload = upload?;
     let bank = state.bank;
-    let entry = task::spawn_blocking(move || {
+    let added = task::spawn_blocking(move || {
         let _permit = permit;
-        bank.add(upload.bytes, &upload.entry, &actor)
+        let _held = held;
+        bank.add_reporting(upload.bytes, &upload.entry, &actor)
     })
     .await??;
-    Ok((StatusCode::CREATED, Json(entry)).into_response())
+    Ok((StatusCode::CREATED, Json(added)).into_response())
 }
 
 async fn entry(
@@ -279,18 +340,27 @@ fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
         .any(|candidate| candidate == etag || candidate == "*")
 }
 
-fn file_chunks<R: AsyncRead + Unpin>(reader: R) -> impl Stream<Item = io::Result<Bytes>> {
-    stream::unfold(reader, |mut reader| async move {
+fn file_chunks<R: AsyncRead + Unpin>(
+    reader: R,
+    permit: OwnedSemaphorePermit,
+) -> impl Stream<Item = io::Result<Bytes>> {
+    stream::unfold((reader, permit), |(mut reader, permit)| async move {
         let mut chunk = vec![0; STREAM_CHUNK];
         match reader.read(&mut chunk).await {
             Ok(0) => None,
             Ok(read) => {
                 chunk.truncate(read);
-                Some((Ok(Bytes::from(chunk)), reader))
+                Some((Ok(Bytes::from(chunk)), (reader, permit)))
             }
-            Err(error) => Some((Err(error), reader)),
+            Err(error) => Some((Err(error), (reader, permit))),
         }
     })
+}
+
+fn stream_slot(streams: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
+    Arc::clone(streams)
+        .try_acquire_owned()
+        .map_err(|_no_slot_left| ApiError::Saturated)
 }
 
 fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
@@ -305,13 +375,13 @@ fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
 }
 
 async fn image(
-    State(bank): Shared,
+    State(state): State<AppState>,
     headers: HeaderMap,
     hash: Result<Path<String>, PathRejection>,
 ) -> Result<Response, ApiError> {
     let hash: ImageHash = parsed_path(&hash?.0)?;
     let etag = etag_of(&hash);
-    let (format, path) = blocking(bank, move |bank| bank.image_file(&hash)).await?;
+    let (format, path) = blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&hash)).await?;
     if not_modified(&headers, &etag) {
         return Ok((
             StatusCode::NOT_MODIFIED,
@@ -322,21 +392,25 @@ async fn image(
     let mut file = File::open(&path).await.map_err(unreadable(&path))?;
     let length = file.metadata().await.map_err(unreadable(&path))?.len();
     match delivery(&headers, length) {
-        Delivery::Whole => Ok(image_response(
-            format,
-            etag,
-            ImageBody {
-                status: StatusCode::OK,
-                length,
-                content_range: None,
-            },
-            file_chunks(file),
-        )),
+        Delivery::Whole => {
+            let permit = stream_slot(&state.streams)?;
+            Ok(image_response(
+                format,
+                etag,
+                ImageBody {
+                    status: StatusCode::OK,
+                    length,
+                    content_range: None,
+                },
+                file_chunks(file, permit),
+            ))
+        }
         Delivery::Part { start, end } => {
             file.seek(SeekFrom::Start(start))
                 .await
                 .map_err(unreadable(&path))?;
             let part_length = end.saturating_sub(start).saturating_add(1);
+            let permit = stream_slot(&state.streams)?;
             Ok(image_response(
                 format,
                 etag,
@@ -345,7 +419,7 @@ async fn image(
                     length: part_length,
                     content_range: Some(format!("bytes {start}-{end}/{length}")),
                 },
-                file_chunks(file.take(part_length)),
+                file_chunks(file.take(part_length), permit),
             ))
         }
         Delivery::Unsatisfiable => Ok((

@@ -160,7 +160,7 @@ fn call_json(
             let resolved = roots.admit(&args.path)?;
             let bytes = Bank::read_image_file(&resolved)?;
             let entry = new_entry(args, &roots.relative(&resolved))?;
-            Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
+            Ok(vec![text(&bank.add_reporting(&bytes, &entry, actor)?)])
         }
         "bank_annotate" => {
             let args: AnnotateArgs = parse(arguments)?;

@@ -14,8 +14,4 @@ require() {
 require cargo-deny cargo-deny
 require cargo-machete cargo-machete
 
-capped() { systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 -q "$@"; }
-
-./check.sh
-capped cargo deny --locked check
-capped cargo machete
+./check.sh all

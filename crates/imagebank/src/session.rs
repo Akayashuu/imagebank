@@ -1,3 +1,4 @@
+use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -91,7 +92,8 @@ impl<Sink: Write> Session<Sink> {
             generation: generation(args.generation)?,
             annotation: annotation_change(args.annotation),
         };
-        self.output.show(&self.bank.add(&bytes, &entry, &self.actor)?)
+        self.output
+            .show(&self.bank.add_reporting(&bytes, &entry, &self.actor)?)
     }
 }
 
@@ -99,9 +101,10 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
     let Some(generator) = args.generator else {
         return Ok(None);
     };
-    let options = match args.options {
-        Some(text) => json_object(&text)?,
-        None => Map::new(),
+    let options = match (args.options, args.options_file) {
+        (Some(text), _) => json_object(&text)?,
+        (None, Some(source)) => json_object(&read_options(&source)?)?,
+        (None, None) => Map::new(),
     };
     Ok(Some(Generation {
         model: args.model,
@@ -112,6 +115,14 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
         options,
         ..Generation::by(generator)
     }))
+}
+
+fn read_options(source: &Path) -> Result<String, Failure> {
+    if source == Path::new("-") {
+        io::read_to_string(io::stdin().lock()).map_err(Failure::OptionsFile)
+    } else {
+        fs::read_to_string(source).map_err(Failure::OptionsFile)
+    }
 }
 
 fn json_object(text: &str) -> Result<Map<String, Value>, Failure> {
