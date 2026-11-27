@@ -156,7 +156,7 @@ fn call_json(
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let bytes = Bank::read_image_file(&roots.admit(&args.path)?)?;
+            let bytes = roots.admit(&args.path)?.read_image()?;
             let entry = new_entry(args)?;
             Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
         }
@@ -185,7 +185,7 @@ fn call_json(
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            let directory = roots.admit(&args.path)?;
+            let directory = roots.admit(&args.path)?.resolved();
             Ok(vec![text(&bank.import(&directory, &options, actor)?)])
         }
         _unknown => Err(ToolError::Unknown {

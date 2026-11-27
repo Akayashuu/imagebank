@@ -3,11 +3,12 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, open, openat, statat};
 
 use crate::error::{BankError, FileAction, InvalidInput, Refusal};
+use crate::image::MAX_IMAGE_BYTES;
 use crate::private_file::{errno_error, refused};
 
 const FOLDER_FLAGS: OFlags = OFlags::DIRECTORY
@@ -29,40 +30,86 @@ pub(crate) fn read_regular_file(path: &Path, limit: u64) -> Result<Vec<u8>, Bank
 }
 
 pub(crate) fn read_regular_file_within(base: &Path, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
-    let file = open_within(base, path)?;
-    read_capped(file, path, limit)
-}
-
-fn open_within(base: &Path, path: &Path) -> Result<File, BankError> {
     let Ok(relative) = path.strip_prefix(base) else {
         return Err(outside_root(path));
     };
-    let names = relative
-        .components()
-        .map(|component| match component {
-            Component::Normal(name) => Ok(name),
-            Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
-                Err(outside_root(path))
-            }
+    HeldRoot::open(base)?.read(relative, limit)
+}
+
+/// A folder opened once and kept open, so later reads walk from the same folder.
+#[derive(Debug)]
+pub struct HeldRoot {
+    descriptor: OwnedFd,
+    path: PathBuf,
+}
+
+impl HeldRoot {
+    /// Opens the folder and keeps its descriptor.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError`] when the folder cannot be opened as a directory.
+    pub fn open(root: &Path) -> Result<Self, BankError> {
+        let descriptor = open(
+            root,
+            OFlags::DIRECTORY.union(OFlags::RDONLY).union(OFlags::CLOEXEC),
+            Mode::empty(),
+        )
+        .map_err(|errno| errno_error(root, errno))?;
+        Ok(Self {
+            descriptor,
+            path: root.to_owned(),
         })
-        .collect::<Result<Vec<&OsStr>, BankError>>()?;
-    let Some((file_name, folders)) = names.split_last() else {
-        return Err(not_regular(path));
-    };
-    let mut directory = open(
-        base,
-        OFlags::DIRECTORY.union(OFlags::RDONLY).union(OFlags::CLOEXEC),
-        Mode::empty(),
-    )
-    .map_err(|errno| errno_error(base, errno))?;
-    for folder in folders {
-        refuse_link(&directory, folder, path)?;
-        directory = openat(&directory, *folder, FOLDER_FLAGS, Mode::empty())
-            .map_err(|errno| errno_error(path, errno))?;
     }
-    let file = openat(&directory, *file_name, FILE_FLAGS, Mode::empty())
-        .map_err(|errno| errno_error(path, errno))?;
-    Ok(File::from(file))
+
+    /// The folder as it was opened.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Reads an image under this folder without following links on the way.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Refused`] when a component is a link, and other [`BankError`]
+    /// variants when the file cannot be read or is over the image limit.
+    pub fn read_image(&self, relative: &Path) -> Result<Vec<u8>, BankError> {
+        self.read(relative, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
+    }
+
+    fn read(&self, relative: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
+        let path = self.path.join(relative);
+        let file = self.open_file(relative, &path)?;
+        read_capped(file, &path, limit)
+    }
+
+    fn open_file(&self, relative: &Path, path: &Path) -> Result<File, BankError> {
+        let names = relative
+            .components()
+            .map(|component| match component {
+                Component::Normal(name) => Ok(name),
+                Component::Prefix(_) | Component::RootDir | Component::CurDir | Component::ParentDir => {
+                    Err(outside_root(path))
+                }
+            })
+            .collect::<Result<Vec<&OsStr>, BankError>>()?;
+        let Some((file_name, folders)) = names.split_last() else {
+            return Err(not_regular(path));
+        };
+        let mut current: Option<OwnedFd> = None;
+        for folder in folders {
+            let parent = current.as_ref().unwrap_or(&self.descriptor);
+            refuse_link(parent, folder, path)?;
+            let next = openat(parent, *folder, FOLDER_FLAGS, Mode::empty())
+                .map_err(|errno| errno_error(path, errno))?;
+            current = Some(next);
+        }
+        let parent = current.as_ref().unwrap_or(&self.descriptor);
+        refuse_link(parent, file_name, path)?;
+        let file = openat(parent, *file_name, FILE_FLAGS, Mode::empty())
+            .map_err(|errno| errno_error(path, errno))?;
+        Ok(File::from(file))
+    }
 }
 
 fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError> {
