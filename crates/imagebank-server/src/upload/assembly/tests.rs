@@ -71,7 +71,7 @@ fn a_part_without_a_declared_length_is_still_joined_whole() {
 }
 
 #[test]
-fn a_reservation_the_allocator_refuses_falls_back_to_joining_at_the_end() {
+fn a_declared_length_the_part_never_approaches_is_joined_at_the_end() {
     let mut expected = Vec::new();
     let mut assembly = PartAssembly::new(Some(usize::MAX));
     for index in 0..CHUNK_COUNT {
@@ -79,7 +79,39 @@ fn a_reservation_the_allocator_refuses_falls_back_to_joining_at_the_end() {
         expected.extend_from_slice(&chunk);
         assembly.push(chunk);
     }
+    assert_eq!(assembly.reserved(), 0, "a length beyond reach is reserved anyway");
     assert_eq!(assembly.finish(), Bytes::from(expected));
+}
+
+#[test]
+fn a_chunked_part_is_copied_once_into_one_buffer_of_the_declared_length() {
+    let mut assembly = PartAssembly::new(Some(DECLARED_BODY));
+    let mut buffers = Vec::new();
+    for index in 0..CHUNK_COUNT {
+        assembly.push(numbered_chunk(index));
+        if let Some(address) = assembly.buffer_address()
+            && buffers.last() != Some(&address)
+        {
+            buffers.push(address);
+            assert_eq!(
+                assembly.reserved(),
+                DECLARED_BODY,
+                "the buffer is not the declared length"
+            );
+        }
+    }
+    assert_eq!(
+        buffers.len(),
+        1,
+        "the part was moved across {} buffers",
+        buffers.len()
+    );
+    let part = assembly.finish();
+    let finish_copies = usize::from(Some(&part.as_ptr()) != buffers.last());
+    assert_eq!(
+        finish_copies, 0,
+        "finishing copied the part {finish_copies} more time(s)"
+    );
 }
 
 #[test]

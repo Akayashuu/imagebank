@@ -79,6 +79,13 @@ impl PartAssembly {
         }
     }
 
+    fn buffer_address(&self) -> Option<*const u8> {
+        match &self.received {
+            Received::Joined(joined) => Some(joined.as_ptr()),
+            Received::Nothing | Received::Pieces { .. } => None,
+        }
+    }
+
     fn reserved(&self) -> usize {
         match &self.received {
             Received::Joined(joined) => joined.capacity(),
