@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use imagebank_core::{Actor, Bank, ImportOptions, ImportReport, SearchQuery, Slug};
+use imagebank_core::{Actor, Bank, ImportFailure, ImportOptions, ImportReport, SearchQuery, Slug};
 
 #[path = "support/png.rs"]
 mod png;
@@ -77,7 +77,7 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
         .collect();
     let mut named: Vec<String> = refusals
         .iter()
-        .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
+        .filter(|failure| is_named_image(failure))
         .map(|failure| failure.path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     named.sort();
@@ -102,7 +102,7 @@ fn a_refused_job_names_at_most_one_hundred_images_and_then_one_summary_line_with
     let listed = report
         .failures
         .iter()
-        .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
+        .filter(|failure| is_named_image(failure))
         .count();
     assert_eq!(listed, 100, "{:?}", report.failures.len());
     let summaries: Vec<_> = report
@@ -154,4 +154,66 @@ fn a_job_whose_canonical_options_are_one_byte_over_the_cap_is_refused() {
         "{:?}",
         report.failures
     );
+}
+
+#[cfg(test)]
+fn refused_batches(batches: usize, images: usize) -> Fixture {
+    let fixture = fixture();
+    let notes = "n".repeat(64 * 1024 + 1);
+    let manifest = format!(
+        r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#
+    );
+    for batch_index in 0..batches {
+        let batch = fixture.import.join(format!("batch_{batch_index:04}"));
+        let images_dir = batch.join("images");
+        fs::create_dir_all(&images_dir).unwrap();
+        for index in 0..images {
+            let salt = u8::try_from(index % 256).unwrap();
+            fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
+        }
+        fs::write(batch.join("manifest.json"), &manifest).unwrap();
+    }
+    fixture
+}
+
+#[test]
+fn two_hundred_refused_jobs_name_at_most_a_hundred_lines_per_import_and_count_the_rest() {
+    let fixture = refused_batches(200, 100);
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0);
+    let named_images = report
+        .failures
+        .iter()
+        .filter(|failure| is_named_image(failure))
+        .count();
+    assert_eq!(named_images, 100, "{:?}", report.failures.len());
+    let named_jobs = report
+        .failures
+        .iter()
+        .filter(|failure| {
+            failure.path.ends_with("manifest.json") && failure.reason.starts_with("the job at ")
+        })
+        .count();
+    assert_eq!(named_jobs, 100, "{:?}", report.failures.len());
+    let summaries: Vec<&str> = report
+        .failures
+        .iter()
+        .map(|failure| failure.reason.as_str())
+        .filter(|reason| reason.starts_with(char::is_numeric))
+        .collect();
+    assert!(
+        summaries
+            .iter()
+            .any(|reason| reason.starts_with("19900 more images")),
+        "{summaries:?}"
+    );
+    assert!(
+        summaries.iter().any(|reason| reason.starts_with("100 more job")),
+        "{summaries:?}"
+    );
+    assert_eq!(report.failures.len(), 202, "{:?}", report.failures.len());
+}
+
+fn is_named_image(failure: &ImportFailure) -> bool {
+    failure.path.to_string_lossy().contains("photo_") && !failure.reason.starts_with(char::is_numeric)
 }

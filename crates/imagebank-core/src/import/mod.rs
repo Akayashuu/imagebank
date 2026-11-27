@@ -145,13 +145,15 @@ impl Bank {
             failures: discovery.failures,
             ..ImportReport::default()
         };
+        let mut refusals = Refusals::default();
         for batch in discovery.batches {
             let added_before = report.added;
-            self.import_batch(&batch, options, actor, &base, &mut report)?;
+            self.import_batch(&batch, options, actor, &base, &mut refusals, &mut report)?;
             if report.added > added_before {
                 report.collections = report.collections.saturating_add(1);
             }
         }
+        refusals.summarize(&mut report);
         for failure in &mut report.failures {
             failure.path = relative_to(&failure.path, &base);
         }
@@ -167,6 +169,7 @@ impl Bank {
         options: &ImportOptions,
         actor: &Actor,
         base: &Path,
+        refusals: &mut Refusals,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let manifest_path = batch.directory.join(MANIFEST_FILE);
@@ -185,7 +188,7 @@ impl Bank {
         };
         let mut taken = Names::new(self.catalog.entry_names(&options.project, &batch.collection)?);
         if let Some(manifest) = &manifest {
-            self.describe_batch(batch, options, &manifest_path, manifest, report)?;
+            self.describe_batch(batch, options, &manifest_path, manifest, refusals, report)?;
         }
         let intake = Intake {
             options,
@@ -194,22 +197,12 @@ impl Bank {
             base,
         };
         let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
-        let mut refusals = Refusals::default();
         for (path, named) in image_names(&batch.directory) {
-            Self::import_image(
-                &intake,
-                &mut taken,
-                path,
-                named,
-                &mut chunk,
-                &mut refusals,
-                report,
-            );
+            Self::import_image(&intake, &mut taken, path, named, &mut chunk, refusals, report);
             if chunk_is_full(&chunk) {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
-        refusals.summarize(report, &manifest_path);
         self.flush_chunk(&mut chunk, actor, report)
     }
 
@@ -219,18 +212,12 @@ impl Bank {
         options: &ImportOptions,
         manifest_path: &Path,
         manifest: &Manifest,
+        refusals: &mut Refusals,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        report.failures.extend(
-            manifest
-                .unlinkable()
-                .into_iter()
-                .chain(manifest.refused_jobs())
-                .map(|reason| ImportFailure {
-                    path: manifest_path.to_path_buf(),
-                    reason,
-                }),
-        );
+        for reason in manifest.unlinkable().into_iter().chain(manifest.refused_jobs()) {
+            refusals.record_job(report, manifest_path.to_path_buf(), reason);
+        }
         let mut findings = Findings::default();
         let metadata = manifest.metadata(&mut findings);
         let purpose = manifest.purpose(&mut findings);
@@ -284,7 +271,7 @@ impl Bank {
             Ok(Linking::Linked(generation)) => Some(generation),
             Ok(Linking::Unlinked) => None,
             Ok(Linking::Refused(reason)) => {
-                refusals.record(report, path, reason);
+                refusals.record_image(report, path, reason);
                 return;
             }
             Err(error) => {
