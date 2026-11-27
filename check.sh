@@ -7,6 +7,10 @@ capped() { systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0 -q "$@"
 cargo fmt --all --check
 capped cargo clippy --locked --workspace --all-targets -- -D warnings
 capped cargo test --locked --workspace
+secrets_scale_budgets() {
+    capped cargo test --locked --release -p imagebank-core --lib secrets::keyed_scale_tests -- --include-ignored
+}
+secrets_scale_budgets
 RUSTDOCFLAGS="-D warnings" capped cargo doc --locked --workspace --no-deps
 
 status=0
