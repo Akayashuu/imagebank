@@ -392,9 +392,18 @@ The three lists (`failures`, `cleanup_failures`, `dropped_keys`) share one
 budget of 1000 named lines in total, whatever the kind. Past that, the extra
 entries are not listed but counted exactly in `failures_omitted`,
 `cleanup_failures_omitted` and `dropped_keys_omitted`, so a large import
-returns a bounded answer. The CLI prints the named lines, then one
-`omitted` line reading `N more not listed`, where N is the sum of the three
-counts.
+returns a bounded answer.
+
+Refusals and cleanup come first. When the budget is full, a new refusal or
+cleanup message takes the place of the last listed dropped-key record, which
+moves to `dropped_keys_omitted`. A dropped-key record never displaces anything:
+past the budget it is only counted. So a batch with many dropped keys still
+names its refusals, up to the 1000 lines.
+
+The CLI prints the named lines, then, when any count is above zero, one tab
+separated `omitted` line with a count per kind:
+`omitted`, then `refused R, cleanup C, dropped keys D not listed`, where R, C
+and D are the three counts.
 
 Paths in the report are relative to the imported folder. A client reply follows
 the rule in [mcp.md](mcp.md#paths-in-replies). The full path goes only to the
