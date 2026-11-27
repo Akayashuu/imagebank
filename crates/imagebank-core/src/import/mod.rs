@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Manifest};
 use self::secrets::Findings;
-use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
@@ -173,7 +172,7 @@ impl Bank {
             Err(error) => {
                 report.failures.push(ImportFailure {
                     path: manifest_path,
-                    reason: Report(&error).to_string(),
+                    reason: error.to_string(),
                 });
                 return Ok(());
             }
@@ -378,7 +377,7 @@ impl Chunk {
 fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     ImportFailure {
         path,
-        reason: Report(error).to_string(),
+        reason: error.to_string(),
     }
 }
 

@@ -2,7 +2,7 @@ use std::io::{self, StdoutLock, Write};
 
 use imagebank_core::{
     Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow, ProjectSummary,
-    Report, SearchPage, Slug,
+    SearchPage, Slug,
 };
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ pub(crate) fn report(failure: &Failure) -> io::Result<()> {
     writeln!(
         io::stderr().lock(),
         "imagebank: {}",
-        Visible(&Report(failure).to_string())
+        Visible(&failure.to_string())
     )
 }
 

@@ -160,3 +160,30 @@ fn a_malformed_cursor_is_named_without_echoing_it() {
     );
     assert!(!stderr.contains(&echoed));
 }
+
+#[test]
+fn malformed_options_are_named_without_the_json_parser_position() {
+    let data = TempDir::new().unwrap();
+    let file = data.path().join("frame.png");
+    fs::write(&file, png(1)).unwrap();
+    let refused = imagebank(
+        &data,
+        &[
+            "add",
+            file.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+            "--options",
+            "markervalue",
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(65));
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(stderr.contains("--options must be a JSON object"), "{stderr}");
+    assert!(!stderr.contains("at line"), "{stderr}");
+    assert!(!stderr.contains("markervalue"), "{stderr}");
+}
