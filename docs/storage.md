@@ -163,9 +163,6 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
 - Mid densities with the 2,000 threshold: 2,105 reject matches take 10 ms and
   8,000 take 12 ms, on both trees. The threshold was set on these counts only,
   and the crossover was not swept finely.
-- The earlier figure of 134 ms to 9.3 ms for 100 reject matches is not
-  reproduced: on a second fixture both trees took 3.5 to 4.5 ms, so that
-  figure depends on the fixture and is not stated here.
 - Core search can continue from a keyset cursor: `SearchQuery::after` takes the
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text
