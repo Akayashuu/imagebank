@@ -1,4 +1,5 @@
 use super::*;
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
 trait Linked {
@@ -237,4 +238,29 @@ fn a_linked_generation_carries_the_scrubbed_prompt() {
         .linked()
         .unwrap();
     assert_eq!(generation.prompt.as_deref(), Some("a fox [redacted] at dusk"));
+}
+
+fn scrub_calls_while(run: impl FnOnce()) -> usize {
+    secrets::SCRUB_CALLS.with(|count| count.set(0));
+    run();
+    secrets::SCRUB_CALLS.with(Cell::get)
+}
+
+#[test]
+fn listing_refused_jobs_reuses_the_scrubbed_job_of_each_position() {
+    let text = r#"{"jobs":[{"name":"fox","description":"a fox at dusk","output":"sources/fox.png"}]}"#;
+    let linked_alone = scrub_calls_while(|| {
+        manifest(text)
+            .generation("sources/fox.png", &pixellab(), &mut Redaction::default())
+            .unwrap();
+    });
+    let listed_then_linked = scrub_calls_while(|| {
+        let batch = manifest(text);
+        assert_eq!(batch.refused_jobs(), Vec::<String>::new());
+        batch
+            .generation("sources/fox.png", &pixellab(), &mut Redaction::default())
+            .unwrap();
+    });
+    assert_ne!(linked_alone, 0);
+    assert_eq!(listed_then_linked, linked_alone);
 }

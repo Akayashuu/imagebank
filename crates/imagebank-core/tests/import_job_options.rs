@@ -54,13 +54,35 @@ fn stored_count(bank: &Bank) -> usize {
 }
 
 #[cfg(test)]
+#[derive(Clone, Copy)]
+enum Pixels {
+    Distinct,
+    Shared,
+}
+
+#[cfg(test)]
+impl Pixels {
+    fn salt(self, index: usize) -> u8 {
+        match self {
+            Self::Distinct => u8::try_from(index % 256).unwrap(),
+            Self::Shared => 0,
+        }
+    }
+}
+
+#[cfg(test)]
 fn one_job_with_notes(notes_bytes: usize, images: usize) -> Fixture {
+    one_job_of(notes_bytes, images, Pixels::Distinct)
+}
+
+#[cfg(test)]
+fn one_job_of(notes_bytes: usize, images: usize, pixels: Pixels) -> Fixture {
     let fixture = fixture();
     let batch = fixture.import.join("batch");
     let images_dir = batch.join("images");
     fs::create_dir_all(&images_dir).unwrap();
     for index in 0..images {
-        let salt = u8::try_from(index % 256).unwrap();
+        let salt = pixels.salt(index);
         fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
     }
     fs::write(batch.join("manifest.json"), manifest_with_notes(notes_bytes)).unwrap();
@@ -137,11 +159,11 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
 
 #[test]
 fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
-    let fixture = one_job_with_notes(NOTES_AT_CAP - 4 * 1024, 200);
+    let fixture = one_job_of(NOTES_AT_CAP - 4 * 1024, 1000, Pixels::Shared);
     let started = Instant::now();
     let report = import(&fixture);
     let elapsed = started.elapsed();
-    assert_eq!(report.added, 200, "{:?}", report.failures);
+    assert_eq!(report.added, 1000, "{:?}", report.failures);
     assert!(elapsed < Duration::from_secs(60), "took {elapsed:?}");
 }
 

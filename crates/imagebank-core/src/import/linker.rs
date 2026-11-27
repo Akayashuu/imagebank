@@ -174,7 +174,7 @@ impl Manifest {
     pub(super) fn refused_jobs(&self) -> Vec<String> {
         (0..self.locations.jobs.len())
             .filter_map(|position| {
-                let job = self.scrub(position)?;
+                let job = self.scrubbed_job(position)?;
                 let JobOptions::TooLarge { bytes } = job.options else {
                     return None;
                 };
