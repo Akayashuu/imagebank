@@ -124,6 +124,52 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   0.08 s, and a page at offset 99,000 with limit 500 took 0.174 s before
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
+- A search chooses its join order per query. Before the page, a bounded count
+  of matching annotations runs (at most 2,001 rows, `SELECTIVE_MATCHES` in
+  `catalog/plan.rs`), through the `annotation_status` index that migration 0004
+  adds. At most 2,000 matches start from the annotations and sort the few rows
+  they yield. More matches read the entries newest first from the
+  `entry_created` index and look each annotation up by its key, so the page
+  needs no temporary sort. When the status is dense and another filter is
+  selective (its seed, generator, tag, collection or project matches at most
+  2,000 entries, counted the same bounded way), the search starts from that
+  filter's index instead, so a rare seed does not scan every entry. The count
+  that runs before each page always keeps the planner's free join order, so a
+  status page is not slowed by its count. Other filters keep the earlier join
+  order.
+- Measured on a 200,000-entry bank built by direct SQL inserts on the migrated
+  schema: every entry shares one image hash and has origin uploaded, 199,900
+  entries are keep annotations and 100 are reject annotations (1 in 2,000).
+  Project pets and collection cats hold 1,500 entries each, generator gen-3
+  holds 20,000 entries, and seed 999999 and seed 7 each sit on one keep entry.
+  The release CLI ran `search --limit 100` for each query, median of 5 runs.
+  The before tree is b03cf8e, the commit before the dense-status driver, and
+  the after tree is 605323e, the branch head at measurement. Output was
+  byte-identical between the two trees on every query.
+
+  | Query | Before (b03cf8e) | After (605323e) |
+  |---|---|---|
+  | Dense keep, seed 999999 | 76 ms | 2 ms |
+  | Dense keep, seed 7 | 73 ms | 2 ms |
+  | Project pets | 43 ms | 19 ms |
+  | Project pets and collection cats | 39 ms | 16 ms |
+  | Generator gen-3 | 16 ms | 14 ms |
+  | Keep, limit 100 | 36 ms | 25 ms |
+  | Reject, 100 matches | 4 ms | 4 ms |
+  | Reject, seed 999999 | 3 ms | 3 ms |
+
+  Against main (c661b49) on the same bank: project pets 66 to 22 ms, generator
+  gen-3 48 to 16 ms, collection cats 19 to 18 ms.
+- Mid densities with the 2,000 threshold: 2,105 reject matches take 10 ms and
+  8,000 take 12 ms, on both trees. The threshold was set on these counts only,
+  and the crossover was not swept finely.
+- Core search can continue from a keyset cursor: `SearchQuery::after` takes the
+  `SearchPage::next` of the previous page, and the page query then reads from
+  that position instead of skipping rows. On the 200,000-entry fixture, a text
+  page at offset 40,000 took 0.17 to 0.19 s and the same page from its cursor
+  took under 1 ms. The total is still a full count, which costs the same scan
+  on every page. The HTTP API, the MCP server and the CLI all pass that cursor
+  as `after`, so every door pages the same way.
 
 ## Concurrency
 
@@ -131,12 +177,47 @@ Every door opens its own connection per call. Any number of processes can
 read; writers queue on the SQLite lock for up to five seconds, after which
 the call fails with a `busy` error the caller may retry.
 
-The server runs at most 4 uploads at once; further uploads wait up to 10
-seconds for a slot and then answer 503 `busy`. On SIGTERM the server stops
-accepting and drains open requests, each bounded by its request limits (an add
-by its own phases, see [http-api](http-api.md)); blocking work still running
-after that is abandoned 15 seconds later, so a parked lock wait cannot keep the
-process alive.
+A walk with `after` is not a snapshot. Entries added during the walk sort ahead
+of the cursor, so they are not returned. An entry whose `created_at` sorts
+behind a cursor the walk has already passed is not returned either, which only
+happens when the system clock steps back, since every entry takes the current
+time when it is added. A walk never returns an entry twice, because the cursor
+compares `(created_at, id)` strictly.
+
+The server runs its blocking work, which is every catalog read and write, on at
+most 32 threads (`MAX_BLOCKING_THREADS` in `crates/imagebank/src/serve.rs`).
+This is separate from the cap of 256 connections served at once
+(`MAX_CONNECTIONS` in `crates/imagebank-server/src/transport.rs`). At most 4
+uploads run at once; further uploads wait up to 10 seconds for a slot and then
+answer 503 `busy`. A request that runs past the 60-second timeout answers 408,
+but the timeout cannot stop a blocking closure that is already running, so an
+abandoned slow call keeps its thread until it ends. On SIGTERM the server stops
+accepting and drains open requests, each bounded by its request limits (an add by its own phases,
+see [http-api](http-api.md)); blocking work
+still running 15 seconds later is abandoned, so a parked lock wait cannot keep
+the process alive.
+
+Pooled connections must never be used across a `fork`. A forked child inherits
+the parent's open file descriptors, but SQLite's unix VFS keeps its lock and
+WAL-index state per process, so a connection carried into the child would act on
+locks the child does not own. Closing any descriptor on a file drops the POSIX
+locks the process holds on that file, so a child that closes its copy can
+release the parent's locks. A child opens its own catalog after the fork and
+never reuses an idle connection from the pool the parent holds.
+
+Under 1,000 text searches at 256 concurrent clients on the 200,000-entry
+fixture, the default pool of 512 threads grew to 289 threads and a peak resident
+size of 656 to 678 MB, with p95 at 4.0 to 5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
+the same throughput (8.1 s wall against 8.9 to 10.4 s).
+
+A single add costs about 13 ms on the SSD that holds the bank, against 2.2 ms on
+tmpfs over the same 300 adds, so about 11 ms of each add is the durable write of
+its blob: the blob is synced before it is renamed into place, and its shard
+directory is synced after. The catalog row commits only after the blob is
+durable, so a crash never leaves a row pointing at a missing blob. Syncing the
+blob and its directory is what buys that order, and no cheaper order keeps it.
+An import amortises the directory syncs over each chunk of up to 256 images, and
+the file sync stays per image.
 
 ## Backup
 

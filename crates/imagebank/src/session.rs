@@ -3,8 +3,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, InvalidInput, NewEntry, Origin,
-    SearchQuery, source_label,
+    Actor, AnnotationChange, Bank, BankError, Cursor, Generation, ImportOptions, InvalidInput, NewEntry,
+    Origin, SearchQuery, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -30,7 +30,10 @@ impl<Sink: Write> Session<Sink> {
             Command::Projects => self.output.show(&self.bank.projects()?),
             Command::Collections { project } => self.output.show(&self.bank.collections(&project)?),
             Command::Add(args) => self.add(args),
-            Command::Search(args) => self.output.show(&self.bank.search(&search_query(args))?),
+            Command::Search(args) => {
+                let query = search_query(args)?;
+                self.output.show(&self.bank.search(&query)?)
+            }
             Command::Show { id } => self.output.show(&self.bank.get(id)?),
             Command::Annotate {
                 id,
@@ -144,8 +147,9 @@ fn annotation_change(args: AnnotationArgs) -> AnnotationChange {
     }
 }
 
-fn search_query(args: SearchArgs) -> SearchQuery {
-    SearchQuery {
+fn search_query(args: SearchArgs) -> Result<SearchQuery, BankError> {
+    let after = args.after.map(|text| text.parse::<Cursor>()).transpose()?;
+    Ok(SearchQuery {
         project: args.project,
         collection: args.collection,
         statuses: args.status,
@@ -156,7 +160,8 @@ fn search_query(args: SearchArgs) -> SearchQuery {
         text: args.text,
         limit: args.limit,
         offset: args.offset,
-    }
+        after,
+    })
 }
 
 fn file_name_of(path: &Path) -> String {

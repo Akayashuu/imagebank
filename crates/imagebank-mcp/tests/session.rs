@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::iter::repeat_n;
+use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -161,6 +162,45 @@ fn mistakes_are_answered_never_fatal() {
     let not_found = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
     assert_eq!(not_found, "entry 9 does not exist");
     assert_eq!(replies[5]["result"], json!({}));
+}
+
+#[test]
+fn a_project_name_is_not_echoed_in_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"project": "markervalue"}))],
+    );
+    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!text.contains("markervalue"), "{text}");
+}
+
+#[test]
+fn a_taken_name_is_not_echoed_in_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("markervalue.png");
+    fs::write(&first, png(1)).unwrap();
+    let again = directory.path().join("again");
+    fs::create_dir(&again).unwrap();
+    let second = again.join("markervalue.png");
+    fs::write(&second, png(2)).unwrap();
+    let add = |path: &Path| {
+        json!({
+            "path": path, "project": "enderbot", "collection": "pets",
+            "generation": {"generator": "pixellab", "prompt": "purple dice", "seed": 11}
+        })
+    };
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_add", &add(&first)),
+            call(2, "bank_add", &add(&second)),
+        ],
+    );
+    assert_eq!(replies[1]["result"]["isError"], true);
+    let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(!text.contains("markervalue"), "{text}");
 }
 
 #[test]
@@ -349,4 +389,104 @@ fn a_search_page_over_the_maximum_is_a_tool_error_not_a_clamp() {
     assert_eq!(over["result"]["isError"], true);
     let message = over["result"]["content"][0]["text"].as_str().unwrap();
     assert!(message.contains("1 to 500"), "{message}");
+}
+
+#[test]
+fn an_unknown_method_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let method = "m".repeat(10_240);
+    let replies = session(
+        &directory,
+        &[json!({"jsonrpc": "2.0", "id": 1, "method": &method})],
+    );
+    let message = replies[0]["error"]["message"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&method));
+}
+
+#[test]
+fn an_unknown_tool_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let name = "t".repeat(10_240);
+    let replies = session(&directory, &[call(1, &name, &json!({}))]);
+    let message = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&name));
+}
+
+#[test]
+fn an_unknown_argument_is_not_echoed() {
+    let directory = tempfile::tempdir().unwrap();
+    let key = "k".repeat(10_240);
+    let mut arguments = serde_json::Map::new();
+    arguments.insert(key.clone(), json!(1));
+    let replies = session(&directory, &[call(1, "bank_projects", &Value::Object(arguments))]);
+    let message = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.len() < 200, "{} bytes", message.len());
+    assert!(!message.contains(&key));
+}
+
+#[test]
+fn a_search_cursor_pages_and_a_malformed_one_is_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("casino_a.png"), png(1)).unwrap();
+    fs::write(directory.path().join("casino_b.png"), png(2)).unwrap();
+    session(
+        &directory,
+        &[
+            call(
+                1,
+                "bank_add",
+                &json!({"path": directory.path().join("casino_a.png"), "project": "enderbot", "collection": "pets"}),
+            ),
+            call(
+                2,
+                "bank_add",
+                &json!({"path": directory.path().join("casino_b.png"), "project": "enderbot", "collection": "pets"}),
+            ),
+        ],
+    );
+    let first = session(&directory, &[call(1, "bank_search", &json!({"limit": 1}))]);
+    let first_page = text_of(&first[0]);
+    let next = first_page["next"].as_str().unwrap().to_owned();
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_search", &json!({"limit": 1, "after": next})),
+            call(2, "bank_search", &json!({"after": "nonsense"})),
+            call(3, "bank_search", &json!({"after": "1.1"})),
+        ],
+    );
+    let [second, malformed, forged] = replies.as_slice() else {
+        panic!("three replies expected");
+    };
+    assert_ne!(
+        text_of(second)["entries"][0]["id"],
+        first_page["entries"][0]["id"]
+    );
+    assert_eq!(malformed["result"]["isError"], true);
+    let message = malformed["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("not a search cursor"), "{message}");
+    assert_ne!(forged["result"]["isError"], true);
+}
+
+#[test]
+fn serde_text_never_reaches_the_client() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = "markervalue";
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_search", &json!({marker: 1})),
+            call(2, "bank_search", &json!({"limit": marker})),
+            json!(marker),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": marker}),
+            json!({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": 5}}),
+        ],
+    );
+    for reply in &replies {
+        let text = reply.to_string();
+        assert!(!text.contains(marker), "{text}");
+        assert!(text.len() < 200, "{} bytes: {text}", text.len());
+    }
 }

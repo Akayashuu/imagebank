@@ -33,7 +33,8 @@ fn too_long(error: &BankError) -> Option<(&'static str, usize)> {
         | BankError::Busy(_)
         | BankError::Held { .. }
         | BankError::Io { .. }
-        | BankError::Database(_)
+        | BankError::Database { .. }
+        | BankError::Migration { .. }
         | BankError::Corrupt { .. } => None,
     }
 }

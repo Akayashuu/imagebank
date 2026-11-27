@@ -21,7 +21,7 @@ const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub(super) enum ManifestError {
-    #[error(transparent)]
+    #[error("{}", .0.import_reason())]
     File(#[from] BankError),
     #[error("the manifest is not UTF-8 text")]
     Encoding(#[source] FromUtf8Error),

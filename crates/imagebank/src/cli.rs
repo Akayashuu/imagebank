@@ -187,6 +187,9 @@ pub(crate) struct SearchArgs {
     /// Entries to skip.
     #[arg(long, default_value_t = 0)]
     pub(crate) offset: u32,
+    /// Continue after the `next` of the previous page.
+    #[arg(long)]
+    pub(crate) after: Option<String>,
 }
 
 #[cfg(test)]

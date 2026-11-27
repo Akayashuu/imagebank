@@ -15,7 +15,7 @@ terminal. `--actor` defaults to `owner`.
 | `projects` | lists projects with entry counts |
 | `collections <project>` | lists the collections of a project |
 | `add <file> --project <p> --collection <c> [--name] [--generator --prompt --negative --seed --size --model --options <json>] [--status --rating --tag… --note]` | adds an image |
-| `search [--project --collection --status… --tag… --min-rating --generator --seed --text --limit --offset]` | finds entries |
+| `search [--project --collection --status… --tag… --min-rating --generator --seed --text --limit --offset --after <cursor>]` | finds entries |
 | `show <id>` | one entry in full |
 | `annotate <id> [--status --rating --note --tag… --untag…]` | changes the annotation |
 | `history <id>` | the journal of an entry |
@@ -24,6 +24,10 @@ terminal. `--actor` defaults to `owner`.
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
 | `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
 | `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
+
+`search` prints a `next<TAB><cursor>` line after the entries when the page is
+full. Pass that cursor to `--after` to read the following page. A malformed
+cursor exits 65.
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.

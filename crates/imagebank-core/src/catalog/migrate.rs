@@ -7,6 +7,8 @@ use crate::error::BankError;
 
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 const LISTING_INDEXES: &str = include_str!("../../migrations/0002_listing_indexes.sql");
+const SEARCH_COLUMNS: &str = include_str!("../../migrations/0003_search_columns.sql");
+const ANNOTATION_STATUS: &str = include_str!("../../migrations/0004_annotation_status.sql");
 const LEGACY_KEY_SEPARATOR: char = '\u{0}';
 const TEMPORARY_KEY_PREFIX: char = '\u{1}';
 const KEYED_BEFORE_THE_FINAL_RULE: i64 = 3;
@@ -24,6 +26,16 @@ const ENTRY_REBUILT: &str = "CREATE TABLE entry_rebuilt (
     UNIQUE (collection_id, name_skeleton)
 )";
 
+const ENTRY_REBUILD_COPY: &str = "INSERT INTO entry_rebuilt (id, collection_id, image_hash, name, origin, source_path, created_at, name_skeleton)
+    SELECT id, collection_id, image_hash, name, origin, source_path, created_at,
+        CASE WHEN first_of_skeleton = 1 THEN skeleton_key ELSE skeleton_key || char(0) || id END
+    FROM (
+        SELECT e.*, skeleton(e.name) AS skeleton_key,
+            row_number() OVER (PARTITION BY e.collection_id, skeleton(e.name) ORDER BY e.id) AS first_of_skeleton
+        FROM entry AS e
+    )
+    ORDER BY id;";
+
 const ENTRY_SWAP: &str = "DROP TABLE entry;
     ALTER TABLE entry_rebuilt RENAME TO entry;
     CREATE INDEX entry_image ON entry (image_hash);
@@ -36,11 +48,13 @@ enum Step {
     RekeyNameSkeletons,
 }
 
-static STEPS: [Step; 4] = [
+static STEPS: [Step; 6] = [
     Step::Sql(INIT),
     Step::Sql(LISTING_INDEXES),
     Step::NameSkeletons,
     Step::RekeyNameSkeletons,
+    Step::Sql(SEARCH_COLUMNS),
+    Step::Sql(ANNOTATION_STATUS),
 ];
 
 pub(super) fn migrate(connection: &mut Connection) -> Result<(), BankError> {
@@ -62,7 +76,8 @@ fn migrate_steps(connection: &mut Connection) -> Result<(), BankError> {
     let current: i64 = transaction.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     for (version, step) in pending(current) {
         if step.runs_on(current) {
-            step.apply(&transaction)?;
+            step.apply(&transaction)
+                .map_err(|error| error.in_migration(version))?;
         }
         transaction.pragma_update(None, "user_version", version)?;
     }
@@ -88,15 +103,8 @@ impl Step {
 }
 
 fn rebuild_entries_with_name_skeletons(transaction: &Transaction<'_>) -> Result<(), BankError> {
-    let keys = name_skeleton_keys(&entries_by_id(transaction)?);
     transaction.execute_batch(ENTRY_REBUILT)?;
-    for (id, key) in keys {
-        transaction.execute(
-            "INSERT INTO entry_rebuilt (id, collection_id, image_hash, name, origin, source_path, created_at, name_skeleton) \
-             SELECT id, collection_id, image_hash, name, origin, source_path, created_at, ? FROM entry WHERE id = ?",
-            params![key, id],
-        )?;
-    }
+    transaction.execute_batch(ENTRY_REBUILD_COPY)?;
     transaction.execute_batch(ENTRY_SWAP)?;
     ensure_foreign_keys_hold(transaction)
 }

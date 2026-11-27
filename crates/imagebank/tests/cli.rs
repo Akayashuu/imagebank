@@ -359,3 +359,85 @@ fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
     let added: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(added["source_path"], "photo.png");
 }
+
+fn png_salted(salt: u8) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[test]
+fn a_search_prints_its_next_cursor_and_a_malformed_one_exits_65() {
+    let data = TempDir::new().unwrap();
+    let images = TempDir::new().unwrap();
+    for salt in [1, 2] {
+        let file = images.path().join(format!("casino_{salt}.png"));
+        fs::write(&file, png_salted(salt)).unwrap();
+        let file = file.to_str().unwrap();
+        let added = imagebank(
+            &data,
+            &["add", file, "--project", "enderbot", "--collection", "pets"],
+        );
+        assert_eq!(added.status.code(), Some(0));
+    }
+    let page = imagebank(&data, &["search", "--limit", "1"]);
+    assert_eq!(page.status.code(), Some(0));
+    let stdout = String::from_utf8(page.stdout).unwrap();
+    let next = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("next\t"))
+        .expect("a page with a second entry names its next cursor");
+    let after = imagebank(&data, &["search", "--limit", "1", "--after", next]);
+    assert_eq!(after.status.code(), Some(0));
+    assert_eq!(
+        imagebank(&data, &["search", "--after", "nonsense"]).status.code(),
+        Some(65)
+    );
+    assert_eq!(
+        imagebank(&data, &["search", "--after", "1.1"]).status.code(),
+        Some(0)
+    );
+}
+
+#[test]
+fn a_malformed_cursor_is_named_without_echoing_it() {
+    let data = TempDir::new().unwrap();
+    let echoed = "9".repeat(10_240);
+    let refused = imagebank(&data, &["search", "--after", &echoed]);
+    assert_eq!(refused.status.code(), Some(65));
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(
+        stderr.contains("`after` is not a search cursor, pass the `next` of a previous page"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(&echoed));
+}
+
+#[test]
+fn malformed_options_are_named_without_the_json_parser_position() {
+    let data = TempDir::new().unwrap();
+    let file = data.path().join("frame.png");
+    fs::write(&file, png_salted(1)).unwrap();
+    let refused = imagebank(
+        &data,
+        &[
+            "add",
+            file.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+            "--options",
+            "markervalue",
+        ],
+    );
+    assert_eq!(refused.status.code(), Some(65));
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(stderr.contains("--options must be a JSON object"), "{stderr}");
+    assert!(!stderr.contains("at line"), "{stderr}");
+    assert!(!stderr.contains("markervalue"), "{stderr}");
+}

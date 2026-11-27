@@ -24,6 +24,7 @@ mod catalog;
 mod confusables;
 mod entry;
 mod error;
+mod error_path;
 mod export;
 mod file;
 mod image;
@@ -49,8 +50,8 @@ pub use image::{
 pub use import::secrets::Redaction;
 pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
-    CollectionSummary, DEFAULT_PAGE, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary,
-    SearchPage, SearchQuery,
+    CollectionSummary, Cursor, DEFAULT_PAGE, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE,
+    ProjectSummary, SearchPage, SearchQuery,
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;

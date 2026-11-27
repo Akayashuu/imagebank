@@ -2,7 +2,7 @@ use std::io::{self, StdoutLock, Write};
 
 use imagebank_core::{
     Added, Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow,
-    ProjectSummary, Report, SearchPage, Slug,
+    ProjectSummary, SearchPage, Slug,
 };
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ pub(crate) fn report(failure: &Failure) -> io::Result<()> {
     writeln!(
         io::stderr().lock(),
         "imagebank: {}",
-        Visible(&Report(failure).to_string())
+        Visible(&failure.to_string())
     )
 }
 
@@ -90,7 +90,11 @@ impl Printable for SearchPage {
                 entry.image.height
             )?;
         }
-        writeln!(sink, "{} of {} entries", self.entries.len(), self.total)
+        writeln!(sink, "{} of {} entries", self.entries.len(), self.total)?;
+        match &self.next {
+            Some(next) => writeln!(sink, "next\t{next}"),
+            None => Ok(()),
+        }
     }
 }
 
