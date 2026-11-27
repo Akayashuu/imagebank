@@ -18,7 +18,9 @@ fn hostile(unit: &str, bytes: usize) -> String {
     unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
 }
 
-const FORKING_UNITS: [&str; 6] = ["1 ", "1\"", "a1_", "a$_", "a@_", "a1"];
+const FORKING_COST_RATIO: u32 = 10;
+
+const FORKING_UNITS: [&str; 9] = ["1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "$pass "];
 
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]
@@ -92,6 +94,21 @@ fn sixteen_mib_of_each_shape_finishes_within_budget() {
         let elapsed = scrub_duration(&text);
         assert!(elapsed < Duration::from_secs(5), "{name} 16 MiB took {elapsed:?}");
     }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn sixteen_mib_of_each_forking_shape_costs_at_most_a_few_separated_keys() {
+    let separated = scrub_duration(&hostile("a_", 16 * MIB));
+    let slow: Vec<(&str, Duration)> = FORKING_UNITS
+        .into_iter()
+        .map(|unit| (unit, scrub_duration(&hostile(unit, 16 * MIB))))
+        .filter(|(_, elapsed)| *elapsed > separated * FORKING_COST_RATIO)
+        .collect();
+    assert!(
+        slow.is_empty(),
+        "16 MiB of a_ took {separated:?}, these forking shapes took more than {FORKING_COST_RATIO} times that: {slow:?}"
+    );
 }
 
 #[test]

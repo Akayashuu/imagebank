@@ -40,7 +40,16 @@ fn a_plain_name_character_is_pushed_once_per_stream() {
 
 #[test]
 fn a_forking_name_pushes_each_character_once_into_each_reading() {
-    for (unit, folded_per_unit) in [("1 ", 1), ("a1_", 2), ("a$_", 2), ("a@_", 2), ("a1", 2)] {
+    for (unit, folded_per_unit) in [
+        ("1 ", 1),
+        ("a1_", 2),
+        ("a$_", 2),
+        ("a@_", 2),
+        ("a1", 2),
+        ("@p@s$_", 5),
+        ("$p", 2),
+        ("$pass ", 5),
+    ] {
         let scan = scanned(&unit.repeat(1000));
         let names = settled_names(&scan);
         let expected = folded_per_unit * 1000;
@@ -73,15 +82,21 @@ fn a_forking_name_pushes_each_character_once_into_each_reading() {
 
 #[test]
 fn a_reading_after_a_symbol_run_stops_once_longer_than_any_pass_word() {
-    for unit in ["a$", "a@_", "ab$$", "abcdefgh@"] {
-        let scan = scanned(&unit.repeat(1000));
-        let names = settled_names(&scan);
-        let pushes: Vec<usize> = names.restarts.readings.iter().map(most_pushes).collect();
-        assert!(
-            pushes.iter().all(|total| *total <= 2 * *super::LONGEST_PASS_WORD),
-            "{unit:?}: readings after symbol runs hold {pushes:?} pushes"
-        );
-    }
+    let overgrown: Vec<(&str, Vec<usize>)> = ["a$", "a@_", "ab$$", "abcdefgh@", "@p@s$_", "$p", "$pass "]
+        .into_iter()
+        .map(|unit| {
+            let scan = scanned(&unit.repeat(1000));
+            let names = settled_names(&scan);
+            (unit, names.restarts.readings.iter().map(most_pushes).collect())
+        })
+        .filter(|(_, pushes): &(&str, Vec<usize>)| {
+            pushes.iter().any(|total| *total > 2 * *super::LONGEST_PASS_WORD)
+        })
+        .collect();
+    assert!(
+        overgrown.is_empty(),
+        "readings after symbol runs hold too many pushes: {overgrown:?}"
+    );
 }
 
 #[test]
