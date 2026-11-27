@@ -19,7 +19,32 @@ const MAX_SCANNED_ENTRIES: usize = 200_000;
 pub(super) struct Batch {
     pub(super) directory: PathBuf,
     pub(super) collection: Slug,
-    pub(super) images: Vec<PathBuf>,
+    pub(super) images: Vec<BatchImage>,
+}
+
+pub(super) struct BatchImage {
+    path: PathBuf,
+    within: PathBuf,
+}
+
+impl BatchImage {
+    fn in_root_batch(path: PathBuf) -> Self {
+        Self {
+            within: path.clone(),
+            path,
+        }
+    }
+
+    fn in_folder_batch(path: PathBuf) -> Self {
+        Self {
+            within: path.components().skip(1).collect(),
+            path,
+        }
+    }
+
+    fn all_in_root_batch(paths: Vec<PathBuf>) -> Vec<Self> {
+        paths.into_iter().map(Self::in_root_batch).collect()
+    }
 }
 
 pub(super) enum ImageName {
@@ -35,7 +60,7 @@ pub(super) struct Discovery {
 #[derive(Default)]
 struct ImagesByFolder {
     at_root: Vec<PathBuf>,
-    in_folders: BTreeMap<OsString, Vec<PathBuf>>,
+    in_folders: BTreeMap<OsString, Vec<BatchImage>>,
 }
 
 impl ImagesByFolder {
@@ -43,7 +68,11 @@ impl ImagesByFolder {
         let mut index = Self::default();
         for image in images {
             match top_folder_of(&image) {
-                Some(folder) => index.in_folders.entry(folder).or_default().push(image),
+                Some(folder) => index
+                    .in_folders
+                    .entry(folder)
+                    .or_default()
+                    .push(BatchImage::in_folder_batch(image)),
                 None => index.at_root.push(image),
             }
         }
@@ -89,13 +118,23 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
         report,
     };
     if is_file(tree, Path::new(MANIFEST_FILE))? {
-        push_batch(&mut found, Path::new(""), scan.images, tree)?;
+        push_batch(
+            &mut found,
+            Path::new(""),
+            BatchImage::all_in_root_batch(scan.images),
+            tree,
+        )?;
         return Ok(found);
     }
     let index = ImagesByFolder::grouped(scan.images);
     if index.in_folders.is_empty() {
         if !index.at_root.is_empty() {
-            push_batch(&mut found, Path::new(""), index.at_root, tree)?;
+            push_batch(
+                &mut found,
+                Path::new(""),
+                BatchImage::all_in_root_batch(index.at_root),
+                tree,
+            )?;
         }
         return Ok(found);
     }
@@ -200,7 +239,7 @@ fn is_file(tree: &Tree<'_>, relative: &Path) -> Result<bool, BankError> {
 fn push_batch(
     found: &mut Discovery,
     directory: &Path,
-    images: Vec<PathBuf>,
+    images: Vec<BatchImage>,
     tree: &Tree<'_>,
 ) -> Result<(), BankError> {
     let folder_name = if directory.as_os_str().is_empty() {
@@ -219,7 +258,11 @@ fn push_batch(
     Ok(())
 }
 
-fn batch_of(directory: &Path, folder_name: Option<&OsStr>, images: Vec<PathBuf>) -> Result<Batch, BankError> {
+fn batch_of(
+    directory: &Path,
+    folder_name: Option<&OsStr>,
+    images: Vec<BatchImage>,
+) -> Result<Batch, BankError> {
     let name = folder_name
         .and_then(OsStr::to_str)
         .ok_or(InvalidName::NotUtf8 { kind: NameKind::Slug })?;
@@ -231,13 +274,12 @@ fn batch_of(directory: &Path, folder_name: Option<&OsStr>, images: Vec<PathBuf>)
 }
 
 pub(super) fn image_names(batch: &Batch) -> Vec<(PathBuf, ImageName)> {
-    let directory = batch.directory.as_path();
     let mut found = Vec::new();
     let mut refused = Vec::new();
-    for path in batch.images.iter().filter(|path| path.starts_with(directory)) {
-        match path.strip_prefix(directory).ok().and_then(slash_path) {
-            Some(relative) => found.push((path.clone(), relative)),
-            None => refused.push((path.clone(), ImageName::Refused(NOT_UTF8.to_owned()))),
+    for image in &batch.images {
+        match slash_path(&image.within) {
+            Some(relative) => found.push((image.path.clone(), relative)),
+            None => refused.push((image.path.clone(), ImageName::Refused(NOT_UTF8.to_owned()))),
         }
     }
     let mut named = name_images(&found);
