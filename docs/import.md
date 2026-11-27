@@ -307,18 +307,23 @@ over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,
 `let token = get_token();` becomes `let token = [redacted]`, `pwd = /home/shan/dev`
 becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 `Token: [redacted]`, and `name: pass-through mode` becomes `name: pass-[redacted]`.
+An address or handle whose local part, an `@` read as `e` and its domain label
+spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
+`mail privat@key.[redacted]`.
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
-A key is read four ways, and it is secret if any reading ends in a secret word
+A key is read five ways, and it is secret if any reading ends in a secret word
 or equals a pass word. The readings are: each decimal digit as its ASCII digit
 value, from any script; each character as its look-alike letter, so `١` and `٥`
 read as `l` and `o`; each digit as a leetspeak letter, `0` as `o`, `1` as `l`,
 `3` as `e`, `4` as `a`, `5` as `s` and `7` as `t`; and the same leetspeak
-reading with `1` as `i`. In the two leetspeak readings only, `$` reads as `s`
-and `@` as `a`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
+reading with `1` as `i`, once with `@` as `a` and once with `@` as `e`. In the
+three leetspeak readings only, `$` reads as `s`; `@` reads as `e` in addition
+to `a`, never instead of it. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
 `pass w0rd`, `credentia1s`, `passw٥rd`, `pr1vatekey`, `pa$$word`, `p@ssword`,
-`p@$$w0rd` and `$ecret` are redacted. In the other readings `$` and `@` start
+`p@$$w0rd`, `$ecret`, `tok@n`, `t0k@n`, `s@cr@t`, `cr@dential` and `privat@key`
+are redacted. In the other readings `$` and `@` start
 a new name, and the part after the last one is read on its own, so `$pass`,
 `@pwd`, `my$pass`, `user@pwd` and `$token` are redacted while `US$5` and
 `user@host` are not over-redacted. An escaped symbol counts as the symbol, so

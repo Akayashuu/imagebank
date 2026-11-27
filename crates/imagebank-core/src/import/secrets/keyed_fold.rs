@@ -16,7 +16,7 @@ use unescaper::Unescaper;
 mod tail;
 mod unescaper;
 
-const READINGS: usize = 4;
+const READINGS: usize = 5;
 
 #[derive(Clone, Default)]
 struct Readings {
@@ -95,22 +95,24 @@ impl Readings {
 
     fn push_digit(&mut self, digit: u32, skeleton: &str) {
         let digit_character = char::from_digit(digit, 10);
-        let [plain, spelled, leet_l, leet_i] = self.forked();
+        let [plain, spelled, leet_l, leet_i, leet_e] = self.forked();
         push_all(plain, digit_character);
         push_all(spelled, skeleton.chars());
         push_all(leet_l, leet_letter(digit, 'l').or(digit_character));
         push_all(leet_i, leet_letter(digit, 'i').or(digit_character));
+        push_all(leet_e, leet_letter(digit, 'i').or(digit_character));
     }
 
     fn push_symbol(&mut self, symbol: char, skeleton: &str) {
-        match leet_symbol(symbol).filter(|leet| !skeleton.chars().eq([*leet])) {
+        match leet_symbol(symbol).filter(|(leet, _)| !skeleton.chars().eq([*leet])) {
             None => self.push_shared(skeleton),
-            Some(leet) => {
-                let [plain, spelled, leet_l, leet_i] = self.forked();
+            Some((leet, second_leet)) => {
+                let [plain, spelled, leet_l, leet_i, leet_e] = self.forked();
                 push_all(plain, skeleton.chars());
                 push_all(spelled, skeleton.chars());
                 leet_l.push(leet);
                 leet_i.push(leet);
+                leet_e.push(second_leet);
             }
         }
     }
@@ -159,10 +161,10 @@ fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
     }
 }
 
-fn leet_symbol(symbol: char) -> Option<char> {
+fn leet_symbol(symbol: char) -> Option<(char, char)> {
     match symbol {
-        '$' => Some('s'),
-        '@' => Some('a'),
+        '$' => Some(('s', 's')),
+        '@' => Some(('a', 'e')),
         _ => None,
     }
 }

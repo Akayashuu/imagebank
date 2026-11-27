@@ -32,3 +32,11 @@ fn a_pass_prefix_in_a_name_value_is_redacted_as_documented() {
 fn a_length_key_ending_in_password_is_redacted_as_documented() {
     assert_eq!(scrubbed("password_length = 12"), "password_[redacted]");
 }
+
+#[test]
+fn an_address_whose_label_completes_a_secret_word_through_the_at_sign_is_redacted_as_documented() {
+    assert_eq!(
+        scrubbed("mail privat@key.dev, thanks"),
+        "mail privat@key.[redacted]"
+    );
+}

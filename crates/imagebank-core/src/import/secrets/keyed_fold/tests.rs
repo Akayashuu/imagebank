@@ -1,4 +1,4 @@
-use super::{KeyNames, KeyScan, Readings};
+use super::{KeyNames, KeyScan, READINGS, Readings};
 
 fn scanned(text: &str) -> KeyScan {
     let mut scan = KeyScan::default();
@@ -103,5 +103,5 @@ fn a_reading_after_a_symbol_run_stops_once_longer_than_any_pass_word() {
 fn a_quote_after_each_digit_keeps_one_character_in_the_settled_run() {
     let scan = scanned(&"1\"".repeat(1000));
     let names = settled_names(&scan);
-    assert_eq!(tail_totals(&names.whole), vec![1; 4]);
+    assert_eq!(tail_totals(&names.whole), vec![1; READINGS]);
 }

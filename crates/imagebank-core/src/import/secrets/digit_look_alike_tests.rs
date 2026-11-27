@@ -157,3 +157,23 @@ fn a_dollar_or_at_sign_both_starting_the_name_and_spelling_a_letter_does_not_hid
         .collect();
     assert_eq!(leaking, Vec::<&str>::new());
 }
+
+const AT_AS_E_KEYS: &[&str] = &[
+    "tok@n",
+    "t0k@n",
+    "s@cr@t",
+    "cr@dential",
+    "privat@key",
+    "p@ssword",
+    "@p@ss",
+];
+
+#[test]
+fn an_at_sign_read_as_e_or_as_a_is_redacted_in_a_secret_word_in_every_form() {
+    let leaking: Vec<String> = AT_AS_E_KEYS
+        .iter()
+        .flat_map(|key| ['@', '\u{ff20}', '\u{fe6b}'].map(|at| key.replace('@', &at.to_string())))
+        .filter(|key| scrubbed(&format!("{key}: {MARKER}, next")).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<String>::new());
+}
