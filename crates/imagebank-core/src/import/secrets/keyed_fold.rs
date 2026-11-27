@@ -261,11 +261,17 @@ fn is_decimal(character: char) -> bool {
 struct KeyRun {
     whole: NameStream,
     last_word: NameStream,
+    after_symbol: Option<NameStream>,
 }
 
 impl KeyRun {
     fn push(&mut self, character: char) {
         self.whole.push(character);
+        if leet_symbol(character).is_some() {
+            self.after_symbol = Some(NameStream::default());
+        } else if let Some(after_symbol) = &mut self.after_symbol {
+            after_symbol.push(character);
+        }
         if is_name_separator(character) {
             self.last_word = NameStream::default();
         } else {
@@ -275,10 +281,17 @@ impl KeyRun {
 
     #[inline]
     fn names_a_secret(&self) -> bool {
-        let whole = self.whole.finish();
-        let last_word = self.last_word.finish();
-        whole.ends_with_any(SECRET_WORDS) || whole.is_any(PASS_WORDS) || last_word.is_any(PASS_WORDS)
+        names_a_secret_key(&self.whole.finish())
+            || self.last_word.finish().is_any(PASS_WORDS)
+            || self
+                .after_symbol
+                .as_ref()
+                .is_some_and(|after_symbol| names_a_secret_key(&after_symbol.finish()))
     }
+}
+
+fn names_a_secret_key(key: &Readings) -> bool {
+    key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS)
 }
 
 #[derive(Clone, Default)]

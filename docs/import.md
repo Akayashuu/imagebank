@@ -310,8 +310,10 @@ read as `l` and `o`; each digit as a leetspeak letter, `0` as `o`, `1` as `l`,
 reading with `1` as `i`. In the two leetspeak readings only, `$` reads as `s`
 and `@` as `a`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
 `pass w0rd`, `credentia1s`, `passw٥rd`, `pr1vatekey`, `pa$$word`, `p@ssword`,
-`p@$$w0rd` and `$ecret` are redacted. In the other readings `$` and `@` stay
-separators, so `US$5` and `user@host` are not over-redacted.
+`p@$$w0rd` and `$ecret` are redacted. In the other readings `$` and `@` start
+a new name, and the part after the last one is read on its own, so `$pass`,
+`@pwd`, `my$pass`, `user@pwd` and `$token` are redacted while `US$5` and
+`user@host` are not over-redacted.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 

@@ -41,6 +41,8 @@ fn every_digit_look_alike_of_a_secret_word_is_redacted() {
 const SYMBOL_LOOK_ALIKE_KEYS: &[&str] = &["pa$$word", "p@ssword", "p@$$w0rd", "$ecret"];
 
 const ORDINARY_TEXTS: &[&str] = &[
+    "user@passage: here",
+    "price: $passable",
     "US$5",
     "user@host",
     "contact: user@host",
@@ -79,6 +81,29 @@ fn a_one_read_as_l_or_as_i_is_redacted_in_a_secret_word() {
         .chain(ONE_AS_I_KEYS)
         .copied()
         .filter(|key| scrubbed(&format!("{key}: {MARKER}, next")).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}
+
+const SYMBOL_PREFIXED_PASSWORDS: &[&str] = &[
+    "$pass = 'Zq7LeakMark'",
+    "$pwd: Zq7LeakMark",
+    "@pass: Zq7LeakMark",
+    "user@pwd=Zq7LeakMark",
+    "my$pass: Zq7LeakMark",
+    "$PASS=Zq7LeakMark",
+    "a@pwd: Zq7LeakMark",
+    "$$pass: Zq7LeakMark",
+    "$token: Zq7LeakMark",
+    "db@secret=Zq7LeakMark",
+];
+
+#[test]
+fn a_dollar_or_an_at_sign_before_a_secret_name_does_not_hide_it() {
+    let leaking: Vec<&str> = SYMBOL_PREFIXED_PASSWORDS
+        .iter()
+        .copied()
+        .filter(|text| scrubbed(text).contains(MARKER))
         .collect();
     assert_eq!(leaking, Vec::<&str>::new());
 }

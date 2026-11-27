@@ -10,7 +10,7 @@ use crate::confusables::skeleton_of;
 const TOKENS: &[&str] = &[
     "pass", "passw", "rd", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":",
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
-    "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é",
+    "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@",
 ];
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
@@ -46,6 +46,11 @@ fn reference_key_before(text: &str, separator: usize) -> &str {
 }
 
 fn reference_names_a_secret(key: &str) -> bool {
+    let after_last_symbol = key.rsplit(['$', '@']).next().unwrap_or_default();
+    reference_reads_a_secret(key) || reference_reads_a_secret(after_last_symbol)
+}
+
+fn reference_reads_a_secret(key: &str) -> bool {
     let joined = reference_fold_name(key);
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;
