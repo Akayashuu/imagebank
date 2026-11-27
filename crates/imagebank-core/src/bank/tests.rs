@@ -12,7 +12,7 @@ use super::{Bank, GARBAGE_BATCH_FILES, data_base};
 use crate::annotation::AnnotationChange;
 use crate::catalog::Catalog;
 use crate::entry::{NewEntry, Origin};
-use crate::error::{BankError, Refusal};
+use crate::error::{BankError, IndexAction, Refusal};
 use crate::image::{ImageFormat, ImageHash, fixture};
 use crate::lock::{lock_exclusive_within, lock_shared_within};
 use crate::name::{Actor, Slug};
@@ -321,7 +321,7 @@ fn measure_export_paging_with_a_writer() {
     let paging = Instant::now();
     let mut read = 0_usize;
     bank.catalog
-        .snapshot(|connection| {
+        .snapshot(IndexAction::Read, |connection| {
             Catalog::for_each_collection_entry(connection, &project, &collection, |_| {
                 read += 1;
                 Ok(())

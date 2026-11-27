@@ -18,6 +18,10 @@ impl<'a> Tree<'a> {
         }
     }
 
+    pub(super) fn base(&self) -> &Path {
+        self.root.path()
+    }
+
     pub(super) fn folder_name(&self) -> Option<&OsStr> {
         self.folder.file_name().or_else(|| self.root.path().file_name())
     }

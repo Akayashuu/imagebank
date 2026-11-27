@@ -28,7 +28,7 @@ mod visible;
 use std::process::ExitCode;
 
 use clap::Parser;
-use imagebank_core::Bank;
+use imagebank_core::{Bank, BankError};
 
 use crate::cli::Cli;
 use crate::exit::Exit;
@@ -37,6 +37,7 @@ use crate::output::Output;
 use crate::session::Session;
 
 fn main() -> ExitCode {
+    serve::install_logging();
     let cli = Cli::parse();
     let exit = match run(cli) {
         Ok(()) => Exit::Success,
@@ -51,6 +52,20 @@ fn run(cli: Cli) -> Result<(), Failure> {
         .data
         .or_else(Bank::default_root)
         .ok_or(Failure::NoDataDirectory)?;
-    let bank = Bank::open(root).map_err(Failure::Open)?;
+    let bank = Bank::open(root).map_err(|error| {
+        log_open_failure(&error);
+        Failure::Open(error)
+    })?;
     Session::new(bank, cli.actor, Output::stdout(cli.json)).run(cli.command)
+}
+
+fn log_open_failure(error: &BankError) {
+    if let BankError::Migration {
+        version,
+        code,
+        extended_code,
+    } = error
+    {
+        tracing::error!(version, code = ?code, extended_code, "cannot migrate the bank");
+    }
 }

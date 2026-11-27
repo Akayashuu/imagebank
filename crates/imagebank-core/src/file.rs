@@ -217,7 +217,7 @@ fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError
         .map_err(BankError::io(FileAction::Read, path))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
         return Err(InvalidInput::FileTooLarge {
-            path: path.to_owned(),
+            path: path.to_owned().into(),
             limit,
         }
         .into());
@@ -252,7 +252,7 @@ fn outside_root(path: &Path) -> BankError {
 
 fn not_regular(path: &Path) -> BankError {
     InvalidInput::NotARegularFile {
-        path: path.to_owned(),
+        path: path.to_owned().into(),
     }
     .into()
 }

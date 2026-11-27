@@ -10,7 +10,8 @@ use crate::bank::Bank;
 use crate::catalog::Catalog;
 use crate::confusables::collision_key;
 use crate::entry::{Entry, Generation};
-use crate::error::{BankError, FileAction, InvalidInput, Missing};
+use crate::error::{BankError, FileAction, IndexAction, InvalidInput, Missing};
+use crate::error_path::ErrorPath;
 use crate::image::ImageInfo;
 use crate::name::Slug;
 
@@ -67,7 +68,7 @@ impl Bank {
         target: &Path,
     ) -> Result<ExportReport, BankError> {
         let target_name = folder_name(target)?;
-        let (staging, images) = self.catalog.snapshot(|connection| {
+        let (staging, images) = self.catalog.snapshot(IndexAction::Read, |connection| {
             let summary = Catalog::collections_in(connection, project)?
                 .into_iter()
                 .find(|summary| summary.name == *collection)
@@ -143,7 +144,7 @@ fn folder_name(target: &Path) -> Result<&OsStr, BankError> {
         .filter(|_| !matches!(last, "" | "." | ".."))
         .ok_or_else(|| {
             InvalidInput::ExportTargetUnnamed {
-                path: target.to_owned(),
+                path: ErrorPath::as_typed(target.to_owned()),
             }
             .into()
         })
@@ -163,7 +164,7 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
     let mut listing = fs::read_dir(target).map_err(BankError::io(FileAction::List, target))?;
     if listing.next().is_some() {
         return Err(InvalidInput::ExportTarget {
-            path: target.to_owned(),
+            path: target.to_owned().into(),
         }
         .into());
     }

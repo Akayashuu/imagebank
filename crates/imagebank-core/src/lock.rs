@@ -114,7 +114,7 @@ impl LockAnchor {
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(source)) => Err(BankError::Io {
                 action: FileAction::Lock,
-                path,
+                path: path.into(),
                 source,
             }),
         }
@@ -127,7 +127,7 @@ impl LockAnchor {
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(source)) => Err(BankError::Io {
                 action: FileAction::Lock,
-                path,
+                path: path.into(),
                 source,
             }),
         }
@@ -165,7 +165,7 @@ pub(crate) fn lock_shared_within(anchor: &LockAnchor, wait: Duration) -> Result<
                 Err(TryLockError::Error(source)) => {
                     return Err(BankError::Io {
                         action: FileAction::Lock,
-                        path: anchor.path.clone(),
+                        path: anchor.path.clone().into(),
                         source,
                     });
                 }
@@ -235,7 +235,7 @@ fn wait_for(
             Err(TryLockError::Error(source)) => {
                 return Err(BankError::Io {
                     action: FileAction::Lock,
-                    path: path.to_path_buf(),
+                    path: path.to_path_buf().into(),
                     source,
                 });
             }

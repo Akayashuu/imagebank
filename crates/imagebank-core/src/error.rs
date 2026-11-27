@@ -1,12 +1,13 @@
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::ErrorCode;
 use thiserror::Error;
 
 use crate::entry::EntryId;
+use crate::error_path::ErrorPath;
 use crate::image::{ImageHash, InvalidHash, UnsupportedImage};
 use crate::name::{EntryName, InvalidName, Slug};
 
@@ -29,7 +30,7 @@ pub enum BankError {
     #[error("{0} does not exist")]
     NotFound(Missing),
     /// The entry name is already taken in that collection.
-    #[error("`{name}` already exists in {project}/{collection}")]
+    #[error("the name is already taken in the collection")]
     Conflict {
         /// The project of the collection.
         project: Slug,
@@ -39,7 +40,7 @@ pub enum BankError {
         name: EntryName,
     },
     /// The name reads like another name in that collection once confusable characters are folded.
-    #[error("`{name}` is confusable with `{other}` in {project}/{collection}")]
+    #[error("the name reads like another name in the collection")]
     Confusable {
         /// The project of the collection.
         project: Slug,
@@ -60,12 +61,12 @@ pub enum BankError {
         waited: Duration,
     },
     /// A file could not be read or written.
-    #[error("cannot {action} {}", path.display())]
+    #[error("cannot {action} {path}")]
     Io {
         /// What was being done.
         action: FileAction,
         /// The file or directory.
-        path: PathBuf,
+        path: ErrorPath,
         /// What the system reported.
         source: io::Error,
     },
@@ -84,8 +85,24 @@ pub enum BankError {
         refusal: Refusal,
     },
     /// The index refused a statement.
-    #[error("the index failed")]
-    Database(#[source] rusqlite::Error),
+    #[error("the index failed to {action}")]
+    Database {
+        /// What the index was doing.
+        action: IndexAction,
+        /// What the index reported.
+        #[source]
+        source: rusqlite::Error,
+    },
+    /// A schema migration refused a statement.
+    #[error("migration {version} failed to run a statement")]
+    Migration {
+        /// The step that failed.
+        version: i64,
+        /// The SQLite result code, for the log only.
+        code: ErrorCode,
+        /// The SQLite extended result code, for the log only.
+        extended_code: i32,
+    },
     /// The index holds a value this version cannot read.
     #[error("the index holds an unreadable value: {reason}")]
     Corrupt {
@@ -101,15 +118,111 @@ impl From<rusqlite::Error> for BankError {
         {
             Self::Busy(error)
         } else {
-            Self::Database(error)
+            Self::Database {
+                action: IndexAction::Statement,
+                source: error,
+            }
         }
+    }
+}
+
+/// What the index was doing when a statement failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IndexAction {
+    Open,
+    Search,
+    Count,
+    Read,
+    Add,
+    Annotate,
+    Describe,
+    CreateProject,
+    Statement,
+}
+
+impl fmt::Display for IndexAction {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Open => "open",
+            Self::Search => "search",
+            Self::Count => "count",
+            Self::Read => "read",
+            Self::Add => "add an entry",
+            Self::Annotate => "annotate an entry",
+            Self::Describe => "describe a collection",
+            Self::CreateProject => "create a project",
+            Self::Statement => "run a statement",
+        })
     }
 }
 
 impl BankError {
     pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
-        let path = path.into();
+        let path = ErrorPath::from(path.into());
         move |source| Self::Io { action, path, source }
+    }
+
+    pub(crate) fn import_reason(&self) -> String {
+        if let Self::Io { action, .. } = self {
+            return action.reason().to_owned();
+        }
+        if let Self::Input(input) = self {
+            return input.import_reason();
+        }
+        self.to_string()
+    }
+
+    pub(crate) fn during(self, action: IndexAction) -> Self {
+        if let Self::Database {
+            action: IndexAction::Statement,
+            source,
+        } = self
+        {
+            Self::Database { action, source }
+        } else {
+            self
+        }
+    }
+
+    pub(crate) fn in_migration(self, version: i64) -> Self {
+        if let Self::Database {
+            action: IndexAction::Statement,
+            source,
+        } = self
+        {
+            let (code, extended_code) = sqlite_codes(&source);
+            Self::Migration {
+                version,
+                code,
+                extended_code,
+            }
+        } else {
+            self
+        }
+    }
+
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::Io { action, path, source } => Self::Io {
+                action,
+                path: path.rebased(base, root),
+                source,
+            },
+            Self::Input(input) => Self::Input(input.rebased(base, root)),
+            other @ (Self::Name(_)
+            | Self::Hash(_)
+            | Self::Image(_)
+            | Self::NotFound(_)
+            | Self::Conflict { .. }
+            | Self::Confusable { .. }
+            | Self::Busy(_)
+            | Self::Held { .. }
+            | Self::Database { .. }
+            | Self::Migration { .. }
+            | Self::Corrupt { .. }
+            | Self::Integrity { .. }
+            | Self::Refused { .. }) => other,
+        }
     }
 
     pub(crate) fn corrupt(reason: impl fmt::Display) -> Self {
@@ -172,6 +285,19 @@ pub enum FileAction {
     Lock,
 }
 
+impl FileAction {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Read => "the file cannot be read",
+            Self::Write => "the file cannot be written",
+            Self::CreateDir => "the directory cannot be created",
+            Self::List => "the directory cannot be listed",
+            Self::Remove => "the file cannot be removed",
+            Self::Lock => "the lock file cannot be opened",
+        }
+    }
+}
+
 impl fmt::Display for FileAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
@@ -206,8 +332,8 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Project(project) => write!(f, "project `{project}`"),
-            Self::Collection { project, collection } => write!(f, "collection `{project}/{collection}`"),
+            Self::Project(_) => f.write_str("the project"),
+            Self::Collection { .. } => f.write_str("the collection"),
             Self::Entry(id) => write!(f, "entry {id}"),
             Self::Image(hash) => write!(f, "image {hash}"),
         }
@@ -224,17 +350,11 @@ pub enum InvalidInput {
         rating: i64,
     },
     /// A rating that is not a whole number.
-    #[error("a rating is 0 to 5, not `{text}`")]
-    RatingText {
-        /// The refused text, as written.
-        text: String,
-    },
+    #[error("a rating is a whole number from 0 to 5")]
+    RatingText,
     /// A status that is not one of the four.
-    #[error("`{status}` is not a status: unreviewed, keep, maybe or reject")]
-    Status {
-        /// The refused status.
-        status: String,
-    },
+    #[error("this is not a status: use unreviewed, keep, maybe or reject")]
+    Status,
     /// A page size outside 1 to the maximum.
     #[error("a page holds 1 to {max} entries, not {limit}")]
     Limit {
@@ -242,6 +362,16 @@ pub enum InvalidInput {
         limit: u32,
         /// The largest page.
         max: u32,
+    },
+    /// More statuses or tags in one search than the bank takes.
+    #[error("a search takes at most {max} {what}, not {count}")]
+    TooManyFilters {
+        /// Which filter, `statuses` or `tags`.
+        what: &'static str,
+        /// How many were given.
+        count: usize,
+        /// The most that are taken.
+        max: usize,
     },
     /// A collection filter without its project.
     #[error("filtering on a collection needs its project too")]
@@ -252,6 +382,9 @@ pub enum InvalidInput {
         /// Which value was refused.
         what: &'static str,
     },
+    /// A search cursor that was not taken from a previous page.
+    #[error("`after` is not a search cursor, pass the `next` of a previous page")]
+    Cursor,
     /// A file name without a usable stem to name the entry after.
     #[error("`{file}` has no usable name, pass one")]
     NoName {
@@ -259,16 +392,16 @@ pub enum InvalidInput {
         file: String,
     },
     /// An export target that already holds files.
-    #[error("{} is not empty, export into a new directory", path.display())]
+    #[error("{path} is not empty, export into a new directory")]
     ExportTarget {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// An export target that names no folder of its own, so it cannot be replaced.
-    #[error("{} names no folder of its own, give the new directory's name", path.display())]
+    #[error("{path} names no folder of its own, give the new directory's name")]
     ExportTargetUnnamed {
         /// The target as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A change that adds and removes more tags than one call may move.
     #[error("a change moves at most {max} tags, not {count}")]
@@ -286,6 +419,22 @@ pub enum InvalidInput {
         /// The most tags an entry may hold.
         max: usize,
     },
+    /// A text field longer than the bank stores.
+    #[error("{field} holds at most {max} bytes, not {bytes}")]
+    TextTooLong {
+        /// Which field is too long.
+        field: &'static str,
+        /// The bytes the field holds.
+        bytes: usize,
+        /// The most the field may hold.
+        max: usize,
+    },
+    /// Generation options nested deeper than the bank keeps.
+    #[error("generation options nest at most {max} levels deep")]
+    OptionsTooDeep {
+        /// The deepest the options may nest.
+        max: usize,
+    },
     /// A note longer than the bank stores.
     #[error("a note holds at most {max} bytes, not {bytes}")]
     NoteTooLong {
@@ -301,23 +450,80 @@ pub enum InvalidInput {
         limit: usize,
     },
     /// A directory to import that holds no image.
-    #[error("{} holds no image to import", path.display())]
+    #[error("{path} holds no image to import")]
     NothingToImport {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is not a regular file, such as a device, a pipe or a folder.
-    #[error("{} is not a regular file", path.display())]
+    #[error("{path} is not a regular file")]
     NotARegularFile {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is larger than the bank reads for its kind.
-    #[error("{} is larger than the {limit} byte limit", path.display())]
+    #[error("{path} is larger than the {limit} byte limit")]
     FileTooLarge {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
         /// The largest size read, in bytes.
         limit: u64,
     },
+}
+
+impl InvalidInput {
+    fn import_reason(&self) -> String {
+        if let Self::NotARegularFile { .. } = self {
+            return "the file is not a regular file".to_owned();
+        }
+        if let Self::FileTooLarge { limit, .. } = self {
+            return format!("the file is larger than the {limit} byte limit");
+        }
+        if let Self::NothingToImport { .. } = self {
+            return "the directory holds no image to import".to_owned();
+        }
+        self.to_string()
+    }
+
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::ScanTooLarge { limit } => Self::ScanTooLarge { limit },
+            Self::ExportTarget { path } => Self::ExportTarget {
+                path: path.rebased(base, root),
+            },
+            Self::ExportTargetUnnamed { path } => Self::ExportTargetUnnamed {
+                path: path.rebased(base, root),
+            },
+            Self::NothingToImport { path } => Self::NothingToImport {
+                path: path.rebased(base, root),
+            },
+            Self::NotARegularFile { path } => Self::NotARegularFile {
+                path: path.rebased(base, root),
+            },
+            Self::FileTooLarge { path, limit } => Self::FileTooLarge {
+                path: path.rebased(base, root),
+                limit,
+            },
+            other @ (Self::Rating { .. }
+            | Self::RatingText
+            | Self::Status
+            | Self::Limit { .. }
+            | Self::TooManyFilters { .. }
+            | Self::CollectionWithoutProject
+            | Self::NotAnObject { .. }
+            | Self::Cursor
+            | Self::NoName { .. }
+            | Self::TooManyTags { .. }
+            | Self::TooManyTagsOnEntry { .. }
+            | Self::TextTooLong { .. }
+            | Self::OptionsTooDeep { .. }
+            | Self::NoteTooLong { .. }) => other,
+        }
+    }
+}
+
+fn sqlite_codes(source: &rusqlite::Error) -> (ErrorCode, i32) {
+    source
+        .sqlite_error()
+        .map_or((ErrorCode::Unknown, 0), |error| (error.code, error.extended_code))
 }

@@ -1,17 +1,19 @@
 mod discover;
 mod linker;
-mod secrets;
+mod report;
+pub(crate) mod secrets;
 mod tree;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Manifest};
-use self::secrets::Findings;
+pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
+use self::secrets::Redaction;
 use self::tree::Tree;
-use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
@@ -20,7 +22,6 @@ use crate::error::{BankError, FileAction, InvalidInput};
 use crate::file::{HeldRoot, Kind};
 use crate::image::{ImageInfo, MAX_IMAGE_BYTES};
 use crate::name::{Actor, Slug};
-use serde::Serialize;
 
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 pub(super) const LINK_NOT_FOLLOWED: &str =
@@ -40,47 +41,6 @@ pub struct ImportOptions {
     pub generator: Slug,
     /// Report what would be added, change nothing.
     pub dry_run: bool,
-}
-
-/// What an import did, or would do on a dry run.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ImportReport {
-    /// Whether nothing was written.
-    pub dry_run: bool,
-    /// Batches seen, one collection each.
-    pub collections: u64,
-    /// Images added, or that would be.
-    pub added: u64,
-    /// Added images linked to a job of their manifest.
-    pub linked: u64,
-    /// Images already in their collection under the same name.
-    pub skipped: u64,
-    /// Files that look like images but are not.
-    pub failures: Vec<ImportFailure>,
-    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure).
-    pub cleanup_failures: Vec<String>,
-    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure).
-    pub dropped_keys: Vec<DroppedKeys>,
-}
-
-/// A file the import could not take.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ImportFailure {
-    /// The file.
-    pub path: PathBuf,
-    /// Why.
-    pub reason: String,
-}
-
-/// How many keys were dropped and how many values redacted for one file, never their names.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct DroppedKeys {
-    /// The manifest or image the keys were dropped for.
-    pub path: PathBuf,
-    /// Keys dropped outside the allowlist, with their values.
-    pub dropped: u64,
-    /// Values redacted as credentials, the keys kept.
-    pub redacted: u64,
 }
 
 struct Intake<'a> {
@@ -137,6 +97,11 @@ impl Bank {
         let absolute = root
             .canonicalize()
             .map_err(BankError::io(FileAction::List, root))?;
+        if !absolute.is_dir() {
+            return Err(BankError::io(FileAction::List, root)(io::Error::from(
+                io::ErrorKind::NotADirectory,
+            )));
+        }
         let held = HeldRoot::open(&absolute)?;
         self.import_within(&held, Path::new(""), options, actor)
     }
@@ -169,17 +134,14 @@ impl Bank {
     ) -> Result<ImportReport, BankError> {
         let tree = Tree::new(root, folder);
         let discovery = discover(&tree)?;
-        if discovery.batches.is_empty() && discovery.failures.is_empty() {
+        if discovery.batches.is_empty() && !discovery.report.has_refusals() {
             return Err(InvalidInput::NothingToImport {
-                path: root.path().join(folder),
+                path: root.path().join(folder).into(),
             }
             .into());
         }
-        let mut report = ImportReport {
-            dry_run: options.dry_run,
-            failures: discovery.failures,
-            ..ImportReport::default()
-        };
+        let mut report = discovery.report;
+        report.dry_run = options.dry_run;
         for batch in discovery.batches {
             self.import_batch(&tree, &discovery.images, &batch, options, actor, &mut report)?;
             report.collections = report.collections.saturating_add(1);
@@ -203,9 +165,9 @@ impl Bank {
         let manifest = match Manifest::load(tree, &manifest_path) {
             Ok(manifest) => manifest,
             Err(error) => {
-                report.failures.push(ImportFailure {
+                report.refuse(ImportFailure {
                     path: manifest_path,
-                    reason: Report(&error).to_string(),
+                    reason: error.rebased(tree.base(), Path::new(".")).to_string(),
                 });
                 return Ok(());
             }
@@ -220,10 +182,10 @@ impl Bank {
             manifest: manifest.as_ref(),
             tree,
         };
-        let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        let mut chunk = Chunk::default();
         for (path, named) in image_names(&batch.directory, images) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
-            if chunk_is_full(&chunk) {
+            if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
@@ -238,13 +200,13 @@ impl Bank {
         manifest: &Manifest,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        report
-            .failures
-            .extend(manifest.unlinkable().into_iter().map(|reason| ImportFailure {
+        for reason in manifest.unlinkable() {
+            report.refuse(ImportFailure {
                 path: manifest_path.to_path_buf(),
                 reason,
-            }));
-        let mut findings = Findings::default();
+            });
+        }
+        let mut findings = Redaction::default();
         let metadata = manifest.metadata(&mut findings);
         let purpose = manifest.purpose(&mut findings);
         record_findings(report, manifest_path.to_path_buf(), &findings);
@@ -260,13 +222,13 @@ impl Bank {
         taken: &mut Names,
         path: PathBuf,
         named: ImageName,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let (relative_path, name) = match named {
             ImageName::Named { relative, name } => (relative, name),
             ImageName::Refused(reason) => {
-                report.failures.push(ImportFailure { path, reason });
+                report.refuse(ImportFailure { path, reason });
                 return Ok(());
             }
         };
@@ -281,13 +243,13 @@ impl Bank {
                 name,
                 other,
             };
-            report.failures.push(ImportFailure {
+            report.refuse(ImportFailure {
                 path,
                 reason: refusal.to_string(),
             });
             return Ok(());
         }
-        let mut findings = Findings::default();
+        let mut findings = Redaction::default();
         let linked = intake.manifest.map_or(Ok(None), |manifest| {
             manifest.generation(&relative_path, &intake.options.generator, &mut findings)
         });
@@ -295,7 +257,7 @@ impl Bank {
         let generation = match linked {
             Ok(generation) => generation,
             Err(error) => {
-                report.failures.push(link_failure(path, &error));
+                report.refuse(link_failure(path, &error));
                 return Ok(());
             }
         };
@@ -308,6 +270,13 @@ impl Bank {
             generation,
             annotation: AnnotationChange::default(),
         };
+        if let Err(refused) = entry.scrubbed().0.check_text_limits() {
+            report.refuse(ImportFailure {
+                path,
+                reason: refused.to_string(),
+            });
+            return Ok(());
+        }
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
             match read_image(intake.tree, &path).and_then(|bytes| Ok(ImageInfo::read(&bytes)?)) {
@@ -318,7 +287,7 @@ impl Bank {
                         .linked
                         .saturating_add(u64::from(entry.generation.is_some()));
                 }
-                Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+                Err(BankError::Image(refused)) => report.refuse(ImportFailure {
                     path,
                     reason: refused.to_string(),
                 }),
@@ -344,7 +313,7 @@ impl Bank {
                     bytes,
                 });
             }
-            Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
+            Err(BankError::Image(refused)) => report.refuse(ImportFailure {
                 path,
                 reason: refused.to_string(),
             }),
@@ -359,19 +328,17 @@ impl Bank {
 
     fn flush_chunk(
         &self,
-        chunk: &mut Vec<StagedImage>,
+        chunk: &mut Chunk,
         actor: &Actor,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
-        let staged = mem::take(chunk);
+        let staged = chunk.take();
         if staged.is_empty() {
             return Ok(());
         }
         let stored = self.add_chunk(&staged, actor)?;
         for hash in stored.leftovers {
-            report
-                .cleanup_failures
-                .push(format!("blob {hash}: left for garbage collection"));
+            report.leave_for_gc(format!("blob {hash}: left for garbage collection"));
         }
         for (item, outcome) in staged.into_iter().zip(stored.outcomes) {
             match outcome {
@@ -382,7 +349,7 @@ impl Bank {
                     }
                 }
                 Ok(None) => report.skipped = report.skipped.saturating_add(1),
-                Err(refusal @ BankError::Confusable { .. }) => report.failures.push(ImportFailure {
+                Err(refusal @ BankError::Confusable { .. }) => report.refuse(ImportFailure {
                     path: item.path,
                     reason: refusal.to_string(),
                 }),
@@ -393,15 +360,32 @@ impl Bank {
     }
 }
 
-fn chunk_is_full(chunk: &[StagedImage]) -> bool {
-    chunk.len() >= IMPORT_CHUNK
-        || chunk.iter().map(|staged| staged.bytes.len()).sum::<usize>() >= IMPORT_CHUNK_BYTES
+#[derive(Default)]
+struct Chunk {
+    images: Vec<StagedImage>,
+    bytes: usize,
+}
+
+impl Chunk {
+    fn push(&mut self, staged: StagedImage) {
+        self.bytes = self.bytes.saturating_add(staged.bytes.len());
+        self.images.push(staged);
+    }
+
+    fn is_full(&self) -> bool {
+        self.images.len() >= IMPORT_CHUNK || self.bytes >= IMPORT_CHUNK_BYTES
+    }
+
+    fn take(&mut self) -> Vec<StagedImage> {
+        self.bytes = 0;
+        mem::take(&mut self.images)
+    }
 }
 
 fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     ImportFailure {
         path,
-        reason: Report(error).to_string(),
+        reason: error.to_string(),
     }
 }
 
@@ -409,9 +393,9 @@ fn read_image(tree: &Tree<'_>, path: &Path) -> Result<Vec<u8>, BankError> {
     tree.read(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
 }
 
-fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Findings) {
+fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Redaction) {
     if findings.dropped > 0 || findings.redacted > 0 {
-        report.dropped_keys.push(DroppedKeys {
+        report.drop_keys(DroppedKeys {
             path,
             dropped: findings.dropped,
             redacted: findings.redacted,

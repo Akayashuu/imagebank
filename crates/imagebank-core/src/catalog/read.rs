@@ -3,34 +3,42 @@ use std::collections::HashSet;
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
+use super::plan::plan_for;
 use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
-use super::{Catalog, from_millis, id_of};
+use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
-use crate::error::{BankError, Missing};
+use crate::error::{BankError, IndexAction, Missing};
 use crate::image::{ImageFormat, ImageHash};
-use crate::listing::{CollectionSummary, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery};
+use crate::listing::{
+    CollectionSummary, Cursor, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery,
+};
 use crate::name::Slug;
 
 impl Catalog {
     pub(crate) fn entry(&self, id: EntryId) -> Result<Entry, BankError> {
-        self.read(|connection| entry_in(connection, id))
+        self.read(IndexAction::Read, |connection| entry_in(connection, id))
     }
 
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
-        self.read(|connection| {
-            let filter = Filter::from_query(query);
-            let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", filter.clause());
-            let total: i64 =
-                connection.query_row(&count_sql, params_from_iter(&filter.values), |row| row.get(0))?;
-            let page_sql = format!("{} LIMIT ? OFFSET ?", filter.ordered_entries_sql());
-            let mut values = filter.values;
+        self.snapshot(IndexAction::Search, |connection| {
+            let choice = plan_for(connection, query)?;
+            let counted = Filter::from_query(query, ENTRY_JOINS, None);
+            let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", counted.clause());
+            let total: i64 = connection
+                .query_row(&count_sql, params_from_iter(&counted.values), |row| row.get(0))
+                .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
+            let page = Filter::from_query(query, choice.joins, choice.tag).after(query.after);
+            let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
+            let mut values = page.values;
             values.push(SqlValue::Integer(i64::from(query.limit)));
             values.push(SqlValue::Integer(i64::from(query.offset)));
             let entries = read_entries(connection, &page_sql, &values)?;
+            let next = next_cursor(&entries, query.limit);
             Ok(SearchPage {
                 entries,
                 total: u64::try_from(total).map_err(BankError::corrupt)?,
+                next,
             })
         })
     }
@@ -41,16 +49,16 @@ impl Catalog {
         collection: &Slug,
         mut visit: impl FnMut(Entry) -> Result<(), BankError>,
     ) -> Result<(), BankError> {
-        let filter = Filter::from_query(&SearchQuery {
-            project: Some(project.clone()),
-            collection: Some(collection.clone()),
-            ..SearchQuery::default()
-        });
-        let sql = format!(
-            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.name",
-            filter.clause()
+        let filter = Filter::from_query(
+            &SearchQuery {
+                project: Some(project.clone()),
+                collection: Some(collection.clone()),
+                ..SearchQuery::default()
+            },
+            ENTRY_JOINS,
+            None,
         );
-        let mut statement = connection.prepare(&sql)?;
+        let mut statement = connection.prepare(&filter.ordered_entries_sql())?;
         let rows = statement.query_map(params_from_iter(&filter.values), RawEntry::from_row)?;
         for raw in rows {
             visit(raw.map_err(BankError::from).and_then(RawEntry::into_entry)?)?;
@@ -59,7 +67,7 @@ impl Catalog {
     }
 
     pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             project_id(connection, project)?
                 .map(|_| ())
                 .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))
@@ -67,7 +75,7 @@ impl Catalog {
     }
 
     pub(crate) fn require_collection(&self, project: &Slug, collection: &Slug) -> Result<(), BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             id_of(
                 connection,
                 "SELECT c.id FROM collection c JOIN project p ON p.id = c.project_id \
@@ -85,7 +93,7 @@ impl Catalog {
     }
 
     pub(crate) fn projects(&self) -> Result<Vec<ProjectSummary>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let mut statement = connection.prepare(
                 "SELECT p.name, p.description, p.created_at, \
                  (SELECT count(*) FROM collection c WHERE c.project_id = p.id), \
@@ -116,7 +124,9 @@ impl Catalog {
     }
 
     pub(crate) fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
-        self.read(|connection| Self::collections_in(connection, project))
+        self.read(IndexAction::Read, |connection| {
+            Self::collections_in(connection, project)
+        })
     }
 
     pub(crate) fn collections_in(
@@ -155,7 +165,7 @@ impl Catalog {
     }
 
     pub(crate) fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             entry_in(connection, id)?;
             let mut statement = connection.prepare(
                 "SELECT at, actor, field, before, after FROM journal WHERE entry_id = ? ORDER BY id",
@@ -185,7 +195,7 @@ impl Catalog {
     }
 
     pub(crate) fn image_format(&self, hash: &ImageHash) -> Result<ImageFormat, BankError> {
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let format: Option<String> = connection
                 .query_row(
                     "SELECT format FROM image WHERE hash = ?",
@@ -206,7 +216,7 @@ impl Catalog {
         }
         let placeholders = vec!["?"; hashes.len()].join(", ");
         let sql = format!("SELECT hash FROM image WHERE hash IN ({placeholders})");
-        self.read(|connection| {
+        self.read(IndexAction::Read, |connection| {
             let mut statement = connection.prepare(&sql)?;
             let stored = statement
                 .query_map(params_from_iter(hashes.iter().map(|hash| hash.as_str())), |row| {
@@ -222,7 +232,9 @@ impl Catalog {
         project: &Slug,
         collection: &Slug,
     ) -> Result<HashSet<String>, BankError> {
-        self.read(|connection| collection_names(connection, project, collection))
+        self.read(IndexAction::Read, |connection| {
+            collection_names(connection, project, collection)
+        })
     }
 }
 
@@ -262,14 +274,17 @@ fn count(value: i64) -> Result<u64, BankError> {
     u64::try_from(value).map_err(BankError::corrupt)
 }
 
+#[derive(Clone)]
 struct Filter {
+    joins: &'static str,
     conditions: Vec<String>,
     values: Vec<SqlValue>,
 }
 
 impl Filter {
-    fn from_query(query: &SearchQuery) -> Self {
+    fn from_query(query: &SearchQuery, joins: &'static str, driving_tag: Option<&Slug>) -> Self {
         let mut filter = Self {
+            joins,
             conditions: Vec::new(),
             values: Vec::new(),
         };
@@ -290,6 +305,9 @@ impl Filter {
                 [text(tag.as_str())],
             );
         }
+        if let Some(tag) = driving_tag {
+            filter.add("t.tag = ?", [text(tag.as_str())]);
+        }
         if let Some(rating) = query.min_rating {
             filter.add("a.rating >= ?", [SqlValue::Integer(i64::from(rating.get()))]);
         }
@@ -302,8 +320,8 @@ impl Filter {
         if let Some(needle) = query.text.as_deref().filter(|needle| !needle.trim().is_empty()) {
             let pattern = like_pattern(&casefold(needle.trim()));
             filter.add(
-                "(casefold(e.name) LIKE ? ESCAPE '\\' OR casefold(g.prompt) LIKE ? ESCAPE '\\' \
-                 OR casefold(g.negative) LIKE ? ESCAPE '\\' OR casefold(a.note) LIKE ? ESCAPE '\\')",
+                "(e.name_casefold LIKE ? ESCAPE '\\' OR g.prompt_casefold LIKE ? ESCAPE '\\' \
+                 OR g.negative_casefold LIKE ? ESCAPE '\\' OR a.note_casefold LIKE ? ESCAPE '\\')",
                 [text(&pattern), text(&pattern), text(&pattern), text(&pattern)],
             );
         }
@@ -312,9 +330,23 @@ impl Filter {
 
     fn ordered_entries_sql(&self) -> String {
         format!(
-            "SELECT {ENTRY_COLUMNS} {ENTRY_JOINS} {} ORDER BY e.created_at DESC, e.id DESC",
+            "SELECT {ENTRY_COLUMNS} {} {} ORDER BY e.created_at DESC, e.id DESC",
+            self.joins,
             self.clause()
         )
+    }
+
+    fn after(mut self, cursor: Option<Cursor>) -> Self {
+        if let Some(cursor) = cursor {
+            self.add(
+                "(e.created_at, e.id) < (?, ?)",
+                [
+                    SqlValue::Integer(to_millis(cursor.created_at)),
+                    SqlValue::Integer(cursor.id.get()),
+                ],
+            );
+        }
+        self
     }
 
     fn add(&mut self, condition: impl Into<String>, values: impl IntoIterator<Item = SqlValue>) {
@@ -331,6 +363,25 @@ impl Filter {
     }
 }
 
+#[cfg(test)]
+pub(super) fn search_plan(connection: &Connection, query: &SearchQuery) -> Result<String, BankError> {
+    let choice = plan_for(connection, query)?;
+    let filter = Filter::from_query(query, choice.joins, choice.tag);
+    let sql = format!("EXPLAIN QUERY PLAN {} LIMIT 100", filter.ordered_entries_sql());
+    let mut statement = connection.prepare(&sql)?;
+    let details = statement.query_map(params_from_iter(&filter.values), |row| row.get::<_, String>(3))?;
+    let lines: Vec<String> = details.collect::<Result<_, _>>()?;
+    Ok(lines.join("\n"))
+}
+
+fn next_cursor(entries: &[Entry], limit: u32) -> Option<Cursor> {
+    let full = usize::try_from(limit).is_ok_and(|limit| entries.len() >= limit);
+    entries.last().filter(|_| full).map(|last| Cursor {
+        created_at: last.created_at,
+        id: last.id,
+    })
+}
+
 fn read_entries(connection: &Connection, sql: &str, values: &[SqlValue]) -> Result<Vec<Entry>, BankError> {
     let mut statement = connection.prepare(sql)?;
     let entries = statement
@@ -340,7 +391,7 @@ fn read_entries(connection: &Connection, sql: &str, values: &[SqlValue]) -> Resu
     Ok(entries)
 }
 
-fn text(value: &str) -> SqlValue {
+pub(super) fn text(value: &str) -> SqlValue {
     SqlValue::Text(value.to_owned())
 }
 
@@ -362,17 +413,20 @@ mod tests {
     use rusqlite::params_from_iter;
     use tempfile::TempDir;
 
+    use super::super::plan::plan_for;
     use super::{Catalog, Filter};
+    use crate::error::IndexAction;
     use crate::listing::SearchQuery;
     use crate::root::PinnedDir;
 
-    fn plan_for(query: &SearchQuery) -> String {
+    fn listing_plan(query: &SearchQuery) -> String {
         let directory = TempDir::new().expect("temp dir");
         let root = PinnedDir::open_root(directory.path()).expect("root");
         let catalog = Catalog::open(&root, "imagebank.db").expect("catalog");
-        let filter = Filter::from_query(query);
         catalog
-            .read(|connection| {
+            .read(IndexAction::Read, |connection| {
+                let choice = plan_for(connection, query)?;
+                let filter = Filter::from_query(query, choice.joins, choice.tag);
                 let sql = format!("EXPLAIN QUERY PLAN {}", filter.ordered_entries_sql());
                 let mut statement = connection.prepare(&sql)?;
                 let details =
@@ -390,13 +444,13 @@ mod tests {
             collection: Some("collection".parse().expect("slug")),
             ..SearchQuery::default()
         };
-        let plan = plan_for(&query);
+        let plan = listing_plan(&query);
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 
     #[test]
     fn the_whole_catalog_listing_reads_its_entries_in_order_without_sorting() {
-        let plan = plan_for(&SearchQuery::default());
+        let plan = listing_plan(&SearchQuery::default());
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 }

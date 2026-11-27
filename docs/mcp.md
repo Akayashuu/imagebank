@@ -12,17 +12,25 @@ so no `imagebank serve` needs to run.
 }
 ```
 
-The actor of every write is `agent:` followed by the client's
+The actor of every write is `agent:declared:` followed by the client's
 `clientInfo.name` from its `initialize` call, normalized to a slug
-(`Claude Code` becomes `agent:claude-code`), and `agent:unknown` when the
-client sends no usable name.
+(`Claude Code` becomes `agent:declared:claude-code`), and `agent:unknown`
+when the client sends no usable name or the declared name is too long for an
+actor.
+Journal rows written before the `agent:declared:` prefix kept `agent:<name>`;
+filters on the actor must match both forms.
+
+The `clientInfo.name` is a label the client chooses, not an identity: any
+client can claim any name, and the journal records it as declared. The
+server does not verify it. Use it to tell clients apart in a review, never as
+proof of who made a change.
 
 ## Tools
 
 | Tool | Does |
 |---|---|
 | `bank_projects` | lists projects with their collections and entry counts |
-| `bank_search` | finds entries; same filters as the HTTP search |
+| `bank_search` | finds entries; same filters as the HTTP search, and `after` takes the `next` of the previous page (a malformed one is a tool error) |
 | `bank_get` | one entry with its generation and annotation; `view: true` also returns the image itself so the agent can look at it |
 | `bank_add` | adds a local image file with its generation parameters and an optional first annotation |
 | `bank_annotate` | changes status, rating, note, tags of one entry; one change moves at most 256 tags, an entry holds at most 1024 tags, and a note holds at most 64 KiB; over any of these the tool answers an error and writes nothing |
@@ -81,6 +89,13 @@ a link given as that folder is followed. It never follows a symbolic link found
 under that folder. A link to a file, a link to a folder, and a batch folder that
 is a link to another place are each listed in the report's `failures` with the
 reason "a link is not followed", and nothing behind them is read or imported.
+
+## Paths in replies
+
+A reply to an MCP client may carry a path only relative to a folder the client
+admitted with `--allow-root`, such as `pets/sub/secret.png` under an allowed
+folder. It never carries an absolute path, a host directory, or OS, SQL or
+parser text. The full path goes only to the server's log.
 
 ## Guidance for agents
 

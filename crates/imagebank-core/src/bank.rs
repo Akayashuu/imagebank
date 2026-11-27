@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde::Serialize;
+
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
@@ -12,10 +14,24 @@ use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, InvalidInput, Missing};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
-use crate::listing::{CollectionSummary, JournalRow, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery};
+use crate::import::secrets::Redaction;
+use crate::listing::{
+    CollectionSummary, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
+};
 use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within, lock_sweep_within};
 use crate::name::{Actor, Slug};
 use crate::root::PinnedDir;
+use crate::text::{MAX_SEARCH_TEXT_BYTES, check_text};
+
+/// An entry as stored, with the secrets its generation lost on the way in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Added {
+    /// The entry as stored.
+    #[serde(flatten)]
+    pub entry: Entry,
+    /// Keys dropped and values redacted from the generation, counts only.
+    pub redaction: Redaction,
+}
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -146,20 +162,45 @@ impl Bank {
     /// [`BankError::Conflict`] when the name is taken in that collection,
     /// [`BankError::Confusable`] when another name there reads the same, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
+    ///
+    /// Secrets in the generation are dropped or redacted first, as [`Bank::add_reporting`] reports.
     pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
+        self.add_reporting(bytes, entry, actor).map(|added| added.entry)
+    }
+
+    /// Stores an image like [`Bank::add`] and reports what was dropped or redacted from its generation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Image`] when the bytes are not a stored format,
+    /// [`BankError::Held`] when a collection holds the bank past the wait,
+    /// [`BankError::Conflict`] when the name is taken in that collection,
+    /// [`BankError::Confusable`] when another name there reads the same, and
+    /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
+    pub fn add_reporting(
+        &self,
+        bytes: impl AsRef<[u8]>,
+        entry: &NewEntry,
+        actor: &Actor,
+    ) -> Result<Added, BankError> {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
+        let (entry, redaction) = entry.scrubbed();
+        entry.check_text_limits()?;
         entry.annotation.check_limits()?;
         let writing = lock_shared_within(&self.anchor, SHARED_LOCK_WAIT)?;
-        self.catalog.check_name_free(entry)?;
+        self.catalog.check_name_free(&entry)?;
         let mut written = Vec::new();
         let outcome = self
             .blobs
             .put_all([(&image, bytes)], &mut written)
-            .and_then(|()| self.catalog.add_entry(entry, &image, actor));
+            .and_then(|()| self.catalog.add_entry(&entry, &image, actor));
         drop(writing);
         match outcome {
-            Ok(added) => Ok(added),
+            Ok(added) => Ok(Added {
+                entry: added,
+                redaction,
+            }),
             Err(error) => {
                 self.remove_unreferenced(&written);
                 Err(error)
@@ -255,7 +296,8 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// Returns [`BankError::Input`] when the page size is out of range or a
+    /// Returns [`BankError::Input`] when the page size is out of range, when
+    /// more than [`MAX_FILTER_VALUES`] statuses or tags are given, or when a
     /// collection is given without its project, and [`BankError::NotFound`]
     /// when the project, or the collection in it, does not exist.
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
@@ -265,6 +307,10 @@ impl Bank {
                 max: MAX_PAGE,
             }
             .into());
+        }
+        check_filter_counts(query)?;
+        if let Some(text) = &query.text {
+            check_text("search text", text, MAX_SEARCH_TEXT_BYTES)?;
         }
         if query.collection.is_some() && query.project.is_none() {
             return Err(InvalidInput::CollectionWithoutProject.into());
@@ -359,6 +405,16 @@ impl Bank {
         self.catalog.image_format(hash)
     }
 
+    /// The format and the path of an image's blob, for callers that report the path on failure.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::NotFound`] when no image has that hash.
+    pub fn image_file(&self, hash: &ImageHash) -> Result<(ImageFormat, PathBuf), BankError> {
+        let format = self.catalog.image_format(hash)?;
+        Ok((format, self.blobs.path(hash, format)))
+    }
+
     /// The format and an open file of an image, for callers that stream it without holding it.
     ///
     /// The file is hashed before it is returned, so a stored file that does not hash to its name is
@@ -435,3 +491,15 @@ fn kept_hash(garbage: &Garbage) -> Option<ImageHash> {
 
 #[cfg(test)]
 mod tests;
+fn check_filter_counts(query: &SearchQuery) -> Result<(), InvalidInput> {
+    for (what, count) in [("statuses", query.statuses.len()), ("tags", query.tags.len())] {
+        if count > MAX_FILTER_VALUES {
+            return Err(InvalidInput::TooManyFilters {
+                what,
+                count,
+                max: MAX_FILTER_VALUES,
+            });
+        }
+    }
+    Ok(())
+}

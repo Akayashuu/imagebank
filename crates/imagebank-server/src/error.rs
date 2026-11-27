@@ -1,14 +1,19 @@
 use std::fmt::Display;
 
 use axum::Json;
+use std::error::Error as StdError;
+use std::io::{self, ErrorKind};
+
 use axum::extract::multipart::{MultipartError, MultipartRejection};
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::http::StatusCode;
+use axum::http::{HeaderValue, StatusCode, header::CONNECTION, header::RETRY_AFTER};
 use axum::response::{IntoResponse, Response};
 use imagebank_core::{BankError, Report, UnsupportedImage};
 use serde::Serialize;
 use thiserror::Error;
 use tokio::task::JoinError;
+
+use crate::progress::BodyBudgetExceeded;
 
 #[derive(Debug, Error)]
 pub(crate) enum ApiError {
@@ -16,6 +21,8 @@ pub(crate) enum ApiError {
     Bank(#[from] BankError),
     #[error("{reason}")]
     Invalid { reason: String },
+    #[error("the body does not fit the request")]
+    Malformed { detail: String },
     #[error("the body is over the size limit")]
     TooLarge,
     #[error("the Host header is not this server's address")]
@@ -28,8 +35,12 @@ pub(crate) enum ApiError {
     ClientHeaderRequired,
     #[error("the worker running the request stopped")]
     Worker(#[from] JoinError),
-    #[error("too many writes are waiting, try again")]
+    #[error("the server is at capacity, retry in 10 seconds")]
     Saturated,
+    #[error("the server is at capacity, retry in 10 seconds")]
+    BodyBudget,
+    #[error("the upload stopped arriving, send it again")]
+    Stalled,
 }
 
 impl ApiError {
@@ -39,17 +50,24 @@ impl ApiError {
         }
     }
 
+    pub(crate) fn malformed(detail: impl Display) -> Self {
+        Self::Malformed {
+            detail: detail.to_string(),
+        }
+    }
+
     fn status(&self) -> (StatusCode, &'static str) {
         match self {
             Self::Bank(error) => bank_status(error),
-            Self::Invalid { .. } => (StatusCode::BAD_REQUEST, "invalid"),
+            Self::Invalid { .. } | Self::Malformed { .. } => (StatusCode::BAD_REQUEST, "invalid"),
             Self::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
             Self::MisdirectedHost => (StatusCode::MISDIRECTED_REQUEST, "misdirected"),
             Self::ForeignOrigin => (StatusCode::FORBIDDEN, "forbidden_origin"),
             Self::CrossSite => (StatusCode::FORBIDDEN, "cross_site"),
             Self::ClientHeaderRequired => (StatusCode::FORBIDDEN, "client_header_required"),
             Self::Worker(_) => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
-            Self::Saturated => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+            Self::Saturated | Self::BodyBudget => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
+            Self::Stalled => (StatusCode::REQUEST_TIMEOUT, "stalled"),
         }
     }
 }
@@ -72,7 +90,8 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Io { .. }
         | BankError::Refused { .. }
         | BankError::Integrity { .. }
-        | BankError::Database(_)
+        | BankError::Database { .. }
+        | BankError::Migration { .. }
         | BankError::Corrupt { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
     }
 }
@@ -91,16 +110,31 @@ struct ErrorDetail {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         let (status, code) = self.status();
-        let message = if status.is_server_error() {
-            tracing::error!(error = %Report(&self), "request failed");
+        let retry = matches!(self, Self::Saturated | Self::BodyBudget);
+        let message = if status.is_server_error() && !retry {
+            tracing::error!(error = %Report(&self), detail = ?self, "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
-            Report(&self).to_string()
+            if let Self::Malformed { detail } = &self {
+                tracing::debug!(%detail, "request body rejected");
+            }
+            self.to_string()
         };
         let body = ErrorBody {
             error: ErrorDetail { code, message },
         };
-        (status, Json(body)).into_response()
+        let mut response = (status, Json(body)).into_response();
+        if retry {
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from_static("10"));
+        }
+        if matches!(self, Self::BodyBudget | Self::Stalled) {
+            response
+                .headers_mut()
+                .insert(CONNECTION, HeaderValue::from_static("close"));
+        }
+        response
     }
 }
 
@@ -108,15 +142,19 @@ impl From<MultipartError> for ApiError {
     fn from(error: MultipartError) -> Self {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
+        } else if over_budget(&error) {
+            Self::BodyBudget
+        } else if timed_out(&error) {
+            Self::Stalled
         } else {
-            Self::invalid(error.body_text())
+            Self::malformed(error.body_text())
         }
     }
 }
 
 impl From<MultipartRejection> for ApiError {
     fn from(rejection: MultipartRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
 }
 
@@ -124,20 +162,47 @@ impl From<JsonRejection> for ApiError {
     fn from(rejection: JsonRejection) -> Self {
         if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
             Self::TooLarge
+        } else if over_budget(&rejection) {
+            Self::BodyBudget
+        } else if timed_out(&rejection) {
+            Self::Stalled
         } else {
-            Self::invalid(rejection.body_text())
+            Self::malformed(rejection.body_text())
         }
     }
 }
 
 impl From<QueryRejection> for ApiError {
     fn from(rejection: QueryRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
 }
 
 impl From<PathRejection> for ApiError {
     fn from(rejection: PathRejection) -> Self {
-        Self::invalid(rejection.body_text())
+        Self::malformed(rejection.body_text())
     }
+}
+
+fn timed_out(error: &(dyn StdError + 'static)) -> bool {
+    caused_by(error, |cause| {
+        cause
+            .downcast_ref::<io::Error>()
+            .is_some_and(|source| source.kind() == ErrorKind::TimedOut)
+    })
+}
+
+fn over_budget(error: &(dyn StdError + 'static)) -> bool {
+    caused_by(error, <dyn StdError + 'static>::is::<BodyBudgetExceeded>)
+}
+
+fn caused_by(error: &(dyn StdError + 'static), is_cause: impl Fn(&(dyn StdError + 'static)) -> bool) -> bool {
+    let mut current = Some(error);
+    while let Some(cause) = current {
+        if is_cause(cause) {
+            return true;
+        }
+        current = cause.source();
+    }
+    false
 }

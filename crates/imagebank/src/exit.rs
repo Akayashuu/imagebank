@@ -45,7 +45,8 @@ impl Exit {
             BankError::Io { .. }
             | BankError::Refused { .. }
             | BankError::Integrity { .. }
-            | BankError::Database(_)
+            | BankError::Database { .. }
+            | BankError::Migration { .. }
             | BankError::Corrupt { .. } => Self::IoError,
         }
     }
@@ -60,6 +61,7 @@ impl From<&Failure> for Exit {
                 Self::Config
             }
             Failure::Write(_)
+            | Failure::OptionsFile(_)
             | Failure::Encode(_)
             | Failure::Runtime(_)
             | Failure::Serve(_)

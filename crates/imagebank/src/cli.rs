@@ -131,9 +131,12 @@ pub(crate) struct GenerationArgs {
     /// The requested size in pixels.
     #[arg(long, requires = "generator")]
     pub(crate) size: Option<u32>,
-    /// Every other parameter, as a JSON object.
-    #[arg(long, requires = "generator")]
+    /// Every other parameter, as a JSON object. Visible to other local accounts in the process list: prefer `--options-file`.
+    #[arg(long, requires = "generator", conflicts_with = "options_file")]
     pub(crate) options: Option<String>,
+    /// Every other parameter, as a JSON object read from this file, or from stdin for `-`.
+    #[arg(long, requires = "generator", value_name = "PATH", conflicts_with = "options")]
+    pub(crate) options_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]
@@ -184,6 +187,9 @@ pub(crate) struct SearchArgs {
     /// Entries to skip.
     #[arg(long, default_value_t = 0)]
     pub(crate) offset: u32,
+    /// Continue after the `next` of the previous page.
+    #[arg(long)]
+    pub(crate) after: Option<String>,
 }
 
 #[cfg(test)]

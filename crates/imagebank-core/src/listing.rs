@@ -1,15 +1,21 @@
 use std::fmt;
+use std::str::FromStr;
 
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::annotation::{Rating, Status};
-use crate::entry::Entry;
+use crate::entry::{Entry, EntryId};
+use crate::error::InvalidInput;
 use crate::name::{Actor, Slug};
 
 /// The largest page a search returns.
 pub const MAX_PAGE: u32 = 500;
+
+/// The most statuses, and the most tags, one search takes.
+pub const MAX_FILTER_VALUES: usize = 64;
+
 /// The page a search returns when it gives no limit.
 pub const DEFAULT_PAGE: u32 = 100;
 
@@ -36,6 +42,8 @@ pub struct SearchQuery {
     pub limit: u32,
     /// Skip this many entries first.
     pub offset: u32,
+    /// Continue after the entry this cursor marks, the [`SearchPage::next`] of the previous page.
+    pub after: Option<Cursor>,
 }
 
 impl Default for SearchQuery {
@@ -51,7 +59,53 @@ impl Default for SearchQuery {
             text: None,
             limit: DEFAULT_PAGE,
             offset: 0,
+            after: None,
         }
+    }
+}
+
+/// The position of an entry in a search, to continue the search after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    /// When the entry was created.
+    pub created_at: Timestamp,
+    /// The entry.
+    pub id: EntryId,
+}
+
+impl fmt::Display for Cursor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.created_at.as_millisecond(), self.id)
+    }
+}
+
+impl FromStr for Cursor {
+    type Err = InvalidInput;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (millis, id) = text.split_once('.').ok_or(InvalidInput::Cursor)?;
+        if !is_canonical_digits(millis) || !is_canonical_digits(id) {
+            return Err(InvalidInput::Cursor);
+        }
+        let created_at = millis
+            .parse::<i64>()
+            .ok()
+            .and_then(|millis| Timestamp::from_millisecond(millis).ok())
+            .ok_or(InvalidInput::Cursor)?;
+        let id = id.parse::<EntryId>().ok().ok_or(InvalidInput::Cursor)?;
+        Ok(Self { created_at, id })
+    }
+}
+
+fn is_canonical_digits(text: &str) -> bool {
+    !text.is_empty()
+        && text.bytes().all(|byte| byte.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'))
+}
+
+impl Serialize for Cursor {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
     }
 }
 
@@ -62,6 +116,8 @@ pub struct SearchPage {
     pub entries: Vec<Entry>,
     /// How many entries match in all pages.
     pub total: u64,
+    /// Where the next page starts, when this page is full; pass it as [`SearchQuery::after`].
+    pub next: Option<Cursor>,
 }
 
 /// A project with its counts.
@@ -149,4 +205,55 @@ pub struct JournalRow {
     pub before: Option<String>,
     /// The value after, absent for a removal.
     pub after: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str::FromStr;
+
+    use super::Cursor;
+
+    #[test]
+    fn a_canonical_cursor_reads_back_as_the_same_text() {
+        for text in ["0.1", "1795695318810.1"] {
+            let cursor = Cursor::from_str(text).unwrap_or_else(|error| panic!("{text}: {error}"));
+            assert_eq!(cursor.to_string(), text);
+        }
+    }
+
+    #[test]
+    fn a_non_canonical_or_signed_cursor_is_refused() {
+        for text in [
+            "+1795695318810.1",
+            "1795695318810.+1",
+            "01795695318810.1",
+            "1795695318810.01",
+            "-0.1",
+            "-1.1",
+            "-1795695318810.9",
+            "1795695318810.-1",
+            "--1.1",
+            "+.1",
+            "1795695318810.",
+            ".1",
+            "1795695318810",
+            "",
+            " 1795695318810.1",
+            "1795695318810.1 ",
+            "1795695318810.0",
+            "1795695318810.1.2",
+            "99999999999999999999.1",
+        ] {
+            assert!(Cursor::from_str(text).is_err(), "{text:?} must be refused");
+        }
+    }
+
+    #[test]
+    fn a_refused_cursor_message_does_not_echo_the_input() {
+        let text = "1700000000000.5".repeat(700);
+        let message = Cursor::from_str(&text).unwrap_err().to_string();
+        assert!(message.len() < 200, "{} bytes", message.len());
+        assert!(!message.contains(&text));
+        assert!(!message.contains("1700000000000"));
+    }
 }

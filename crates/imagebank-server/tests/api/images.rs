@@ -1,3 +1,5 @@
+use std::fs;
+
 use super::support::*;
 
 #[tokio::test]
@@ -151,4 +153,54 @@ async fn an_upload_confusable_with_a_stored_name_answers_conflict() {
         error_of(&app, upload(&png(10), "сор.png", &entry)).await,
         (StatusCode::CONFLICT, "conflict".to_owned())
     );
+}
+
+#[tokio::test]
+async fn an_io_failure_in_the_bank_answers_without_a_path() {
+    let (directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let (_, added) = json_of(&app, upload(&png(11), "gone.png", &entry)).await;
+    let hash = added["image"]["hash"].as_str().unwrap().to_owned();
+    fs::remove_dir_all(directory.path().join("blobs")).unwrap();
+    let (status, body) = json_of(&app, get(&format!("/v1/images/{hash}"))).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert!(!body.to_string().contains(&*directory.path().to_string_lossy()));
+}
+
+#[tokio::test]
+async fn an_upload_names_its_source_by_file_name_not_by_an_absolute_path() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets", "source_path": "/srv/private/photo.png"});
+    let (_, body) = json_of(&app, upload(&png(12), "photo.png", &entry)).await;
+    assert!(!body.to_string().contains("/srv/private"));
+    assert!(body.to_string().contains("\"photo.png\""));
+}
+
+#[tokio::test]
+async fn an_upload_with_a_parent_step_in_its_source_is_stored_as_its_file_name() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets", "source_path": "../../x/photo.png"});
+    let (_, body) = json_of(&app, upload(&png(12), "photo.png", &entry)).await;
+    assert!(!body.to_string().contains("../"));
+    assert!(body.to_string().contains("\"photo.png\""));
+}
+
+#[tokio::test]
+async fn an_upload_keeps_no_generation_secret_and_says_what_it_dropped() {
+    let (_directory, app) = app();
+    let entry = json!({
+        "project": "enderbot", "collection": "pets",
+        "generation": {"generator": "pixellab", "options": {
+            "api_key": "sk-LEAKKEY123456789", "steps": 20, "style": "sk-LEAKTOKEN123456789"
+        }}
+    });
+    let (status, added) = json_of(&app, upload(&png(9), "secret.png", &entry)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(added["redaction"]["dropped"], 1);
+    assert_eq!(added["redaction"]["redacted"], 1);
+    let id = added["id"].as_i64().unwrap();
+    let (_, stored) = send(&app, get(&format!("/v1/entries/{id}"))).await;
+    let stored = String::from_utf8(stored).unwrap();
+    assert!(!stored.contains("LEAK"), "{stored}");
+    assert!(!stored.contains("api_key"), "{stored}");
 }

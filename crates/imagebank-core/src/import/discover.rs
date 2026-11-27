@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::vec;
 
 use super::tree::Tree;
-use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE, MANIFEST_IS_LINK};
+use super::{ImportFailure, ImportReport, LINK_NOT_FOLLOWED, MANIFEST_FILE, MANIFEST_IS_LINK};
 use crate::Report;
 use crate::error::{BankError, InvalidInput, Refusal};
 use crate::file::{Entry, Kind};
@@ -28,7 +28,7 @@ pub(super) enum ImageName {
 
 pub(super) struct Discovery {
     pub(super) batches: Vec<Batch>,
-    pub(super) failures: Vec<ImportFailure>,
+    pub(super) report: ImportReport,
     pub(super) images: Vec<PathBuf>,
 }
 
@@ -48,17 +48,19 @@ struct Level {
 pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     let mut scan = Scan::default();
     walk(tree, &mut scan)?;
+    let mut report = ImportReport::default();
+    for path in scan.links {
+        report.refuse(ImportFailure {
+            reason: link_reason(&path).to_owned(),
+            path,
+        });
+    }
+    for failure in scan.failures {
+        report.refuse(failure);
+    }
     let mut found = Discovery {
         batches: Vec::new(),
-        failures: scan
-            .links
-            .into_iter()
-            .map(|path| ImportFailure {
-                reason: link_reason(&path).to_owned(),
-                path,
-            })
-            .chain(scan.failures)
-            .collect(),
+        report,
         images: scan.images,
     };
     if is_file(tree, Path::new(MANIFEST_FILE))? {
@@ -78,7 +80,7 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
             .iter()
             .filter(|image| image.parent() == Some(Path::new("")))
         {
-            found.failures.push(ImportFailure {
+            found.report.refuse(ImportFailure {
                 path: image.clone(),
                 reason: "an image at the root is not in a batch folder, move it into one".to_owned(),
             });
@@ -187,7 +189,7 @@ fn push_batch(found: &mut Discovery, directory: &Path, tree: &Tree<'_>) -> Resul
     };
     match batch_of(directory, folder_name) {
         Ok(batch) => found.batches.push(batch),
-        Err(BankError::Name(error)) => found.failures.push(ImportFailure {
+        Err(BankError::Name(error)) => found.report.refuse(ImportFailure {
             path: directory.to_owned(),
             reason: Report(&error).to_string(),
         }),

@@ -13,6 +13,7 @@ use tracing_subscriber::filter::LevelFilter;
 use crate::failure::Failure;
 
 const BLOCKING_SHUTDOWN_BOUND: Duration = Duration::from_secs(15);
+const MAX_BLOCKING_THREADS: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stop {
@@ -53,7 +54,7 @@ impl Shutdown {
 
 pub(crate) const SOCKET_FILE: &str = "imagebank.sock";
 
-pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
+pub(crate) fn install_logging() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::builder()
@@ -62,8 +63,12 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         )
         .with_writer(io::stderr)
         .init();
+}
+
+pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
     let runtime = Builder::new_multi_thread()
         .enable_all()
+        .max_blocking_threads(MAX_BLOCKING_THREADS)
         .build()
         .map_err(Failure::Runtime)?;
     let outcome = runtime.block_on(async {
@@ -72,8 +77,9 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
             tracing::info!(data = %bank.root().display(), "set the bank directory to owner-only (0700)");
         }
         let listener = imagebank_server::bind(socket).await?;
+        let health = imagebank_server::bind_health(&imagebank_server::health_path(socket)).await?;
         tracing::info!(socket = %socket.display(), data = %bank.root().display(), "serving");
-        imagebank_server::serve(listener, bank, shutdown.wait())
+        imagebank_server::serve(listener, health, bank, shutdown.wait())
             .await
             .map_err(Failure::Serve)
     });

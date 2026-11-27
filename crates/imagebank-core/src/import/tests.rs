@@ -30,24 +30,37 @@ fn staged(bytes: usize) -> StagedImage {
 
 #[test]
 fn a_chunk_closes_once_it_reaches_the_byte_cap() {
-    let mut chunk = vec![staged(IMPORT_CHUNK_BYTES - 1)];
-    assert!(!chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    assert!(!chunk.is_full());
     chunk.push(staged(1));
-    assert!(chunk_is_full(&chunk));
+    assert!(chunk.is_full());
 }
 
 #[test]
 fn a_chunk_closes_after_the_file_that_crosses_the_byte_cap() {
-    let chunk = vec![staged(IMPORT_CHUNK_BYTES - 1), staged(1024)];
-    assert!(chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    chunk.push(staged(1024));
+    assert!(chunk.is_full());
 }
 
 #[test]
 fn a_chunk_closes_once_it_reaches_the_image_cap() {
-    let mut chunk: Vec<StagedImage> = (1..IMPORT_CHUNK).map(|_| staged(1)).collect();
-    assert!(!chunk_is_full(&chunk));
+    let mut chunk = Chunk::default();
+    (1..IMPORT_CHUNK).for_each(|_| chunk.push(staged(1)));
+    assert!(!chunk.is_full());
     chunk.push(staged(1));
-    assert!(chunk_is_full(&chunk));
+    assert!(chunk.is_full());
+}
+
+#[test]
+fn taking_a_chunk_starts_the_byte_count_over() {
+    let mut chunk = Chunk::default();
+    chunk.push(staged(IMPORT_CHUNK_BYTES - 1));
+    assert_eq!(chunk.take().len(), 1);
+    chunk.push(staged(1));
+    assert!(!chunk.is_full());
 }
 
 fn staged_image(name: &str, salt: u8) -> StagedImage {
@@ -129,13 +142,17 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
     bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
-    let mut chunk = vec![staged_image("сор", 2)];
+    let mut chunk = Chunk::default();
+    chunk.push(staged_image("сор", 2));
     let mut report = ImportReport::default();
     bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
     assert_eq!((report.added, report.skipped), (0, 0));
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
-    assert!(report.failures[0].reason.contains("cop"));
+    assert_eq!(
+        report.failures[0].reason,
+        "the name reads like another name in the collection"
+    );
 }
 
 #[test]
@@ -145,7 +162,9 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let actor: Actor = "owner".parse().unwrap();
     bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
     bank.blobs.refuse_removal = true;
-    let mut chunk = vec![staged_image("fresh", 2), staged_image("cop", 3)];
+    let mut chunk = Chunk::default();
+    chunk.push(staged_image("fresh", 2));
+    chunk.push(staged_image("cop", 3));
     let mut report = ImportReport::default();
     bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
     assert_eq!((report.added, report.skipped), (1, 1));
@@ -318,4 +337,95 @@ fn an_unreadable_file_in_a_batch_is_one_named_failure_and_the_rest_imports() {
     let failure = &report.failures[0];
     assert_eq!(failure.path, Path::new("shoot/frame_c.png"));
     assert_eq!(failure.reason, "cannot read this file");
+}
+
+#[test]
+fn an_oversize_manifest_is_reported_by_its_path_relative_to_the_import_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("batch");
+    fs::create_dir(&root).unwrap();
+    File::create(root.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
+    assert_eq!(
+        report.failures[0].reason,
+        "the file is larger than the 16777216 byte limit"
+    );
+    assert!(
+        !report.failures[0]
+            .reason
+            .contains(&*directory.path().to_string_lossy())
+    );
+}
+
+#[test]
+fn a_flood_of_refused_files_lists_the_first_1000_and_counts_the_rest() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("import");
+    let batch = root.join("batch");
+    fs::create_dir_all(&batch).unwrap();
+    for index in 0..1100 {
+        fs::write(batch.join(format!("bad{index}.png")), b"not an image").unwrap();
+    }
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1000);
+    assert_eq!(report.failures_omitted, 100);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_root_that_is_a_link_is_named_as_typed_not_by_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let target = directory.path().join("hostname.txt");
+    fs::write(&target, b"x").unwrap();
+    let link = directory.path().join("host");
+    symlink(&target, &link).unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let error = bank.import(&link, &options, &actor).unwrap_err();
+    assert_eq!(error.to_string(), "cannot list host");
+}
+
+#[test]
+fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let resolved = directory.path().join("batch");
+    fs::create_dir(&resolved).unwrap();
+    File::create(resolved.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&resolved, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
 }

@@ -137,18 +137,21 @@ impl McpServer {
 
     fn handle(&mut self, line: &[u8]) -> Option<Reply> {
         let request: Request = match serde_json::from_slice::<Value>(line) {
-            Err(error) => {
+            Err(_) => {
                 return Some(Reply::answer(
                     Value::Null,
-                    Err(RpcError::new(PARSE_ERROR, error.to_string())),
+                    Err(RpcError::new(PARSE_ERROR, "the message is not valid JSON")),
                 ));
             }
             Ok(message) => match serde_json::from_value(message) {
                 Ok(request) => request,
-                Err(error) => {
+                Err(_) => {
                     return Some(Reply::answer(
                         Value::Null,
-                        Err(RpcError::new(INVALID_REQUEST, error.to_string())),
+                        Err(RpcError::new(
+                            INVALID_REQUEST,
+                            "the message is not a JSON-RPC request",
+                        )),
                     ));
                 }
             },
@@ -175,14 +178,12 @@ impl McpServer {
             "ping" => Ok(Answer::Json(json!({}))),
             "tools/list" => Ok(Answer::Json(catalogue::tools())),
             "tools/call" => {
-                let call: CallParams = serde_json::from_value(params)
-                    .map_err(|error| RpcError::new(INVALID_PARAMS, error.to_string()))?;
+                let call: CallParams = serde_json::from_value(params).map_err(|_malformed| {
+                    RpcError::new(INVALID_PARAMS, "the params do not fit the method")
+                })?;
                 Ok(self.call_tool(&call.name, call.arguments))
             }
-            _unknown => Err(RpcError::new(
-                METHOD_NOT_FOUND,
-                format!("`{method}` is not a method of this server"),
-            )),
+            _unknown => Err(RpcError::new(METHOD_NOT_FOUND, "this server has no such method")),
         }
     }
 
@@ -199,7 +200,7 @@ impl McpServer {
         self.client = params
             .and_then(|params| params.client_info)
             .and_then(|client| Slug::normalize(&client.name).ok())
-            .and_then(|name| format!("agent:{name}").parse().ok());
+            .and_then(|name| format!("agent:declared:{name}").parse().ok());
         json!({
             "protocolVersion": version,
             "capabilities": {"tools": {}},
@@ -215,7 +216,10 @@ impl McpServer {
             .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
         match outcome {
             Ok(answer) => answer,
-            Err(error) => Answer::Json(call::failure(&error)),
+            Err(error) => {
+                _ = writeln!(io::stderr().lock(), "{}", failure_line(name, &error));
+                Answer::Json(call::failure(&error))
+            }
         }
     }
 
@@ -224,5 +228,21 @@ impl McpServer {
             Some(actor) => Ok(actor.clone()),
             None => Ok(UNKNOWN_CLIENT.parse()?),
         }
+    }
+}
+
+fn failure_line(name: &str, error: &call::ToolError) -> String {
+    format!("imagebank-mcp: tool {name:?} failed: {error:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{call, failure_line};
+
+    #[test]
+    fn a_tool_name_with_a_line_break_is_logged_on_one_line() {
+        let line = failure_line("bank_add\nimagebank-mcp: forged", &call::ToolError::Outside);
+        assert!(!line.contains('\n'));
+        assert!(line.contains("bank_add\\nimagebank-mcp: forged"));
     }
 }

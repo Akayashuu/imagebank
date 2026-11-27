@@ -1,8 +1,8 @@
 use std::io::{self, StdoutLock, Write};
 
 use imagebank_core::{
-    Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow, ProjectSummary,
-    Report, SearchPage, Slug,
+    Added, Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow,
+    ProjectSummary, SearchPage, Slug,
 };
 use serde::Serialize;
 
@@ -46,7 +46,7 @@ pub(crate) fn report(failure: &Failure) -> io::Result<()> {
     writeln!(
         io::stderr().lock(),
         "imagebank: {}",
-        Visible(&Report(failure).to_string())
+        Visible(&failure.to_string())
     )
 }
 
@@ -90,7 +90,11 @@ impl Printable for SearchPage {
                 entry.image.height
             )?;
         }
-        writeln!(sink, "{} of {} entries", self.entries.len(), self.total)
+        writeln!(sink, "{} of {} entries", self.entries.len(), self.total)?;
+        match &self.next {
+            Some(next) => writeln!(sink, "next\t{next}"),
+            None => Ok(()),
+        }
     }
 }
 
@@ -131,6 +135,20 @@ impl Printable for Entry {
             )?;
         }
         self.annotation.print(sink)
+    }
+}
+
+impl Printable for Added {
+    fn print(&self, sink: &mut dyn Write) -> io::Result<()> {
+        self.entry.print(sink)?;
+        if self.redaction.dropped > 0 || self.redaction.redacted > 0 {
+            writeln!(
+                sink,
+                "redaction\tdropped {} keys, redacted {} values",
+                self.redaction.dropped, self.redaction.redacted
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -176,8 +194,14 @@ impl Printable for ImportReport {
                 Visible(&failure.reason)
             )?;
         }
+        if self.failures_omitted > 0 {
+            writeln!(sink, "refused\t{} more not listed", self.failures_omitted)?;
+        }
         for cleanup in &self.cleanup_failures {
             writeln!(sink, "cleanup\tleftover blobs kept for gc\t{}", Visible(cleanup))?;
+        }
+        if self.cleanup_failures_omitted > 0 {
+            writeln!(sink, "cleanup\t{} more not listed", self.cleanup_failures_omitted)?;
         }
         for dropped in &self.dropped_keys {
             writeln!(
@@ -186,6 +210,13 @@ impl Printable for ImportReport {
                 Visible(&dropped.path.display().to_string()),
                 dropped.dropped,
                 dropped.redacted
+            )?;
+        }
+        if self.dropped_keys_omitted > 0 {
+            writeln!(
+                sink,
+                "dropped keys\t{} more not listed",
+                self.dropped_keys_omitted
             )?;
         }
         Ok(())
@@ -252,6 +283,25 @@ mod tests {
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
             "0 collections, added 0 images (0 linked to their job), skipped 0\ndropped keys\tpets\\u{1b}[2J/manifest.json\t1\tredacted values\t0\n"
+        );
+    }
+
+    #[test]
+    fn a_capped_list_says_how_many_entries_it_left_out() {
+        let mut output = Output {
+            sink: Vec::new(),
+            json: false,
+        };
+        let report = ImportReport {
+            failures_omitted: 3,
+            cleanup_failures_omitted: 2,
+            dropped_keys_omitted: 1,
+            ..ImportReport::default()
+        };
+        output.show(&report).unwrap();
+        assert_eq!(
+            String::from_utf8(output.sink).unwrap(),
+            "0 collections, added 0 images (0 linked to their job), skipped 0\nrefused\t3 more not listed\ncleanup\t2 more not listed\ndropped keys\t1 more not listed\n"
         );
     }
 
