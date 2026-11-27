@@ -261,6 +261,28 @@ above), so a long reading phase on a busy bank is the case to watch.
   migration 0002 and 0.063 s after. If the bank grows well past that, the path
   is an FTS5 table kept in step with those four columns; it is not built.
 
+### Residual: SQLite opens the database by path
+
+`rusqlite` takes a path, not a descriptor, so the open itself is not made
+through the held data directory: the name is checked before and after it, and
+`SQLITE_OPEN_NOFOLLOW` refuses a link on the final component. A link swapped
+in during the window between the check and the open is not caught by that
+open. This is accepted. The data directory is created and kept at mode `0700`
+and checked to be owned by the running user, so anything able to replace an
+entry inside it already runs as that user and could read or change the
+database directly. The bank does not defend against its own owner. FS round 6
+judges this residual.
+
+### WAL growth during a long read
+
+A reader holds a snapshot, and a checkpoint cannot go past the oldest snapshot
+still open, so the WAL keeps the commits made while that snapshot lives. The
+growth is therefore bounded by the length of the longest snapshot, not by the
+number of writes. Measured once: a 126 ms snapshot during which 417 adds ran
+left a WAL of 17,930,272 bytes. That is one run, not a curve. The bound is
+reasoned from how SQLite checkpoints, not measured across lengths. No keyset
+paging was added for this.
+
 ## Concurrency
 
 Every door opens its own connection per call. Any number of processes can
