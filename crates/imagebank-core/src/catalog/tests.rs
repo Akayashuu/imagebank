@@ -1,6 +1,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE;
 use rusqlite::{Connection, params};
@@ -285,15 +286,27 @@ fn a_database_swapped_for_a_link_after_the_check_is_refused_and_nothing_is_writt
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("catalog.sqlite");
     let outside = directory.path().join("outside.sqlite");
-    fs::write(&outside, b"").unwrap();
+    fs::write(&outside, b"victim").unwrap();
+    let past = SystemTime::now().checked_sub(Duration::from_secs(7200)).unwrap();
+    fs::File::open(&outside).unwrap().set_modified(past).unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
     let catalog = open_in(directory.path(), "catalog.sqlite");
     let outcome = catalog.connect_between(|| {
         fs::remove_file(&path).unwrap();
         symlink(&outside, &path).unwrap();
     });
-    let refusal = outcome.err();
-    assert!(refusal.is_some());
-    assert_eq!(fs::metadata(&outside).unwrap().len(), 0);
+    assert!(
+        matches!(
+            outcome.as_ref().err(),
+            Some(BankError::Refused {
+                refusal: Refusal::Link,
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
     assert_eq!(fs::read_link(&path).unwrap(), outside);
 }
 

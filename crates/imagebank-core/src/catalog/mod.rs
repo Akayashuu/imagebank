@@ -6,6 +6,7 @@ mod row;
 mod tests;
 mod write;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -17,7 +18,8 @@ use self::held::HeldDatabase;
 use self::migrate::migrate;
 
 use crate::confusables::casefold;
-use crate::error::BankError;
+use crate::error::{BankError, Refusal};
+use crate::private_file::refused;
 use crate::root::PinnedDir;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -45,7 +47,8 @@ impl Catalog {
         self.held.check()?;
         between_check_and_open();
         let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
-        let connection = Connection::open_with_flags(self.held.path(), flags)?;
+        let connection = Connection::open_with_flags(self.held.path(), flags)
+            .map_err(|error| open_failure(error, self.held.path()))?;
         self.held.check()?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
@@ -113,4 +116,15 @@ pub(crate) fn id_of(
     params: impl rusqlite::Params,
 ) -> Result<Option<i64>, BankError> {
     Ok(connection.query_row(sql, params, |row| row.get(0)).optional()?)
+}
+
+fn open_failure(error: rusqlite::Error, path: &Path) -> BankError {
+    match error {
+        rusqlite::Error::SqliteFailure(failure, _)
+            if failure.extended_code == rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK =>
+        {
+            refused(path, Refusal::Link)
+        }
+        other => BankError::from(other),
+    }
 }
