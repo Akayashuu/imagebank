@@ -65,27 +65,53 @@ fn one_job_with_notes(notes_bytes: usize, images: usize) -> Fixture {
 }
 
 #[test]
-fn a_job_just_over_the_options_cap_is_refused_with_one_failure_and_no_image() {
+fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named() {
     let fixture = one_job_with_notes(64 * 1024 + 1, 3);
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
     assert_eq!(report.added, 0);
-    let job_failures: Vec<_> = report
+    let refusals: Vec<_> = report
         .failures
         .iter()
-        .filter(|failure| failure.reason.contains("options"))
+        .filter(|failure| failure.reason.contains("the job at "))
         .collect();
-    assert_eq!(job_failures.len(), 1, "{:?}", report.failures);
-    assert!(
-        job_failures[0].reason.contains("the job at "),
+    let mut named: Vec<String> = refusals
+        .iter()
+        .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
+        .map(|failure| failure.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    named.sort();
+    assert_eq!(
+        named,
+        ["photo_0000.png", "photo_0001.png", "photo_0002.png"],
         "{:?}",
-        job_failures[0]
+        report.failures
     );
     assert!(
-        job_failures[0].reason.contains("above the limit of 65536 bytes"),
+        refusals[0].reason.contains("above the limit of 65536 bytes"),
         "{:?}",
-        job_failures[0]
+        refusals[0]
     );
+}
+
+#[test]
+fn a_refused_job_names_at_most_one_hundred_images_and_then_one_summary_line_with_the_count() {
+    let fixture = one_job_with_notes(64 * 1024 + 1, 105);
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
+    let listed = report
+        .failures
+        .iter()
+        .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
+        .count();
+    assert_eq!(listed, 100, "{:?}", report.failures.len());
+    let summaries: Vec<_> = report
+        .failures
+        .iter()
+        .filter(|failure| failure.reason.contains("5 more images"))
+        .collect();
+    assert_eq!(summaries.len(), 1, "{:?}", report.failures);
+    assert_eq!(report.failures.len(), 102, "{:?}", report.failures);
 }
 
 #[test]

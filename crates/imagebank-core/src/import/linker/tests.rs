@@ -9,7 +9,7 @@ impl Linked for Linking {
     fn linked(self) -> Option<Generation> {
         match self {
             Linking::Linked(generation) => Some(generation),
-            Linking::Unlinked | Linking::Refused => None,
+            Linking::Unlinked | Linking::Refused(_) => None,
         }
     }
 }

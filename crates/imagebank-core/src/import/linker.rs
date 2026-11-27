@@ -53,7 +53,7 @@ pub(super) struct Manifest {
 pub(super) enum Linking {
     Unlinked,
     Linked(Generation),
-    Refused,
+    Refused(String),
 }
 
 #[derive(Debug)]
@@ -138,8 +138,11 @@ impl Manifest {
         let Some(job) = self.scrubbed_job(position) else {
             return Ok(Linking::Unlinked);
         };
-        let JobOptions::Kept(options) = &job.options else {
-            return Ok(Linking::Refused);
+        let options = match &job.options {
+            JobOptions::Kept(options) => options,
+            JobOptions::TooLarge { bytes } => {
+                return Ok(Linking::Refused(self.refusal_reason(position, *bytes)));
+            }
         };
         findings.dropped = findings.dropped.saturating_add(job.scrub.dropped);
         findings.redacted = findings.redacted.saturating_add(job.scrub.redacted);
@@ -161,16 +164,20 @@ impl Manifest {
                 let JobOptions::TooLarge { bytes } = job.options else {
                     return None;
                 };
-                let pointer = self
-                    .locations
-                    .jobs
-                    .get(position)
-                    .map_or_else(String::new, |&node| self.locations.pointer(node));
-                Some(format!(
-                    "the job at {pointer} has options of {bytes} bytes, above the limit of {MAX_JOB_OPTIONS_BYTES} bytes, so the job is refused and none of its images is imported"
-                ))
+                Some(self.refusal_reason(position, bytes))
             })
             .collect()
+    }
+
+    fn refusal_reason(&self, position: usize, bytes: usize) -> String {
+        let pointer = self
+            .locations
+            .jobs
+            .get(position)
+            .map_or_else(String::new, |&node| self.locations.pointer(node));
+        format!(
+            "the job at {pointer} has options of {bytes} bytes, above the limit of {MAX_JOB_OPTIONS_BYTES} bytes, so the job is refused and none of its images is imported"
+        )
     }
 
     fn scrubbed_job(&self, position: usize) -> Option<&ScrubbedJob> {

@@ -1,5 +1,6 @@
 mod discover;
 mod linker;
+mod refusals;
 mod secrets;
 
 use std::collections::{HashMap, HashSet};
@@ -8,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
 use self::linker::{IndexOverflow, Linking, Manifest};
+use self::refusals::Refusals;
 use self::secrets::Findings;
 use crate::Report;
 use crate::annotation::AnnotationChange;
@@ -192,12 +194,22 @@ impl Bank {
             base,
         };
         let mut chunk = Vec::with_capacity(IMPORT_CHUNK);
+        let mut refusals = Refusals::default();
         for (path, named) in image_names(&batch.directory) {
-            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
+            Self::import_image(
+                &intake,
+                &mut taken,
+                path,
+                named,
+                &mut chunk,
+                &mut refusals,
+                report,
+            );
             if chunk_is_full(&chunk) {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
         }
+        refusals.summarize(report, &manifest_path);
         self.flush_chunk(&mut chunk, actor, report)
     }
 
@@ -236,6 +248,7 @@ impl Bank {
         path: PathBuf,
         named: ImageName,
         chunk: &mut Vec<StagedImage>,
+        refusals: &mut Refusals,
         report: &mut ImportReport,
     ) {
         let (relative_path, name) = match named {
@@ -270,7 +283,10 @@ impl Bank {
         let generation = match linked {
             Ok(Linking::Linked(generation)) => Some(generation),
             Ok(Linking::Unlinked) => None,
-            Ok(Linking::Refused) => return,
+            Ok(Linking::Refused(reason)) => {
+                refusals.record(report, path, reason);
+                return;
+            }
             Err(error) => {
                 report.failures.push(link_failure(path, &error));
                 return;
