@@ -17,7 +17,7 @@ fn a_refused_path_gives_an_import_reason_that_never_names_it() {
             refusal: Refusal::Link,
         },
         BankError::Integrity {
-            path: PathBuf::from("/private/holder/markerfile.png"),
+            path: PathBuf::from("/private/holder/markerfile.png").into(),
         },
     ] {
         let reason = refused.import_reason();

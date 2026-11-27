@@ -72,10 +72,10 @@ pub enum BankError {
         source: io::Error,
     },
     /// A stored image whose bytes do not hash to the name it is stored under.
-    #[error("{} does not hold the bytes its name gives, it is refused", path.display())]
+    #[error("{path} does not hold the bytes its name gives, it is refused")]
     Integrity {
         /// The stored file.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A path in the data directory the bank refuses to use.
     #[error("refusing {path}: it {refusal}")]
@@ -220,6 +220,9 @@ impl BankError {
                 path: path.rebased(base, root),
                 refusal,
             },
+            Self::Integrity { path } => Self::Integrity {
+                path: path.rebased(base, root),
+            },
             other @ (Self::Name(_)
             | Self::Hash(_)
             | Self::Image(_)
@@ -230,8 +233,7 @@ impl BankError {
             | Self::Held { .. }
             | Self::Database { .. }
             | Self::Migration { .. }
-            | Self::Corrupt { .. }
-            | Self::Integrity { .. }) => other,
+            | Self::Corrupt { .. }) => other,
         }
     }
 
