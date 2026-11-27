@@ -12,15 +12,18 @@ use crate::image::fixture::png;
 fn staged(bytes: usize) -> StagedImage {
     StagedImage {
         path: PathBuf::from("frame.png"),
-        entry: NewEntry {
-            project: "pets".parse().unwrap(),
-            collection: "batch".parse().unwrap(),
-            name: "frame".parse().unwrap(),
-            origin: Origin::Imported,
-            source_path: None,
-            generation: None,
-            annotation: AnnotationChange::default(),
-        },
+        entry: ScrubbedEntry::with_generation(
+            NewEntry {
+                project: "pets".parse().unwrap(),
+                collection: "batch".parse().unwrap(),
+                name: "frame".parse().unwrap(),
+                origin: Origin::Imported,
+                source_path: None,
+                generation: None,
+                annotation: AnnotationChange::default(),
+            },
+            None,
+        ),
         image: ImageInfo::read(&png(1, 1, 0)).unwrap(),
         bytes: vec![0; bytes],
     }
@@ -62,18 +65,25 @@ fn taking_a_chunk_starts_the_byte_count_over() {
 }
 
 fn staged_image(name: &str, salt: u8) -> StagedImage {
+    staged_image_annotated(name, salt, AnnotationChange::default())
+}
+
+fn staged_image_annotated(name: &str, salt: u8, annotation: AnnotationChange) -> StagedImage {
     let bytes = png(1, 1, salt);
     StagedImage {
         path: PathBuf::from(format!("{name}.png")),
-        entry: NewEntry {
-            project: "pets".parse().unwrap(),
-            collection: "batch".parse().unwrap(),
-            name: name.parse().unwrap(),
-            origin: Origin::Imported,
-            source_path: None,
-            generation: None,
-            annotation: AnnotationChange::default(),
-        },
+        entry: ScrubbedEntry::with_generation(
+            NewEntry {
+                project: "pets".parse().unwrap(),
+                collection: "batch".parse().unwrap(),
+                name: name.parse().unwrap(),
+                origin: Origin::Imported,
+                source_path: None,
+                generation: None,
+                annotation,
+            },
+            None,
+        ),
         image: ImageInfo::read(&bytes).unwrap(),
         bytes,
     }
@@ -84,10 +94,16 @@ fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
-    let mut over = staged_image("over", 2);
-    over.entry.annotation.tags_add = (0..=MAX_TAGS_PER_CHANGE)
-        .map(|index| format!("tag-{index}").parse().unwrap())
-        .collect();
+    let over = staged_image_annotated(
+        "over",
+        2,
+        AnnotationChange {
+            tags_add: (0..=MAX_TAGS_PER_CHANGE)
+                .map(|index| format!("tag-{index}").parse().unwrap())
+                .collect(),
+            ..AnnotationChange::default()
+        },
+    );
     let chunk = [staged_image("first", 1), over, staged_image("third", 3)];
     let error = bank.add_chunk(&chunk, &actor).unwrap_err();
     assert!(matches!(

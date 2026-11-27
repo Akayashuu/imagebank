@@ -8,11 +8,12 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
+pub(crate) use self::linker::ScrubbedGeneration;
 use self::linker::{IndexOverflow, Linking, Manifest};
 pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
 use self::secrets::Redaction;
 use crate::annotation::AnnotationChange;
-use crate::bank::{Bank, StagedImage};
+use crate::bank::{Bank, ScrubbedEntry, StagedImage};
 use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
@@ -263,15 +264,19 @@ impl Bank {
                 return;
             }
         };
-        let entry = NewEntry {
-            project: intake.options.project.clone(),
-            collection: intake.batch.collection.clone(),
-            name,
-            origin: Origin::Imported,
-            source_path: source_label(&relative_to(&path, intake.base)),
+        let staged_entry = ScrubbedEntry::with_generation(
+            NewEntry {
+                project: intake.options.project.clone(),
+                collection: intake.batch.collection.clone(),
+                name,
+                origin: Origin::Imported,
+                source_path: source_label(&relative_to(&path, intake.base)),
+                generation: None,
+                annotation: AnnotationChange::default(),
+            },
             generation,
-            annotation: AnnotationChange::default(),
-        };
+        );
+        let entry = staged_entry.entry();
         if let Err(refused) = entry.check_text_limits() {
             report.refuse(ImportFailure {
                 path,
@@ -305,7 +310,7 @@ impl Bank {
                 taken.reserve(&reserved);
                 chunk.push(StagedImage {
                     path,
-                    entry,
+                    entry: staged_entry,
                     image,
                     bytes,
                 });
@@ -335,7 +340,7 @@ impl Bank {
             match outcome {
                 Ok(Some(_)) => {
                     report.added = report.added.saturating_add(1);
-                    if item.entry.generation.is_some() {
+                    if item.entry.entry().generation.is_some() {
                         report.linked = report.linked.saturating_add(1);
                     }
                 }

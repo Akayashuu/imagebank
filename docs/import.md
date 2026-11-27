@@ -176,7 +176,10 @@ Scrubbing has a cost that grows with the jobs. Each job is scrubbed once when th
 batch is described, to find its options size and its refusal, and a linked job keeps
 that scrubbed copy for its images. The 16 MB manifest bomb limit was measured
 before the separator and ignorable rules and has not been measured since. The
-extra time is the one scrub per job, not a cost per image.
+extra time is the one scrub per job, not a cost per image. The import does not
+scrub the generation again when it stores it: the store step takes only a
+generation the linker scrubbed, and that rule is held by the type, not by a
+second pass.
 
 An image with no match is imported without a generation record.
 

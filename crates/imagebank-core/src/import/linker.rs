@@ -52,8 +52,17 @@ pub(super) struct Manifest {
 
 pub(super) enum Linking {
     Unlinked,
-    Linked(Generation),
+    Linked(ScrubbedGeneration),
     Refused(String),
+}
+
+#[derive(Debug)]
+pub(crate) struct ScrubbedGeneration(Generation);
+
+impl ScrubbedGeneration {
+    pub(crate) fn into_generation(self) -> Generation {
+        self.0
+    }
 }
 
 #[derive(Debug)]
@@ -160,7 +169,7 @@ impl Manifest {
         };
         findings.dropped = findings.dropped.saturating_add(job.scrub.dropped);
         findings.redacted = findings.redacted.saturating_add(job.scrub.redacted);
-        Ok(Linking::Linked(Generation {
+        Ok(Linking::Linked(ScrubbedGeneration(Generation {
             generator: generator.clone(),
             model: job.model.clone(),
             prompt: job.prompt.clone(),
@@ -168,7 +177,7 @@ impl Manifest {
             seed: job.seed,
             size: job.size,
             options: Arc::clone(options),
-        }))
+        })))
     }
 
     pub(super) fn refused_jobs(&self) -> Vec<String> {

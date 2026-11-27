@@ -15,6 +15,7 @@ use crate::entry::{Entry, EntryId, NewEntry};
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
+use crate::import::ScrubbedGeneration;
 use crate::import::secrets::Redaction;
 use crate::listing::{
     CollectionSummary, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
@@ -90,9 +91,24 @@ fn lock_exclusive(root: &Path) -> Result<fs::File, BankError> {
     Ok(file)
 }
 
+pub(crate) struct ScrubbedEntry(NewEntry);
+
+impl ScrubbedEntry {
+    pub(crate) fn with_generation(entry: NewEntry, generation: Option<ScrubbedGeneration>) -> Self {
+        Self(NewEntry {
+            generation: generation.map(ScrubbedGeneration::into_generation),
+            ..entry
+        })
+    }
+
+    pub(crate) const fn entry(&self) -> &NewEntry {
+        &self.0
+    }
+}
+
 pub(crate) struct StagedImage {
     pub(crate) path: PathBuf,
-    pub(crate) entry: NewEntry,
+    pub(crate) entry: ScrubbedEntry,
     pub(crate) image: ImageInfo,
     pub(crate) bytes: Vec<u8>,
 }
@@ -195,7 +211,7 @@ impl Bank {
         let writing = lock_shared_within(&self.root, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
-            .map(|staged| (&staged.entry, &staged.image))
+            .map(|staged| (staged.entry.entry(), &staged.image))
             .collect();
         let mut written = Vec::new();
         let outcomes = self
