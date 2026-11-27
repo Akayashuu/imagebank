@@ -163,7 +163,7 @@ object (the job lists). An object that contains a job list, such as
 `api: {jobs: [...]}`, stays in `metadata`. `purpose` or `subject` becomes its
 `purpose`. The generator is `--generator`, default `pixellab`.
 
-The options of one job may not exceed 65536 bytes (64 KiB), counted as the
+The options of one job may not exceed 16384 bytes (16 KiB), counted as the
 canonical JSON text of the object once the secret filter below has run. The
 check runs once per job, when the manifest is linked. A job over the cap is
 refused as a whole: none of its images is imported, and `failures` gets one
