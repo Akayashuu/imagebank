@@ -15,7 +15,7 @@ use crate::Report;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, StagedImage};
 use crate::confusables::skeleton_of;
-use crate::entry::{NewEntry, Origin};
+use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::file::{HeldRoot, Kind};
 use crate::image::{ImageInfo, MAX_IMAGE_BYTES};
@@ -303,7 +303,7 @@ impl Bank {
             collection: intake.batch.collection.clone(),
             name,
             origin: Origin::Imported,
-            source_path: Some(path.display().to_string()),
+            source_path: source_label(&path),
             generation,
             annotation: AnnotationChange::default(),
         };

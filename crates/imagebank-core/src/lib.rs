@@ -40,7 +40,7 @@ pub use annotation::{
 };
 pub use bank::{Bank, EXCLUSIVE_LOCK_WAIT, SHARED_LOCK_WAIT, SWEEP_DRAIN_DEADLINE};
 pub use blob::GcReport;
-pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
+pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin, source_label};
 pub use error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 pub use export::ExportReport;
 pub use file::HeldRoot;

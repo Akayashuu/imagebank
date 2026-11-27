@@ -1,4 +1,6 @@
+use std::ffi::OsStr;
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -184,6 +186,23 @@ impl NewEntry {
                 file: file_name.to_owned(),
             })
     }
+}
+
+/// A stored entry's source: its path if every part is a name, else its file name, or `None`.
+#[must_use]
+pub fn source_label(path: &Path) -> Option<String> {
+    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+    let label = if plain {
+        path.iter()
+            .map(OsStr::to_string_lossy)
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    (!label.is_empty()).then_some(label)
 }
 
 #[cfg(test)]
