@@ -4,6 +4,8 @@
 mod entries;
 mod support;
 
+use std::any::Any;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -59,10 +61,25 @@ fn a_page_holds_as_many_entries_as_its_total_under_a_concurrent_writer() {
             }
         }
     }
-    writing.join().unwrap();
-    if let Some(error) = failure {
-        panic!("{}", keep_evidence(directory.path(), &error));
+    let writer_outcome = writing.join();
+    match (failure, writer_outcome) {
+        (None, Ok(())) => {}
+        (None, Err(payload)) => resume_unwind(payload),
+        (Some(error), Ok(())) => panic!("{}", keep_evidence(directory.path(), &error)),
+        (Some(error), Err(payload)) => panic!(
+            "{}\nthe writer also panicked: {}",
+            keep_evidence(directory.path(), &error),
+            panic_text(payload.as_ref())
+        ),
     }
+}
+
+fn panic_text(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|text| (*text).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .unwrap_or_else(|| "a panic without a message".to_owned())
 }
 
 fn keep_evidence(bank_directory: &Path, error: &BankError) -> String {
