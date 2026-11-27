@@ -221,9 +221,10 @@ fn an_unreadable_file_in_an_imported_batch_is_named_relative_to_the_admitted_fol
     let secret = batch.join("sub").join("secret.png");
     fs::write(&secret, png(1)).unwrap();
     fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
-    if fs::File::open(&secret).is_ok() {
-        return;
-    }
+    assert!(
+        fs::File::open(&secret).is_err(),
+        "the file is still readable after chmod 000: a privileged uid bypasses the mode, so this probe cannot run as root"
+    );
     let result = tool_call(
         base.path(),
         roots_of(&allowed),
