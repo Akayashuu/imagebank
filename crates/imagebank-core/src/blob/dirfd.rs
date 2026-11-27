@@ -1,4 +1,4 @@
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::{self, Write};
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
 use std::os::unix::fs::MetadataExt;
@@ -96,7 +96,12 @@ pub(super) fn remove_stored(
     }
 }
 
-pub(super) fn open_file(shard: BorrowedFd<'_>, name: &str, path: &Path) -> Result<File, BankError> {
+pub(super) struct OpenedFile {
+    pub(super) file: File,
+    pub(super) metadata: Metadata,
+}
+
+pub(super) fn open_file(shard: BorrowedFd<'_>, name: &str, path: &Path) -> Result<OpenedFile, BankError> {
     let descriptor = openat(
         shard,
         name,
@@ -105,12 +110,9 @@ pub(super) fn open_file(shard: BorrowedFd<'_>, name: &str, path: &Path) -> Resul
     )
     .map_err(|errno| errno_error(path, errno))?;
     let file = File::from(descriptor);
-    let owner = file
-        .metadata()
-        .map_err(BankError::io(FileAction::Read, path))?
-        .uid();
-    ensure_owned(path, owner)?;
-    Ok(file)
+    let metadata = file.metadata().map_err(BankError::io(FileAction::Read, path))?;
+    ensure_owned(path, metadata.uid())?;
+    Ok(OpenedFile { file, metadata })
 }
 
 pub(super) fn sync(descriptor: BorrowedFd<'_>, path: &Path) -> Result<(), BankError> {

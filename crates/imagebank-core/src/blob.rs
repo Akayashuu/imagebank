@@ -145,8 +145,8 @@ impl BlobStore {
 
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
-        let file = self.open_stored(hash, format)?;
-        let bytes = read_capped(file, &path)?;
+        let opened = self.open_stored(hash, format)?;
+        let bytes = read_capped(opened.file, &path)?;
         if ImageHash::of(&bytes) == *hash {
             Ok(bytes)
         } else {
@@ -156,12 +156,8 @@ impl BlobStore {
 
     pub(crate) fn open_verified(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
         let path = self.path(hash, format);
-        let mut file = self.open_stored(hash, format)?;
-        let length = file
-            .metadata()
-            .map_err(BankError::io(FileAction::Read, &path))?
-            .len();
-        if length > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
+        let dirfd::OpenedFile { mut file, metadata } = self.open_stored(hash, format)?;
+        if metadata.len() > u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX) {
             return Err(too_large(&path));
         }
         let actual = ImageHash::of_reader(&mut file).map_err(BankError::io(FileAction::Read, &path))?;
@@ -173,16 +169,12 @@ impl BlobStore {
         Ok(file)
     }
 
-    fn open_stored(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
+    fn open_stored(&self, hash: &ImageHash, format: ImageFormat) -> Result<dirfd::OpenedFile, BankError> {
         let path = self.path(hash, format);
         let shard = dirfd::open_shard_for_read(self.directory.descriptor(), self.root(), &hash.shard())?;
-        let file = dirfd::open_file(shard.as_fd(), &file_name(hash, format), &path)?;
-        if file
-            .metadata()
-            .map_err(BankError::io(FileAction::Read, &path))?
-            .is_file()
-        {
-            Ok(file)
+        let opened = dirfd::open_file(shard.as_fd(), &file_name(hash, format), &path)?;
+        if opened.metadata.is_file() {
+            Ok(opened)
         } else {
             Err(integrity(&path))
         }
@@ -199,17 +191,13 @@ fn stored_intact(
     hash: &ImageHash,
     path: &Path,
 ) -> Result<bool, BankError> {
-    let mut file = match dirfd::open_file(shard, file, path) {
-        Ok(file) => file,
+    let dirfd::OpenedFile { mut file, metadata } = match dirfd::open_file(shard, file, path) {
+        Ok(opened) => opened,
         Err(BankError::Refused { .. }) => return Ok(false),
         Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error),
     };
-    if !file
-        .metadata()
-        .map_err(BankError::io(FileAction::Read, path))?
-        .is_file()
-    {
+    if !metadata.is_file() {
         return Ok(false);
     }
     let actual = ImageHash::of_reader(&mut file).map_err(BankError::io(FileAction::Read, path))?;
