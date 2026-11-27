@@ -11,6 +11,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK;
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
@@ -119,12 +120,12 @@ pub(crate) fn id_of(
 }
 
 fn open_failure(error: rusqlite::Error, path: &Path) -> BankError {
-    match error {
-        rusqlite::Error::SqliteFailure(failure, _)
-            if failure.extended_code == rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK =>
-        {
-            refused(path, Refusal::Link)
-        }
-        other => BankError::from(other),
+    let symlink = error
+        .sqlite_error()
+        .is_some_and(|failure| failure.extended_code == SQLITE_CANTOPEN_SYMLINK);
+    if symlink {
+        refused(path, Refusal::Link)
+    } else {
+        BankError::from(error)
     }
 }
