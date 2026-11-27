@@ -83,6 +83,10 @@ const POINT_KEYS: &[&str] = &["x", "y"];
 
 const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (
+        r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)",
+        REDACTED,
+    ),
+    (
         r"(?i)(authorization\s*:\s*bearer)\s+[A-Za-z0-9._~+/=-]{6,}",
         "$1 [redacted]",
     ),
@@ -282,6 +286,8 @@ mod keyed_scale_tests;
 mod nested_key_tests;
 #[cfg(test)]
 mod over_redaction_tests;
+#[cfg(test)]
+mod pem_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]

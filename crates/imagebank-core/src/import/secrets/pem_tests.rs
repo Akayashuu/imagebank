@@ -1,0 +1,130 @@
+use super::{Redaction, scrub_text};
+
+const BODY: [&str; 3] = [
+    "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7LeakLineOne",
+    "MzEfYyjiQ1LeakLineTwo2xVb3Nh8kPq+Zr0Wm5Tg7Hy1Ud4Lc6Fe9Ja2Kb0Mn3",
+    "NMoSfm76LeakLineThree8RtYv9BnKx3HdQw4Ez5Sx6Dc7Fv8Gb9Hn0Jm1Kl2Pq",
+];
+
+const KINDS: [&str; 8] = [
+    "PRIVATE KEY",
+    "RSA PRIVATE KEY",
+    "EC PRIVATE KEY",
+    "DSA PRIVATE KEY",
+    "OPENSSH PRIVATE KEY",
+    "ENCRYPTED PRIVATE KEY",
+    "PGP PRIVATE KEY BLOCK",
+    "SSH2 ENCRYPTED PRIVATE KEY",
+];
+
+fn scrubbed(text: &str) -> String {
+    let mut findings = Redaction::default();
+    scrub_text(text, &mut findings)
+}
+
+fn block(kind: &str, line_end: &str, indent: &str) -> String {
+    let body: String = BODY
+        .iter()
+        .map(|line| format!("{indent}{line}{line_end}"))
+        .collect();
+    format!("{indent}-----BEGIN {kind}-----{line_end}{body}{indent}-----END {kind}-----")
+}
+
+fn leaked_lines(clean: &str) -> Vec<&'static str> {
+    BODY.into_iter()
+        .filter(|line| clean.contains(&line[8..]))
+        .collect()
+}
+
+#[test]
+fn every_body_line_of_each_private_key_kind_is_redacted() {
+    for kind in KINDS {
+        let clean = scrubbed(&format!("keep this\n{}\nand this", block(kind, "\n", "")));
+        assert_eq!(leaked_lines(&clean), Vec::<&str>::new(), "{kind}: {clean}");
+        assert!(clean.starts_with("keep this\n"), "{kind}: {clean}");
+        assert!(clean.ends_with("\nand this"), "{kind}: {clean}");
+    }
+}
+
+#[test]
+fn a_pgp_block_with_armor_headers_is_redacted_whole() {
+    let text = format!(
+        "-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{}\n=Zq7L\n-----END PGP PRIVATE KEY BLOCK-----",
+        BODY.join("\n")
+    );
+    let clean = scrubbed(&text);
+    assert_eq!(leaked_lines(&clean), Vec::<&str>::new(), "{clean}");
+    assert!(!clean.contains("GnuPG"), "{clean}");
+}
+
+#[test]
+fn crlf_indented_and_quoted_keys_are_redacted() {
+    for kind in ["RSA PRIVATE KEY", "OPENSSH PRIVATE KEY"] {
+        for text in [
+            block(kind, "\r\n", ""),
+            format!("key: |\n{}\nseed: 3", block(kind, "\n", "  ")),
+            format!("\"{}\"", block(kind, "\n", "")),
+            format!("'{}'", block(kind, "\r\n", "\t")),
+        ] {
+            let clean = scrubbed(&text);
+            assert_eq!(
+                leaked_lines(&clean),
+                Vec::<&str>::new(),
+                "{text:?} gave {clean:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_json_escaped_key_on_one_line_is_redacted() {
+    let text = format!(
+        "{{\"note\": \"{}\", \"seed\": 3}}",
+        block("PRIVATE KEY", "\\n", "")
+    );
+    let clean = scrubbed(&text);
+    assert_eq!(leaked_lines(&clean), Vec::<&str>::new(), "{clean}");
+    assert!(clean.ends_with("\", \"seed\": 3}"), "{clean}");
+}
+
+#[test]
+fn a_key_without_its_end_line_is_redacted_to_the_end_of_the_text() {
+    let text = format!(
+        "before\n-----BEGIN RSA PRIVATE KEY-----\n{}\nafter the cut",
+        BODY.join("\n")
+    );
+    assert_eq!(scrubbed(&text), "before\n[redacted]");
+}
+
+#[test]
+fn a_header_without_its_closing_dashes_still_starts_the_redaction() {
+    let text = format!("-----BEGIN RSA PRIVATE KEY\n{}", BODY.join("\n"));
+    assert_eq!(scrubbed(&text), "[redacted]");
+}
+
+#[test]
+fn a_lowercase_header_is_redacted_too() {
+    let text = format!(
+        "-----begin private key-----\n{}\n-----end private key-----",
+        BODY.join("\n")
+    );
+    assert_eq!(scrubbed(&text), "[redacted]");
+}
+
+#[test]
+fn prose_between_two_keys_is_kept() {
+    let text = format!(
+        "{}\nthe middle stays\n{}",
+        block("EC PRIVATE KEY", "\n", ""),
+        block("PRIVATE KEY", "\n", "")
+    );
+    assert_eq!(scrubbed(&text), "[redacted]\nthe middle stays\n[redacted]");
+}
+
+#[test]
+fn a_certificate_and_a_public_key_are_not_touched() {
+    for kind in ["CERTIFICATE", "PUBLIC KEY", "PGP PUBLIC KEY BLOCK"] {
+        let text = format!("{}\nprose", block(kind, "\n", ""));
+        assert_eq!(scrubbed(&text), text, "{kind}");
+    }
+}

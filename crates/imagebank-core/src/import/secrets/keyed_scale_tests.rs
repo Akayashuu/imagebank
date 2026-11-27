@@ -113,6 +113,32 @@ fn sixteen_mib_of_each_forking_shape_costs_at_most_a_few_separated_keys() {
     );
 }
 
+const PRIVATE_KEY_UNITS: [&str; 8] = [
+    "-----BEGIN PRIVATE KEY-----\n",
+    "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----",
+    "-----BEGIN ",
+    "--BEGIN PRIVATE ",
+    "-- begin \t",
+    "-----END RSA PRIVATE KEY-----\n",
+    "-",
+    "-----BEGIN PRIVATE KEY\\nQk0=\\n-----END ",
+];
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn sixteen_mib_of_each_private_key_shape_costs_at_most_a_few_separated_keys() {
+    let separated = scrub_duration(&hostile("a_", 16 * MIB));
+    let slow: Vec<(&str, Duration)> = PRIVATE_KEY_UNITS
+        .into_iter()
+        .map(|unit| (unit, scrub_duration(&hostile(unit, 16 * MIB))))
+        .filter(|(_, elapsed)| *elapsed > separated * FORKING_COST_RATIO)
+        .collect();
+    assert!(
+        slow.is_empty(),
+        "16 MiB of a_ took {separated:?}, these private key shapes took more than {FORKING_COST_RATIO} times that: {slow:?}"
+    );
+}
+
 #[test]
 fn a_secret_word_after_a_key_longer_than_any_window_is_redacted() {
     let text = format!("{}password: {MARKER}", "x".repeat(600));

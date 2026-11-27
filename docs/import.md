@@ -292,6 +292,16 @@ is redacted and the key is recorded as holding a credential:
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,
   `rk_live_`, `rk_test_`) is replaced;
 - a `Cookie:` header keeps its word and loses its `name=value` pairs.
+- a private key block is replaced whole by one `[redacted]`, from its
+  `-----BEGIN ... PRIVATE KEY-----` line through its `-----END ... PRIVATE
+  KEY-----` line. This covers every kind (`PRIVATE KEY`, `RSA`, `EC`, `DSA`,
+  `OPENSSH`, `ENCRYPTED`, `SSH2 ENCRYPTED` and a `PGP PRIVATE KEY BLOCK` with
+  its armor headers), in any case, with two or more dashes, with LF or CRLF
+  line ends, indented, quoted, or written on one line with JSON-escaped `\n`.
+  The BEGIN line needs no closing dashes. A block whose END line is missing is
+  redacted to the end of the text: a key cut short is still a key, and the
+  importer cannot tell where its body stops. Text before the BEGIN line and
+  after the END line is kept. A certificate or a public key is not touched.
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
