@@ -102,11 +102,19 @@ one by one.
   read stops at that limit rather than reading the file whole.
   Writing bytes that are already stored hashes the stored copy the same way,
   and replaces it when it is damaged.
+- Export hashes each blob it copies, on purpose. Nothing earlier on the
+  export path reads the bytes: the catalog only names the hash, so the hash
+  check is the one thing that stops a blob corrupted on disk, or swapped for
+  another file under the same name, from being published as that entry. It
+  costs a sha256 per entry and is kept for that reason.
 - A blob path that is a symlink is refused on read. On write it is replaced by
   the new file, never written through, so the link's target is left alone.
-- Before a new blob is written, before each file of an export, and before the
-  export manifest is written, the bank checks that the filesystem has at least
-  512 MiB plus the size of the pending write free. Below that the write is
+- Before a new blob is written, and before each entry of an export, the bank
+  checks that the filesystem has at least 512 MiB plus the size of the
+  pending write free. For an export entry the pending write is the image file
+  plus its manifest line, checked with one `fstatvfs` call before either is
+  written. The check stays per entry rather than once per export, so a disk
+  that fills while the export runs is still caught before the next write. Below that the write is
   refused with an I/O error of kind storage-full, and no partial file is left
   behind.
 - SQLite WAL growth is not covered by this reserve. The reserve gates blob and

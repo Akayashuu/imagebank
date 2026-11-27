@@ -39,7 +39,7 @@ pub struct ExportReport {
 #[derive(Serialize)]
 struct ExportedEntry<'bank> {
     name: &'bank str,
-    source: String,
+    source: &'bank str,
     image: &'bank ImageInfo,
     generation: Option<&'bank Generation>,
     annotation: &'bank Annotation,
@@ -96,20 +96,19 @@ impl Bank {
                 }
                 let source = plan.place(&entry);
                 let bytes = self.blobs.read(&entry.image.hash, entry.image.format)?;
-                staging.reserve(bytes.len())?;
+                let line = to_json_line(&ExportedEntry {
+                    name: entry.name.as_str(),
+                    source: &source,
+                    image: &entry.image,
+                    generation: entry.generation.as_ref(),
+                    annotation: &entry.annotation,
+                })?;
+                staging.reserve(bytes.len().saturating_add(line.len()))?;
                 staging.write_new(&source, &bytes)?;
                 #[cfg(test)]
                 if let Some(hook) = self.after_export_write {
                     hook();
                 }
-                let line = to_json_line(&ExportedEntry {
-                    name: entry.name.as_str(),
-                    source,
-                    image: &entry.image,
-                    generation: entry.generation.as_ref(),
-                    annotation: &entry.annotation,
-                })?;
-                staging.reserve(line.len())?;
                 manifest.entry(&line)?;
                 #[cfg(test)]
                 if let Some(hook) = self
