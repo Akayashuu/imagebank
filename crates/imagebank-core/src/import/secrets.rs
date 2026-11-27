@@ -4,6 +4,7 @@ use regex::Regex;
 use serde_json::{Map, Value};
 
 mod keyed;
+mod keyed_fold;
 
 const REDACTED: &str = "[redacted]";
 
@@ -232,6 +233,10 @@ fn is_base64_blob(text: &str) -> bool {
         && text.bytes().any(|byte| byte.is_ascii_digit())
 }
 
+#[cfg(test)]
+mod keyed_reference_tests;
+#[cfg(test)]
+mod keyed_scale_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]

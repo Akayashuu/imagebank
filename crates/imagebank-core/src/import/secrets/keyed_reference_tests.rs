@@ -1,0 +1,153 @@
+use unicode_normalization::UnicodeNormalization;
+
+use super::keyed::{
+    PASS_WORDS, REDACTED, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator,
+    is_separator, value_after,
+};
+use super::keyed_fold::KeyScan;
+use crate::confusables::skeleton_of;
+
+const TOKENS: &[&str] = &[
+    "pass", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":", "=", "\\u0070",
+    "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a", "1", "\n", ",",
+    "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é",
+];
+
+fn reference_redact(text: &str) -> Option<String> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut settled = 0;
+    for (separator, character) in text.char_indices() {
+        if separator < settled
+            || !is_separator(character)
+            || !reference_names_a_secret(reference_key_before(text, separator))
+        {
+            continue;
+        }
+        if let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8())) {
+            settled = end;
+            spans.push((start, end));
+        }
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    let mut clean = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in spans {
+        clean.push_str(text.get(copied..start).unwrap_or_default());
+        clean.push_str(REDACTED);
+        copied = end;
+    }
+    clean.push_str(text.get(copied..).unwrap_or_default());
+    Some(clean)
+}
+
+fn reference_key_before(text: &str, separator: usize) -> &str {
+    let head = text
+        .get(..separator)
+        .unwrap_or_default()
+        .trim_end_matches(|character: char| matches!(character, '"' | '\'') || character.is_whitespace());
+    let key_start = head
+        .char_indices()
+        .rev()
+        .take_while(|(_, character)| is_key_character(*character))
+        .last()
+        .map_or(head.len(), |(index, _)| index);
+    head.get(key_start..).unwrap_or_default()
+}
+
+fn reference_names_a_secret(key: &str) -> bool {
+    let joined = reference_fold_name(key);
+    if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
+        return true;
+    }
+    let last_word = key
+        .rsplit(is_name_separator)
+        .next()
+        .map(reference_fold_name)
+        .unwrap_or_default();
+    PASS_WORDS.contains(&joined.as_str()) || PASS_WORDS.contains(&last_word.as_str())
+}
+
+fn reference_fold_name(name: &str) -> String {
+    let stripped: String = reference_decode(name)
+        .nfkd()
+        .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
+        .collect();
+    skeleton_of(&stripped)
+}
+
+fn reference_decode(name: &str) -> String {
+    let mut decoded = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(index) = rest.find("\\u") {
+        decoded.push_str(rest.get(..index).unwrap_or_default());
+        let after = rest.get(index.saturating_add(2)..).unwrap_or_default();
+        if let Some(character) = hex_character(after.get(..4).unwrap_or_default()) {
+            decoded.push(character);
+            rest = after.get(4..).unwrap_or_default();
+        } else {
+            decoded.push_str("\\u");
+            rest = after;
+        }
+    }
+    decoded.push_str(rest);
+    decoded
+}
+
+fn scanned_redact(text: &str) -> Option<String> {
+    let mut spans: Vec<(usize, usize)> = Vec::new();
+    let mut settled = 0;
+    let mut scan = KeyScan::default();
+    for (separator, character) in text.char_indices() {
+        if separator >= settled
+            && is_separator(character)
+            && scan.names_a_secret()
+            && let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8()))
+        {
+            settled = end;
+            spans.push((start, end));
+        }
+        scan.advance(character);
+    }
+    if spans.is_empty() {
+        return None;
+    }
+    let mut clean = String::with_capacity(text.len());
+    let mut copied = 0;
+    for (start, end) in spans {
+        clean.push_str(text.get(copied..start).unwrap_or_default());
+        clean.push_str(REDACTED);
+        copied = end;
+    }
+    clean.push_str(text.get(copied..).unwrap_or_default());
+    Some(clean)
+}
+
+fn random_text(state: &mut u64) -> String {
+    let length = pick(state, 12).saturating_add(1);
+    (0..length)
+        .map(|_| TOKENS.get(pick(state, TOKENS.len())).copied().unwrap_or_default())
+        .collect()
+}
+
+fn pick(state: &mut u64, bound: usize) -> usize {
+    let modulus = u64::try_from(bound).unwrap_or(1).max(1);
+    usize::try_from(next(state).checked_rem(modulus).unwrap_or(0)).unwrap_or(0)
+}
+
+fn next(state: &mut u64) -> u64 {
+    *state ^= *state << 13;
+    *state ^= *state >> 7;
+    *state ^= *state << 17;
+    *state
+}
+
+#[test]
+fn the_scanner_matches_the_reference_on_random_short_texts() {
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..200_000 {
+        let text = random_text(&mut state);
+        assert_eq!(scanned_redact(&text), reference_redact(&text), "text: {text:?}");
+    }
+}

@@ -1,0 +1,90 @@
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use super::{Findings, scrub_text};
+
+const MARKER: &str = "Zq7LeakMark";
+const KIB: usize = 1024;
+const MIB: usize = 1024 * KIB;
+
+fn scrub_duration(text: &str) -> Duration {
+    let start = Instant::now();
+    let mut findings = Findings::default();
+    black_box(scrub_text(black_box(text), &mut findings));
+    start.elapsed()
+}
+
+fn hostile(unit: &str, bytes: usize) -> String {
+    unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn a_sixty_four_kib_separated_key_scrubs_within_one_second() {
+    for unit in ["a_", "a.", "a-", "_", ".", "-"] {
+        let text = hostile(unit, 64 * KIB);
+        let elapsed = scrub_duration(&text);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "64 KiB of {unit:?} took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn hostile_shapes_scale_linearly_and_stay_in_budget() {
+    let shapes = [
+        ("a_", hostile("a_", MIB)),
+        ("a.", hostile("a.", MIB)),
+        ("a-", hostile("a-", MIB)),
+        (
+            "long key then separators",
+            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
+        ),
+    ];
+    for (name, small) in shapes {
+        let doubled = format!("{small}{small}");
+        let first = scrub_duration(&small);
+        let second = scrub_duration(&doubled);
+        assert!(
+            second <= first * 3 + Duration::from_millis(50),
+            "{name}: 1 MiB {first:?}, 2 MiB {second:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn sixteen_mib_of_each_shape_finishes_within_budget() {
+    for (name, text) in [
+        ("a_", hostile("a_", 16 * MIB)),
+        ("a.", hostile("a.", 16 * MIB)),
+        ("a-", hostile("a-", 16 * MIB)),
+        (
+            "long key then separators",
+            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(16 * MIB)),
+        ),
+    ] {
+        let elapsed = scrub_duration(&text);
+        assert!(
+            elapsed < Duration::from_secs(20),
+            "{name} 16 MiB took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
+fn a_secret_word_after_a_key_longer_than_any_window_is_redacted() {
+    let text = format!("{}password: {MARKER}", "x".repeat(600));
+    let mut findings = Findings::default();
+    assert!(!scrub_text(&text, &mut findings).contains(MARKER));
+}
+
+#[test]
+fn a_secret_word_after_many_ignorables_inside_its_key_is_redacted() {
+    let filler = "\u{200b}".repeat(300);
+    let text = format!("pa{filler}ss{filler}word: {MARKER}");
+    let mut findings = Findings::default();
+    assert!(!scrub_text(&text, &mut findings).contains(MARKER));
+}

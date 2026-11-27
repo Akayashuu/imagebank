@@ -2,11 +2,12 @@ use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 
+use super::keyed_fold::KeyScan;
 use crate::confusables::skeleton_of;
 
-const REDACTED: &str = "[redacted]";
+pub(super) const REDACTED: &str = "[redacted]";
 
-const SECRET_WORDS: &[&str] = &[
+pub(super) const SECRET_WORDS: &[&str] = &[
     "secret",
     "token",
     "password",
@@ -20,19 +21,22 @@ const SECRET_WORDS: &[&str] = &[
     "accesskey",
 ];
 
-const PASS_WORDS: &[&str] = &["pass", "pwd"];
+pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut settled = 0;
+    let mut scan = KeyScan::default();
     for (separator, character) in text.char_indices() {
-        if separator < settled || !is_separator(character) || !names_a_secret(key_before(text, separator)) {
-            continue;
-        }
-        if let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8())) {
+        if separator >= settled
+            && is_separator(character)
+            && scan.names_a_secret()
+            && let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8()))
+        {
             settled = end;
             spans.push((start, end));
         }
+        scan.advance(character);
     }
     if spans.is_empty() {
         return None;
@@ -48,7 +52,7 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     Some(clean)
 }
 
-fn is_separator(character: char) -> bool {
+pub(super) fn is_separator(character: char) -> bool {
     if character.is_ascii() {
         return !character.is_alphanumeric() && !character.is_whitespace();
     }
@@ -71,28 +75,14 @@ fn is_colon_or_equals_look_alike(character: char) -> bool {
     )
 }
 
-fn key_before(text: &str, separator: usize) -> &str {
-    let head = text
-        .get(..separator)
-        .unwrap_or_default()
-        .trim_end_matches(|character: char| matches!(character, '"' | '\'') || character.is_whitespace());
-    let key_start = head
-        .char_indices()
-        .rev()
-        .take_while(|(_, character)| is_key_character(*character))
-        .last()
-        .map_or(head.len(), |(index, _)| index);
-    head.get(key_start..).unwrap_or_default()
-}
-
-fn is_key_character(character: char) -> bool {
+pub(super) fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
         || character.is_whitespace()
         || matches!(character, '_' | '-' | '.' | '\\')
 }
 
-fn is_ignorable(character: char) -> bool {
+pub(super) fn is_ignorable(character: char) -> bool {
     if character.is_ascii() {
         return false;
     }
@@ -103,57 +93,18 @@ fn is_ignorable(character: char) -> bool {
         )
 }
 
-fn names_a_secret(key: &str) -> bool {
-    let joined = fold_name(key);
-    if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
-        return true;
-    }
-    let last_word = key
-        .rsplit(is_name_separator)
-        .next()
-        .map(fold_name)
-        .unwrap_or_default();
-    PASS_WORDS.contains(&joined.as_str()) || PASS_WORDS.contains(&last_word.as_str())
-}
-
-fn is_name_separator(character: char) -> bool {
+pub(super) fn is_name_separator(character: char) -> bool {
     character.is_whitespace() || matches!(character, '_' | '-' | '.')
 }
 
-fn fold_name(name: &str) -> String {
-    let stripped: String = decode_unicode_escapes(name)
-        .nfkd()
-        .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
-        .collect();
-    skeleton_of(&stripped)
-}
-
-fn decode_unicode_escapes(name: &str) -> String {
-    let mut decoded = String::with_capacity(name.len());
-    let mut rest = name;
-    while let Some(index) = rest.find("\\u") {
-        decoded.push_str(rest.get(..index).unwrap_or_default());
-        let after = rest.get(index.saturating_add(2)..).unwrap_or_default();
-        if let Some(character) = hex_character(after.get(..4).unwrap_or_default()) {
-            decoded.push(character);
-            rest = after.get(4..).unwrap_or_default();
-        } else {
-            decoded.push_str("\\u");
-            rest = after;
-        }
-    }
-    decoded.push_str(rest);
-    decoded
-}
-
-fn hex_character(hex: &str) -> Option<char> {
+pub(super) fn hex_character(hex: &str) -> Option<char> {
     if hex.len() != 4 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
     u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
 }
 
-fn value_after(text: &str, start: usize) -> Option<(usize, usize)> {
+pub(super) fn value_after(text: &str, start: usize) -> Option<(usize, usize)> {
     let rest = text.get(start..)?;
     let value = rest.trim_start_matches(char::is_whitespace);
     let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
