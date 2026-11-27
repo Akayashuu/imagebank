@@ -147,6 +147,16 @@ impl BankError {
         move |source| Self::Io { action, path, source }
     }
 
+    pub(crate) fn import_reason(&self) -> String {
+        if let Self::Io { action, .. } = self {
+            return action.reason().to_owned();
+        }
+        if let Self::Input(input) = self {
+            return input.import_reason();
+        }
+        self.to_string()
+    }
+
     pub(crate) fn during(self, action: IndexAction) -> Self {
         if let Self::Database {
             action: IndexAction::Statement,
@@ -198,6 +208,19 @@ pub enum FileAction {
     Remove,
     /// Opening or locking the bank's lock file.
     Lock,
+}
+
+impl FileAction {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Read => "the file cannot be read",
+            Self::Write => "the file cannot be written",
+            Self::CreateDir => "the directory cannot be created",
+            Self::List => "the directory cannot be listed",
+            Self::Remove => "the file cannot be removed",
+            Self::Lock => "the lock file cannot be opened",
+        }
+    }
 }
 
 impl fmt::Display for FileAction {
@@ -339,6 +362,21 @@ pub enum InvalidInput {
         /// The largest size read, in bytes.
         limit: u64,
     },
+}
+
+impl InvalidInput {
+    fn import_reason(&self) -> String {
+        if let Self::NotARegularFile { .. } = self {
+            return "the file is not a regular file".to_owned();
+        }
+        if let Self::FileTooLarge { limit, .. } = self {
+            return format!("the file is larger than the {limit} byte limit");
+        }
+        if let Self::NothingToImport { .. } = self {
+            return "the directory holds no image to import".to_owned();
+        }
+        self.to_string()
+    }
 }
 
 fn sqlite_codes(source: &rusqlite::Error) -> (ErrorCode, i32) {

@@ -40,3 +40,31 @@ fn a_manifest_that_is_not_json_is_refused_with_its_own_text_only() {
         assert!(!reason.contains("at line"), "{reason}");
     }
 }
+
+#[test]
+fn a_manifest_that_cannot_be_read_names_no_path() {
+    let work = tempfile::tempdir().unwrap();
+    let import = work.path().join("import");
+    let batch = import.join("batch");
+    fs::create_dir_all(batch.join("manifest.json")).unwrap();
+    fs::write(batch.join("photo.png"), png()).unwrap();
+    let bank = Bank::open(work.path().join("bank")).unwrap();
+    let options = ImportOptions {
+        project: "reason-proj".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: false,
+    };
+    let actor: Actor = "reason".parse().unwrap();
+    let report = bank.import(&import, &options, &actor).unwrap();
+    let failure = report
+        .failures
+        .iter()
+        .find(|failure| failure.path.ends_with("manifest.json"))
+        .expect("the unreadable manifest is a failure");
+    assert!(!failure.reason.contains("manifest.json"), "{}", failure.reason);
+    assert!(
+        !failure.reason.contains(&work.path().display().to_string()),
+        "{}",
+        failure.reason
+    );
+}
