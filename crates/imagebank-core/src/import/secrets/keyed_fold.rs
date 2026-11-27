@@ -94,41 +94,103 @@ impl Unescaper {
 }
 
 #[derive(Clone, Copy, Default)]
+struct Readings {
+    value: FoldedTail,
+    skeleton: FoldedTail,
+    leet_l: FoldedTail,
+    leet_i: FoldedTail,
+}
+
+impl Readings {
+    fn tails(&self) -> [&FoldedTail; 4] {
+        [&self.value, &self.skeleton, &self.leet_l, &self.leet_i]
+    }
+
+    fn tails_mut(&mut self) -> [&mut FoldedTail; 4] {
+        [
+            &mut self.value,
+            &mut self.skeleton,
+            &mut self.leet_l,
+            &mut self.leet_i,
+        ]
+    }
+
+    fn ends_with_any(&self, words: &[&str]) -> bool {
+        words
+            .iter()
+            .any(|word| self.tails().iter().any(|tail| tail.ends_with(word)))
+    }
+
+    fn is_any(&self, words: &[&str]) -> bool {
+        words
+            .iter()
+            .any(|word| self.tails().iter().any(|tail| tail.is(word)))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
 struct NameStream {
     unescaper: Unescaper,
-    folded: FoldedTail,
+    readings: Readings,
 }
 
 impl NameStream {
     fn push(&mut self, character: char) {
-        let folded = &mut self.folded;
+        let readings = &mut self.readings;
         self.unescaper
-            .feed(character, &mut |decoded| fold_character(decoded, folded));
+            .feed(character, &mut |decoded| fold_character(decoded, readings));
     }
 
-    fn finish(self) -> FoldedTail {
+    fn finish(self) -> Readings {
         let Self {
             mut unescaper,
-            mut folded,
+            mut readings,
         } = self;
-        unescaper.flush(&mut |decoded| fold_character(decoded, &mut folded));
-        folded
+        unescaper.flush(&mut |decoded| fold_character(decoded, &mut readings));
+        readings
     }
 }
 
-fn fold_character(character: char, folded: &mut FoldedTail) {
+fn fold_character(character: char, readings: &mut Readings) {
     for piece in character.nfkd() {
         if is_ignorable(piece) || is_name_separator(piece) {
             continue;
         }
-        match decimal_value(piece).and_then(|value| char::from_digit(value, 10)) {
-            Some(digit) => folded.push(digit),
+        let skeleton = skeleton_of(&piece.to_string());
+        match decimal_value(piece) {
+            Some(digit) => push_digit(readings, digit, &skeleton),
             None => {
-                for folded_character in skeleton_of(&piece.to_string()).chars() {
-                    folded.push(folded_character);
+                for tail in readings.tails_mut() {
+                    push_all(tail, skeleton.chars());
                 }
             }
         }
+    }
+}
+
+fn push_digit(readings: &mut Readings, digit: u32, skeleton: &str) {
+    let digit_character = char::from_digit(digit, 10);
+    push_all(&mut readings.value, digit_character);
+    push_all(&mut readings.skeleton, skeleton.chars());
+    push_all(&mut readings.leet_l, leet_letter(digit, 'l').or(digit_character));
+    push_all(&mut readings.leet_i, leet_letter(digit, 'i').or(digit_character));
+}
+
+fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
+    for character in characters {
+        tail.push(character);
+    }
+}
+
+fn leet_letter(digit: u32, one: char) -> Option<char> {
+    match digit {
+        0 => Some('o'),
+        1 => Some(one),
+        3 => Some('e'),
+        4 => Some('a'),
+        5 => Some('s'),
+        7 => Some('t'),
+        _ => None,
     }
 }
 
@@ -173,8 +235,7 @@ impl KeyRun {
     fn names_a_secret(self) -> bool {
         let whole = self.whole.finish();
         let last_word = self.last_word.finish();
-        SECRET_WORDS.iter().any(|word| whole.ends_with(word))
-            || PASS_WORDS.iter().any(|word| whole.is(word) || last_word.is(word))
+        whole.ends_with_any(SECRET_WORDS) || whole.is_any(PASS_WORDS) || last_word.is_any(PASS_WORDS)
     }
 }
 

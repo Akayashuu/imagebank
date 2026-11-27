@@ -297,10 +297,14 @@ becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
-Look-alike spellings of a key are a known limit. Leetspeak (`p4ss`, `pa$$`) is
-not redacted. A decimal digit from any script is folded to the ASCII digit of
-its value before the look-alike fold, and never to a letter, so `passw٥rd`
-keeps its value exactly as `passw5rd` does: neither is a secret key.
+A key is read four ways, and it is secret if any reading ends in a secret word
+or equals a pass word. The readings are: each decimal digit as its ASCII digit
+value, from any script; each character as its look-alike letter, so `١` and `٥`
+read as `l` and `o`; each digit as a leetspeak letter, `0` as `o`, `1` as `l`,
+`3` as `e`, `4` as `a`, `5` as `s` and `7` as `t`; and the same leetspeak
+reading with `1` as `i`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
+`pass w0rd`, `credentia1s`, `passw٥rd` and `pr1vatekey` are redacted. Leetspeak
+built from other symbols (`pa$$`) is not redacted: that is a known limit.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 

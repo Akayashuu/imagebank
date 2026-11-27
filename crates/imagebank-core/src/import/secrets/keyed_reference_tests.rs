@@ -1,8 +1,8 @@
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    PASS_WORDS, REDACTED, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator,
-    is_separator, value_after,
+    PASS_WORDS, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator, is_separator,
+    value_after,
 };
 use super::keyed_fold::{KeyScan, decimal_value};
 use crate::confusables::skeleton_of;
@@ -13,7 +13,7 @@ const TOKENS: &[&str] = &[
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é",
 ];
 
-fn reference_redact(text: &str) -> Option<String> {
+fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut settled = 0;
     for (separator, character) in text.char_indices() {
@@ -28,18 +28,7 @@ fn reference_redact(text: &str) -> Option<String> {
             spans.push((start, end));
         }
     }
-    if spans.is_empty() {
-        return None;
-    }
-    let mut clean = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (start, end) in spans {
-        clean.push_str(text.get(copied..start).unwrap_or_default());
-        clean.push_str(REDACTED);
-        copied = end;
-    }
-    clean.push_str(text.get(copied..).unwrap_or_default());
-    Some(clean)
+    spans
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {
@@ -73,11 +62,6 @@ fn reference_fold_name(name: &str) -> String {
     let stripped: String = reference_decode(name)
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
-        .map(|character| {
-            decimal_value(character)
-                .and_then(|value| char::from_digit(value, 10))
-                .unwrap_or(character)
-        })
         .collect();
     skeleton_of(&stripped)
 }
@@ -100,7 +84,7 @@ fn reference_decode(name: &str) -> String {
     decoded
 }
 
-fn scanned_redact(text: &str) -> Option<String> {
+fn scanned_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut settled = 0;
     let mut scan = KeyScan::default();
@@ -115,18 +99,15 @@ fn scanned_redact(text: &str) -> Option<String> {
         }
         scan.advance(character);
     }
-    if spans.is_empty() {
-        return None;
-    }
-    let mut clean = String::with_capacity(text.len());
-    let mut copied = 0;
-    for (start, end) in spans {
-        clean.push_str(text.get(copied..start).unwrap_or_default());
-        clean.push_str(REDACTED);
-        copied = end;
-    }
-    clean.push_str(text.get(copied..).unwrap_or_default());
-    Some(clean)
+    spans
+}
+
+fn covers(outer: &[(usize, usize)], inner: &[(usize, usize)]) -> bool {
+    inner.iter().all(|(start, end)| {
+        outer
+            .iter()
+            .any(|(outer_start, outer_end)| outer_start <= start && end <= outer_end)
+    })
 }
 
 fn random_text(state: &mut u64) -> String {
@@ -149,11 +130,12 @@ fn next(state: &mut u64) -> u64 {
 }
 
 #[test]
-fn the_scanner_matches_the_reference_on_random_short_texts() {
+fn the_scanner_redacts_every_span_the_reference_redacts_on_random_short_texts() {
     let mut state = 0x9e37_79b9_7f4a_7c15_u64;
     for _ in 0..200_000 {
         let text = random_text(&mut state);
-        assert_eq!(scanned_redact(&text), reference_redact(&text), "text: {text:?}");
+        let reference = reference_spans(&text);
+        assert!(covers(&scanned_spans(&text), &reference), "text: {text:?}");
     }
 }
 

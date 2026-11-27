@@ -3,7 +3,9 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use serde_json::{Map, json};
 use unicode_normalization::UnicodeNormalization;
 
+use super::keyed_fold::decimal_value;
 use super::{Findings, strip_object};
+use crate::confusables::skeleton_of;
 
 const MARKER: &str = "Zq7LeakMark";
 
@@ -116,12 +118,17 @@ fn a_decimal_digit_inside_a_key_keeps_its_digit_value_like_its_ascii_form() {
 }
 
 #[test]
-fn every_decimal_digit_inside_a_secret_word_stays_a_digit_and_never_spells_a_letter() {
+fn every_decimal_digit_inside_a_secret_word_is_redacted_when_its_value_or_its_look_alike_is() {
     for digit in code_points_of_category(GeneralCategory::DecimalNumber) {
-        let text = format!("passw{digit}rd: {MARKER}");
-        assert!(
-            scrubbed(&text).contains(MARKER),
-            "U+{:04X} folds to a letter and spells a secret word: {text:?}",
+        let value = decimal_value(digit)
+            .and_then(|value| char::from_digit(value, 10))
+            .unwrap_or(digit);
+        let look_alike = skeleton_of(&digit.to_string());
+        let keeps = |character: &str| scrubbed(&format!("passw{character}rd: {MARKER}")).contains(MARKER);
+        assert_eq!(
+            keeps(&digit.to_string()),
+            keeps(&value.to_string()) && keeps(&look_alike),
+            "U+{:04X} is not redacted exactly like its value and look-alike",
             u32::from(digit)
         );
     }

@@ -234,6 +234,8 @@ fn is_base64_blob(text: &str) -> bool {
 }
 
 #[cfg(test)]
+mod digit_look_alike_tests;
+#[cfg(test)]
 mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
