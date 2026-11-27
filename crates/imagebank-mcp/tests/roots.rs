@@ -1,7 +1,7 @@
 //! Which local paths the MCP server reads for `bank_add` and `bank_import`.
 
 use std::fs;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use imagebank_core::Bank;
@@ -211,4 +211,28 @@ fn a_linked_batch_folder_pointing_outside_is_not_imported_under_an_allowed_root(
             && failure["reason"].as_str().unwrap().contains("not followed")
     });
     assert!(listed, "the link should be listed as not followed: {report}");
+}
+
+#[test]
+fn an_unreadable_file_in_an_imported_batch_is_named_relative_to_the_admitted_folder() {
+    let (base, allowed, _outside) = layout();
+    let batch = allowed.join("pets");
+    fs::create_dir_all(batch.join("sub")).unwrap();
+    let secret = batch.join("sub").join("secret.png");
+    fs::write(&secret, png(1)).unwrap();
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o000)).unwrap();
+    if fs::File::open(&secret).is_ok() {
+        return;
+    }
+    let result = tool_call(
+        base.path(),
+        roots_of(&allowed),
+        "bank_import",
+        &json!({"path": allowed, "project": "enderbot"}),
+    );
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("sub/secret.png"), "{text}");
+    assert!(!text.contains(allowed.to_str().unwrap()), "{text}");
+    assert!(!text.contains(base.path().to_str().unwrap()), "{text}");
+    assert!(!text.contains("Permission denied"), "{text}");
 }

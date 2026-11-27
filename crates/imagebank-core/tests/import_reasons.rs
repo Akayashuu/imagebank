@@ -42,7 +42,7 @@ fn a_manifest_that_is_not_json_is_refused_with_its_own_text_only() {
 }
 
 #[test]
-fn a_manifest_that_cannot_be_read_names_no_path() {
+fn a_manifest_that_cannot_be_read_gives_a_reason_without_its_path() {
     let work = tempfile::tempdir().unwrap();
     let import = work.path().join("import");
     let batch = import.join("batch");

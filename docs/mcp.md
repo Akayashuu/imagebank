@@ -90,6 +90,13 @@ under that folder. A link to a file, a link to a folder, and a batch folder that
 is a link to another place are each listed in the report's `failures` with the
 reason "a link is not followed", and nothing behind them is read or imported.
 
+## Paths in replies
+
+A reply to an MCP client may carry a path only relative to a folder the client
+admitted with `--allow-root`, such as `pets/sub/secret.png` under an allowed
+folder. It never carries an absolute path, a host directory, or OS, SQL or
+parser text. The full path goes only to the server's log.
+
 ## Guidance for agents
 
 The tool descriptions carry the rules an agent needs:

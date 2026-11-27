@@ -327,9 +327,9 @@ exactly in `failures_omitted`, `cleanup_failures_omitted` and
 returns a bounded answer. The CLI adds a `refused`, `cleanup` or
 `dropped keys` line reading `N more not listed` after a list that was cut.
 
-Paths in the report are relative to the imported folder. The client message
-never shows a machine's absolute path: a file error names the file, and the
-full path goes only to the server's log and to the MCP server's stderr log.
+Paths in the report are relative to the imported folder. A client reply follows
+the rule in [mcp.md](mcp.md#paths-in-replies). The full path goes only to the
+server's log and to the MCP server's stderr log.
 
 ## Idempotence
 
