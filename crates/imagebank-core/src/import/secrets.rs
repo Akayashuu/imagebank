@@ -95,6 +95,7 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
         r"(?i)(\bbearer)\s+[A-Za-z0-9._~+/=-]{4,}[0-9][A-Za-z0-9._~+/=-]{4,}",
         "$1 [redacted]",
     ),
+    (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:\S*@", "$1"),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
         r"(?i)(\bauthorization[ \t]*:[ \t]*)[A-Za-z][A-Za-z0-9-]*[ \t]+[A-Za-z0-9._~+/=-]{8,}[^\n]*",
@@ -292,3 +293,5 @@ mod pem_tests;
 mod separator_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod url_userinfo_tests;

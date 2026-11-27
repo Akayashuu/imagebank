@@ -258,7 +258,12 @@ is redacted and the key is recorded as holding a credential:
   that is only a sha256 hex digest or a base64 blob is redacted, and an opaque
   value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
-  the URL is kept;
+  the URL is kept. When a `:` follows the user, everything up to the last `@`
+  before the next whitespace is removed, so a password holding a `/` or an
+  `@` (`https://bob:hunter/22x@host`, `https://bob:p@ss@host`) goes whole.
+  Accepted over-redaction: a host with a port and an `@` later in the same
+  URL reads as userinfo, so `http://localhost:8080/@scope/pkg` becomes
+  `http://scope/pkg`;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
   literal `\uXXXX` escapes decoded once, before the name is split into words
