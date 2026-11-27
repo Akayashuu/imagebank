@@ -466,7 +466,7 @@ fn a_manifest_symlinked_to_dev_zero_is_refused() {
     assert_eq!(report.added, 0);
     assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
     assert!(
-        report.failures[0].reason.contains("a link is not followed"),
+        report.failures[0].reason.contains("not imported"),
         "{:?}",
         report.failures
     );

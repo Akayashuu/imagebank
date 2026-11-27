@@ -25,6 +25,8 @@ use serde::Serialize;
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 pub(super) const LINK_NOT_FOLLOWED: &str =
     "a link is not followed, replace it with the file or folder it points to";
+pub(super) const MANIFEST_IS_LINK: &str =
+    "the manifest is a link, the batch was not imported, replace the link with the manifest file";
 const IMPORT_CHUNK: usize = 256;
 const IMPORT_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 

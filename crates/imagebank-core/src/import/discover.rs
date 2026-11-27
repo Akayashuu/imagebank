@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::vec;
 
 use super::tree::Tree;
-use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE};
+use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE, MANIFEST_IS_LINK};
 use crate::Report;
 use crate::error::{BankError, InvalidInput};
 use crate::file::{Entry, Kind};
@@ -54,8 +54,8 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
             .links
             .into_iter()
             .map(|path| ImportFailure {
+                reason: link_reason(&path).to_owned(),
                 path,
-                reason: LINK_NOT_FOLLOWED.to_owned(),
             })
             .chain(scan.failures)
             .collect(),
@@ -91,6 +91,14 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
         push_batch(&mut found, directory, tree)?;
     }
     Ok(found)
+}
+
+fn link_reason(path: &Path) -> &'static str {
+    if path.file_name() == Some(OsStr::new(MANIFEST_FILE)) {
+        MANIFEST_IS_LINK
+    } else {
+        LINK_NOT_FOLLOWED
+    }
 }
 
 fn walk(tree: &Tree<'_>, scan: &mut Scan) -> Result<(), BankError> {

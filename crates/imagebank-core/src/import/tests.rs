@@ -230,3 +230,32 @@ fn a_ten_thousand_level_tree_is_refused_past_the_depth_cap_and_the_scan_survives
             .any(|failure| failure.reason.contains("levels deep"))
     );
 }
+
+#[test]
+fn a_batch_whose_manifest_is_a_link_is_named_as_a_failure_and_nothing_in_it_is_imported() {
+    let directory = tempfile::tempdir().unwrap();
+    let admitted = directory.path().join("admitted");
+    let shoot = admitted.join("shoot");
+    fs::create_dir_all(&shoot).unwrap();
+    fs::write(shoot.join("frame.png"), png(1, 1, 1)).unwrap();
+    let outside = directory.path().join("outside.json");
+    fs::write(&outside, b"{}").unwrap();
+    symlink(&outside, shoot.join("manifest.json")).unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "generator".parse().unwrap(),
+        dry_run: false,
+    };
+    let report = bank.import(&admitted, &options, &actor).unwrap();
+    assert_eq!(report.added, 0);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|failure| failure.path.ends_with("manifest.json") && failure.reason.contains("not imported")),
+        "{:?}",
+        report.failures
+    );
+}
