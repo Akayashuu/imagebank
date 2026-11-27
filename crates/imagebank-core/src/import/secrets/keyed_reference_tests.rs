@@ -10,7 +10,8 @@ use crate::confusables::skeleton_of;
 const TOKENS: &[&str] = &[
     "pass", "passw", "rd", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":",
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
-    "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@",
+    "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
+    "\\u0040", "\\u005f",
 ];
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
@@ -46,16 +47,18 @@ fn reference_key_before(text: &str, separator: usize) -> &str {
 }
 
 fn reference_names_a_secret(key: &str) -> bool {
-    let after_last_symbol = key.rsplit(['$', '@']).next().unwrap_or_default();
-    reference_reads_a_secret(key) || reference_reads_a_secret(after_last_symbol)
+    let decoded = reference_decode(key);
+    let after_last_symbol = decoded.rsplit(['$', '@']).next().unwrap_or_default();
+    reference_reads_a_secret(&decoded) || reference_reads_a_secret(after_last_symbol)
 }
 
-fn reference_reads_a_secret(key: &str) -> bool {
-    let joined = reference_fold_name(key);
+fn reference_reads_a_secret(decoded: &str) -> bool {
+    let joined = reference_fold_name(decoded);
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;
     }
-    let last_word = key
+    let last_word = decoded
+        .trim_end_matches(is_name_separator)
         .rsplit(is_name_separator)
         .next()
         .map(reference_fold_name)
@@ -63,8 +66,8 @@ fn reference_reads_a_secret(key: &str) -> bool {
     PASS_WORDS.contains(&joined.as_str()) || PASS_WORDS.contains(&last_word.as_str())
 }
 
-fn reference_fold_name(name: &str) -> String {
-    let stripped: String = reference_decode(name)
+fn reference_fold_name(decoded: &str) -> String {
+    let stripped: String = decoded
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
         .collect();

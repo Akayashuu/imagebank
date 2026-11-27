@@ -198,36 +198,6 @@ impl Readings {
     }
 }
 
-#[derive(Clone, Default)]
-struct NameStream {
-    unescaper: Unescaper,
-    readings: Readings,
-}
-
-impl NameStream {
-    fn clear(&mut self) {
-        self.unescaper = Unescaper::default();
-        self.readings.clear();
-    }
-
-    fn push(&mut self, character: char) {
-        let readings = &mut self.readings;
-        self.unescaper
-            .feed(character, &mut |decoded| fold_character(decoded, readings));
-    }
-
-    #[inline]
-    fn finish(&self) -> Cow<'_, Readings> {
-        if self.unescaper.held_length == 0 {
-            return Cow::Borrowed(&self.readings);
-        }
-        let mut unescaper = self.unescaper;
-        let mut readings = self.readings.clone();
-        unescaper.flush(&mut |decoded| fold_character(decoded, &mut readings));
-        Cow::Owned(readings)
-    }
-}
-
 fn fold_character(character: char, readings: &mut Readings) {
     if character.is_ascii() {
         fold_piece(character, readings);
@@ -314,41 +284,80 @@ fn is_decimal(character: char) -> bool {
 }
 
 #[derive(Clone, Default)]
-struct KeyRun {
-    whole: NameStream,
-    last_word: NameStream,
-    after_symbol: NameStream,
+struct KeyNames {
+    whole: Readings,
+    last_word: Readings,
+    after_last_symbol: Readings,
     symbol_seen: bool,
+    word_break: bool,
+}
+
+impl KeyNames {
+    fn clear(&mut self) {
+        self.whole.clear();
+        self.last_word.clear();
+        self.after_last_symbol.clear();
+        self.symbol_seen = false;
+        self.word_break = false;
+    }
+
+    fn push(&mut self, decoded: char) {
+        fold_character(decoded, &mut self.whole);
+        let symbol = leet_symbol(decoded).is_some();
+        if symbol {
+            self.symbol_seen = true;
+            self.after_last_symbol.clear();
+        } else if self.symbol_seen {
+            fold_character(decoded, &mut self.after_last_symbol);
+        }
+        if is_name_separator(decoded) {
+            self.word_break = true;
+        } else {
+            if mem::take(&mut self.word_break) {
+                self.last_word.clear();
+            }
+            fold_character(decoded, &mut self.last_word);
+        }
+    }
+
+    fn names_a_secret(&self) -> bool {
+        names_a_secret_key(&self.whole)
+            || self.last_word.is_any(PASS_WORDS)
+            || (self.symbol_seen && names_a_secret_key(&self.after_last_symbol))
+    }
+}
+
+#[derive(Clone, Default)]
+struct KeyRun {
+    unescaper: Unescaper,
+    names: KeyNames,
 }
 
 impl KeyRun {
     fn clear(&mut self) {
-        self.whole.clear();
-        self.last_word.clear();
-        self.after_symbol.clear();
-        self.symbol_seen = false;
+        self.unescaper = Unescaper::default();
+        self.names.clear();
     }
 
     fn push(&mut self, character: char) {
-        self.whole.push(character);
-        if leet_symbol(character).is_some() {
-            self.after_symbol.clear();
-            self.symbol_seen = true;
-        } else if self.symbol_seen {
-            self.after_symbol.push(character);
+        let names = &mut self.names;
+        self.unescaper.feed(character, &mut |decoded| names.push(decoded));
+    }
+
+    #[inline]
+    fn finish(&self) -> Cow<'_, KeyNames> {
+        if self.unescaper.held_length == 0 {
+            return Cow::Borrowed(&self.names);
         }
-        if is_name_separator(character) {
-            self.last_word.clear();
-        } else {
-            self.last_word.push(character);
-        }
+        let mut unescaper = self.unescaper;
+        let mut names = self.names.clone();
+        unescaper.flush(&mut |decoded| names.push(decoded));
+        Cow::Owned(names)
     }
 
     #[inline]
     fn names_a_secret(&self) -> bool {
-        names_a_secret_key(&self.whole.finish())
-            || self.last_word.finish().is_any(PASS_WORDS)
-            || (self.symbol_seen && names_a_secret_key(&self.after_symbol.finish()))
+        self.finish().names_a_secret()
     }
 }
 
@@ -422,26 +431,4 @@ impl KeyScan {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{KeyScan, NameStream};
-
-    fn scanned(text: &str) -> KeyScan {
-        let mut scan = KeyScan::default();
-        for character in text.chars() {
-            scan.advance(character);
-        }
-        scan
-    }
-
-    fn pushed_once_into_one_tail(stream: &NameStream, length: usize) -> bool {
-        !stream.readings.forked && stream.readings.shared.total == length
-    }
-
-    #[test]
-    fn a_plain_name_character_is_pushed_once_per_stream() {
-        let scan = scanned(&"a".repeat(1000));
-        assert!(pushed_once_into_one_tail(&scan.run.whole, 1000));
-        assert!(pushed_once_into_one_tail(&scan.run.last_word, 1000));
-        assert!(!scan.run.symbol_seen);
-    }
-}
+mod tests;

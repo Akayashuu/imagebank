@@ -107,3 +107,25 @@ fn a_dollar_or_an_at_sign_before_a_secret_name_does_not_hide_it() {
         .collect();
     assert_eq!(leaking, Vec::<&str>::new());
 }
+
+const ESCAPED_SYMBOL_PREFIXED_PASSWORDS: &[&str] = &[
+    "\\u0024pass: Zq7LeakMark",
+    "\\u0040pwd=Zq7LeakMark",
+    "my\\u0024pass='Zq7LeakMark'",
+    "$\\u0070ass: Zq7LeakMark",
+    "\\u0024\\u0070\\u0061ss=Zq7LeakMark",
+    "\\u0024$pass: Zq7LeakMark",
+    "user\\u0040pwd: Zq7LeakMark",
+    "x\\u005fpass: Zq7LeakMark",
+    "pwd\\u0020: Zq7LeakMark",
+];
+
+#[test]
+fn an_escaped_dollar_or_at_sign_before_a_secret_name_does_not_hide_it() {
+    let leaking: Vec<&str> = ESCAPED_SYMBOL_PREFIXED_PASSWORDS
+        .iter()
+        .copied()
+        .filter(|text| scrubbed(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}

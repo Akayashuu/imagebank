@@ -261,7 +261,8 @@ is redacted and the key is recorded as holding a credential:
   the URL is kept;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
-  literal `\uXXXX` escapes decoded, then NFKD applied, then every code point
+  literal `\uXXXX` escapes decoded once, before the name is split into words
+  or at a `$` or `@`, then NFKD applied, then every code point
   that is Default_Ignorable_Code_Point, a variation selector, or a Format,
   Nonspacing Mark or Enclosing Mark dropped, then every Unicode whitespace,
   `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
@@ -316,7 +317,11 @@ and `@` as `a`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
 `p@$$w0rd` and `$ecret` are redacted. In the other readings `$` and `@` start
 a new name, and the part after the last one is read on its own, so `$pass`,
 `@pwd`, `my$pass`, `user@pwd` and `$token` are redacted while `US$5` and
-`user@host` are not over-redacted.
+`user@host` are not over-redacted. An escaped symbol counts as the symbol, so
+`\u0024pass`, `\u0040pwd` and `my\u0024pass` are redacted too, and an escaped
+`_`, `-`, `.` or space ends a word like a raw one (`x\u005fpass`). A word
+ends only when another character follows its separator, so `pwd_` and
+`pwd\u0020` still read as `pwd`.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
