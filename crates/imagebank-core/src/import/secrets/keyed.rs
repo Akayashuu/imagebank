@@ -120,7 +120,18 @@ pub(super) fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
         || character.is_whitespace()
-        || matches!(character, '_' | '-' | '.' | '\\' | '$' | '@')
+        || matches!(as_key_symbol(character), '_' | '-' | '.' | '\\' | '$' | '@')
+}
+
+pub(super) fn as_key_symbol(character: char) -> char {
+    if character.is_ascii() {
+        return character;
+    }
+    let mut pieces = character.nfkd().filter(|piece| !is_ignorable(*piece));
+    match (pieces.next(), pieces.next()) {
+        (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
+        _ => character,
+    }
 }
 
 pub(super) fn is_ignorable(character: char) -> bool {

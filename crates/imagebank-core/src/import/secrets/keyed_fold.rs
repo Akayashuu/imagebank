@@ -7,108 +7,16 @@ use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    PASS_WORDS, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator,
+    PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character, is_name_separator,
 };
 use crate::confusables::skeleton_of;
+use tail::FoldedTail;
+use unescaper::Unescaper;
 
-const TAIL: usize = 16;
-const ESCAPE_LENGTH: usize = 6;
+mod tail;
+mod unescaper;
+
 const READINGS: usize = 4;
-
-#[derive(Clone, Copy, Default)]
-struct FoldedTail {
-    total: usize,
-    tail: [char; TAIL],
-}
-
-impl FoldedTail {
-    fn push(&mut self, character: char) {
-        if let Some(slot) = self.tail.get_mut(self.total % TAIL) {
-            *slot = character;
-        }
-        self.total = self.total.saturating_add(1);
-    }
-
-    fn back_by(&self, back: usize) -> Option<char> {
-        let index = self.total.checked_sub(back.saturating_add(1))?;
-        self.tail.get(index % TAIL).copied()
-    }
-
-    fn candidates<'words>(&self, words: &'words [&'words str]) -> impl Iterator<Item = &'words str> {
-        let last = self.back_by(0);
-        words
-            .iter()
-            .copied()
-            .filter(move |word| last.is_some_and(|last| word.ends_with(last)))
-    }
-
-    fn ends_with(&self, word: &str) -> bool {
-        let length = word.chars().count();
-        length <= TAIL
-            && self.total >= length
-            && word
-                .chars()
-                .rev()
-                .enumerate()
-                .all(|(back, expected)| self.back_by(back) == Some(expected))
-    }
-
-    fn is(&self, word: &str) -> bool {
-        self.ends_with(word) && self.total == word.chars().count()
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct Unescaper {
-    held: [char; ESCAPE_LENGTH],
-    held_length: usize,
-}
-
-impl Unescaper {
-    fn feed(&mut self, character: char, emit: &mut impl FnMut(char)) {
-        match self.held_length {
-            0 if character == '\\' => self.hold(character),
-            0 => emit(character),
-            1 if character == 'u' => self.hold(character),
-            2..=5 if character.is_ascii_hexdigit() => {
-                self.hold(character);
-                if self.held_length == ESCAPE_LENGTH {
-                    self.resolve(emit);
-                }
-            }
-            _ => {
-                self.flush(emit);
-                self.feed(character, emit);
-            }
-        }
-    }
-
-    fn hold(&mut self, character: char) {
-        if let Some(slot) = self.held.get_mut(self.held_length) {
-            *slot = character;
-            self.held_length = self.held_length.saturating_add(1);
-        }
-    }
-
-    fn resolve(&mut self, emit: &mut impl FnMut(char)) {
-        let hex: String = self.held.iter().skip(2).collect();
-        match hex_character(&hex) {
-            Some(decoded) => {
-                self.held_length = 0;
-                emit(decoded);
-            }
-            None => self.flush(emit),
-        }
-    }
-
-    fn flush(&mut self, emit: &mut impl FnMut(char)) {
-        let length = self.held_length;
-        self.held_length = 0;
-        for character in self.held.iter().take(length) {
-            emit(*character);
-        }
-    }
-}
 
 #[derive(Clone, Default)]
 struct Readings {
@@ -357,7 +265,8 @@ impl KeyNames {
         self.word_break = false;
     }
 
-    fn push(&mut self, decoded: char) {
+    fn push(&mut self, raw: char) {
+        let decoded = as_key_symbol(raw);
         fold_character(decoded, &mut self.whole);
         let symbol = leet_symbol(decoded).is_some();
         self.restarts.push(decoded, symbol);
@@ -465,8 +374,8 @@ impl KeyScan {
         }
     }
 
-    pub(super) fn advance(&mut self, character: char) {
-        match character {
+    pub(super) fn advance(&mut self, raw: char) {
+        match as_key_symbol(raw) {
             '"' | '\'' => {
                 if !matches!(self.state, Head::Kept) {
                     mem::swap(&mut self.head, &mut self.run);

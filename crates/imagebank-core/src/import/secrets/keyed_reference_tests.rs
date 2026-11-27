@@ -1,8 +1,8 @@
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    LineBreaks, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable, is_key_character,
-    is_name_separator, is_separator, keyed_spans, value_after,
+    LineBreaks, PASS_WORDS, SECRET_WORDS, as_key_symbol, cover, hex_character, is_ignorable,
+    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
 };
 use super::keyed_fold::decimal_value;
 use crate::confusables::skeleton_of;
@@ -11,7 +11,7 @@ const TOKENS: &[&str] = &[
     "pass", "passw", "rd", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":",
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
-    "\\u0040", "\\u005f",
+    "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
 ];
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
@@ -98,7 +98,7 @@ fn reference_decode(name: &str) -> String {
         }
     }
     decoded.push_str(rest);
-    decoded
+    decoded.chars().map(as_key_symbol).collect()
 }
 
 fn covers(outer: &[(usize, usize)], inner: &[(usize, usize)]) -> bool {

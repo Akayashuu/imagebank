@@ -332,6 +332,10 @@ longer than a pass word. An escaped `_`, `-`,
 `.` or space ends a word like a raw one (`x\u005fpass`). A word
 ends only when another character follows its separator, so `pwd_` and
 `pwd\u0020` still read as `pwd`.
+A character whose NFKD form is `$`, `@`, `_`, `-` or `.`, such as the
+fullwidth `＄`, `＠` and `＿` or the small `﹩` and `﹫`, reads as that
+character everywhere in a key, so `p＠ssword`, `pa＄＄word`, `＄ecret`, `p﹫ss`
+and `api＿key` are redacted exactly as their ASCII forms are.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
