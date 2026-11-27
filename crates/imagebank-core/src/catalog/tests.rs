@@ -11,7 +11,7 @@ use super::write::{CLASHING_SKELETON, TAKEN_NAME};
 use crate::annotation::AnnotationChange;
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
-use crate::error::BankError;
+use crate::error::{BankError, Refusal};
 use crate::image::ImageInfo;
 use crate::name::{Actor, Slug};
 use crate::root::PinnedDir;
@@ -295,4 +295,44 @@ fn a_database_swapped_for_a_link_after_the_check_is_refused_and_nothing_is_writt
     assert!(refusal.is_some());
     assert_eq!(fs::metadata(&outside).unwrap().len(), 0);
     assert_eq!(fs::read_link(&path).unwrap(), outside);
+}
+
+#[test]
+fn a_wal_hard_linked_to_a_file_outside_the_bank_is_refused_and_that_file_is_not_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside.bin");
+    fs::write(&outside, b"victim").unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
+    fs::hard_link(&outside, directory.path().join("catalog.sqlite-wal")).unwrap();
+    let root = PinnedDir::open_root(directory.path()).unwrap();
+    let outcome = Catalog::open(&root, "catalog.sqlite");
+    assert!(matches!(
+        outcome,
+        Err(BankError::Refused {
+            refusal: Refusal::Linked,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
+}
+
+#[test]
+fn a_wal_planted_as_a_link_to_a_file_outside_the_bank_is_refused_and_that_file_is_not_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside.bin");
+    fs::write(&outside, b"victim").unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
+    symlink(&outside, directory.path().join("catalog.sqlite-wal")).unwrap();
+    let root = PinnedDir::open_root(directory.path()).unwrap();
+    let outcome = Catalog::open(&root, "catalog.sqlite");
+    assert!(matches!(
+        outcome,
+        Err(BankError::Refused {
+            refusal: Refusal::Link,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
 }

@@ -134,6 +134,10 @@ pub enum Refusal {
     NetworkFilesystem,
     /// The path is not a regular file, so it cannot be the bank's database.
     NotRegular,
+    /// The path has another name in the filesystem, so writing it would write that name too.
+    Linked,
+    /// The path is readable or writable by users other than its owner.
+    NotPrivate,
 }
 
 impl fmt::Display for Refusal {
@@ -145,6 +149,8 @@ impl fmt::Display for Refusal {
             Self::Replaced => "was replaced while the bank was open",
             Self::NetworkFilesystem => "is on a network filesystem, which the bank does not support",
             Self::NotRegular => "is not a regular file",
+            Self::Linked => "has another name in the filesystem",
+            Self::NotPrivate => "is not private to its owner",
         })
     }
 }

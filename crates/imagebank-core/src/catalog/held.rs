@@ -4,7 +4,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Mode, OFlags, fchmod, fstat, openat};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags, Stat, fchmod, fstat, openat, statat};
 use rustix::io::Errno;
 
 use crate::error::{BankError, FileAction, Refusal};
@@ -17,6 +17,8 @@ const PERMISSION_BITS: u32 = 0o777;
 #[derive(Debug)]
 pub(super) struct HeldDatabase {
     path: PathBuf,
+    name: String,
+    directory: OwnedFd,
     database: OwnedFd,
 }
 
@@ -30,7 +32,12 @@ impl HeldDatabase {
             Mode::from_raw_mode(PRIVATE_MODE),
         )
         .map_err(|errno| write_error(&path, errno))?;
-        let held = Self { path, database };
+        let held = Self {
+            path,
+            name: name.to_owned(),
+            directory: root.duplicate()?,
+            database,
+        };
         held.make_private()?;
         Ok(held)
     }
@@ -72,16 +79,33 @@ impl HeldDatabase {
 
     fn check_sidecars(&self) -> Result<(), BankError> {
         for suffix in SIDECAR_SUFFIXES {
+            let sidecar = format!("{}{suffix}", self.name);
             let path = sidecar_of(&self.path, suffix);
-            if let Some(metadata) = listed(&path)? {
-                if metadata.file_type().is_symlink() {
-                    return Err(refused(&path, Refusal::Link));
-                }
-                ensure_owned(&path, metadata.uid())?;
+            match statat(&self.directory, sidecar.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) => ensure_private_sidecar(&path, &stat)?,
+                Err(Errno::NOENT) => {}
+                Err(errno) => return Err(write_error(&path, errno)),
             }
         }
         Ok(())
     }
+}
+
+fn ensure_private_sidecar(path: &Path, stat: &Stat) -> Result<(), BankError> {
+    if FileType::from_raw_mode(stat.st_mode) == FileType::Symlink {
+        return Err(refused(path, Refusal::Link));
+    }
+    if !is_regular_mode(stat.st_mode) {
+        return Err(refused(path, Refusal::NotRegular));
+    }
+    ensure_owned(path, stat.st_uid)?;
+    if stat.st_nlink != 1 {
+        return Err(refused(path, Refusal::Linked));
+    }
+    if stat.st_mode & PERMISSION_BITS != PRIVATE_MODE {
+        return Err(refused(path, Refusal::NotPrivate));
+    }
+    Ok(())
 }
 
 fn listed(path: &Path) -> Result<Option<Metadata>, BankError> {
