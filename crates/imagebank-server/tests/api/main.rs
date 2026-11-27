@@ -1,5 +1,6 @@
 //! The API through its router, request by request.
 
+mod add_deadline;
 mod images;
 mod search_limits;
 mod support;

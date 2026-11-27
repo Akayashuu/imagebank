@@ -22,7 +22,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
 | 404 | `not_found` | no such project, collection, entry or image |
-| 408 | `stalled`, or no JSON body | a body delivered under 80 KiB in a 5 second window after its 5 second grace (`stalled`), or a request ran past its 60 second limit (no JSON body); nothing is stored |
+| 408 | `stalled`, or no JSON body | a body delivered under 80 KiB in a 5 second window after its 5 second grace (`stalled`), or a read ran past its 60 second limit, or an upload did not arrive within 60 seconds (no JSON body); nothing is stored |
 | 409 | `conflict` | the name is already taken in that collection |
 | 413 | `too_large` | the body is over 40 MiB or the image over 32 MiB |
 | 415 | `unsupported_image` | the bytes are not PNG, WebP, GIF or JPEG, the image has no width or no height, or its container is malformed, cut short or followed by extra bytes |
@@ -103,16 +103,18 @@ budget, connections by 256 plus 8 reserved, and a drain holds one 64 KiB buffer,
 so no client input grows the process without limit. The resident figures above
 come from the burst workload, not from this residual, and the peak measured
 there (307 MiB) is the figure to plan with, not 128 MiB.
-Every request has a 60 second limit, the write slot wait included, and a request
-that runs past it answers 408 without a JSON body. The 60 second limit is the
-binding bound for a large body: the largest accepted body, 40 MiB, must arrive at
-an average of about 683 KiB per second to finish inside it, well above the
-minimum rate. An upload that does not arrive
-in time answers 408 the same way, before its write starts, so nothing is
-stored. An upload that reaches the bank is always answered with its real
-outcome: a write that waits behind `imagebank gc` answers 503 `busy` after 10
-seconds, and nothing is written. The lock that makes a write wait is described
-in [storage](storage.md).
+Every request except an add has a 60 second limit, and a request that runs past
+it answers 408 without a JSON body. The 60 second limit is the binding bound for
+a large body: the largest accepted body, 40 MiB, must arrive at an average of
+about 683 KiB per second to finish inside it, well above the minimum rate.
+
+An add has no outer limit, so a 408 never comes after its write has started. Its
+own phases stay bounded: its body must arrive within 60 seconds of the request,
+and it waits at most 10 seconds for a write slot. A body that does not arrive in
+time answers 408 before its write starts, so nothing is stored. Once the write
+starts, the add answers the write's real outcome and never 408: a write that
+waits behind `imagebank gc` answers 503 `busy` after 10 seconds, and nothing is
+written. The lock that makes a write wait is described in [storage](storage.md).
 
 A connection that moves no bytes for 30 seconds is closed. Time spent inside a
 handler does not count as silence, because the 60 second budget bounds it.

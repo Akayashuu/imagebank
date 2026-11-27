@@ -13,7 +13,7 @@ use axum::http::header::{
     ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
     TRANSFER_ENCODING, X_CONTENT_TYPE_OPTIONS,
 };
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
@@ -236,11 +236,19 @@ async fn search(
 async fn deadline(State(limits): State<Limits>, request: Request, next: Next) -> Response {
     let _working = request.extensions().get::<Activity>().map(Activity::work);
     let activity = request.extensions().get::<Activity>().cloned();
+    let exempt = is_add(&request);
     let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone(), activity));
+    if exempt {
+        return next.run(request).await;
+    }
     match timeout(limits.limit, next.run(request)).await {
         Ok(response) => response,
         Err(_elapsed) => StatusCode::REQUEST_TIMEOUT.into_response(),
     }
+}
+
+fn is_add(request: &Request) -> bool {
+    request.method() == Method::POST && request.uri().path() == ENTRIES_PATH
 }
 
 async fn admit(writes: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError> {
