@@ -184,6 +184,7 @@ impl NameStream {
             .feed(character, &mut |decoded| fold_character(decoded, readings));
     }
 
+    #[inline]
     fn finish(&self) -> Cow<'_, Readings> {
         if self.unescaper.held_length == 0 {
             return Cow::Borrowed(&self.readings);
