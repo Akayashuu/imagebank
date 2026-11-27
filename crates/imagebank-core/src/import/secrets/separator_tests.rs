@@ -126,3 +126,15 @@ fn every_decimal_digit_inside_a_secret_word_stays_a_digit_and_never_spells_a_let
         );
     }
 }
+
+#[test]
+fn the_halfwidth_voiced_sound_marks_separate_a_secret_key_through_their_compatibility_form() {
+    for mark in ['\u{ff9e}', '\u{ff9f}'] {
+        let text = format!("password{mark}{MARKER}, next");
+        assert!(
+            !scrubbed(&text).contains(MARKER),
+            "U+{:04X} leaks as a key tail: {text:?}",
+            u32::from(mark)
+        );
+    }
+}
