@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+use std::mem;
+use std::sync::LazyLock;
 
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
@@ -21,11 +23,23 @@ struct FoldedTail {
 
 impl FoldedTail {
     fn push(&mut self, character: char) {
-        self.total = self.total.saturating_add(1);
-        self.tail.rotate_left(1);
-        if let Some(last) = self.tail.last_mut() {
-            *last = character;
+        if let Some(slot) = self.tail.get_mut(self.total % TAIL) {
+            *slot = character;
         }
+        self.total = self.total.saturating_add(1);
+    }
+
+    fn back_by(&self, back: usize) -> Option<char> {
+        let index = self.total.checked_sub(back.saturating_add(1))?;
+        self.tail.get(index % TAIL).copied()
+    }
+
+    fn candidates<'words>(&self, words: &'words [&'words str]) -> impl Iterator<Item = &'words str> {
+        let last = self.back_by(0);
+        words
+            .iter()
+            .copied()
+            .filter(move |word| last.is_some_and(|last| word.ends_with(last)))
     }
 
     fn ends_with(&self, word: &str) -> bool {
@@ -35,12 +49,12 @@ impl FoldedTail {
             && word
                 .chars()
                 .rev()
-                .zip(self.tail.iter().rev())
-                .all(|(expected, actual)| expected == *actual)
+                .enumerate()
+                .all(|(back, expected)| self.back_by(back) == Some(expected))
     }
 
     fn is(&self, word: &str) -> bool {
-        self.total == word.chars().count() && self.ends_with(word)
+        self.ends_with(word) && self.total == word.chars().count()
     }
 }
 
@@ -100,28 +114,47 @@ impl Unescaper {
 struct Readings {
     shared: FoldedTail,
     forks: Option<Box<[FoldedTail; READINGS]>>,
+    forked: bool,
 }
 
 impl Readings {
+    fn clear(&mut self) {
+        self.shared = FoldedTail::default();
+        self.forked = false;
+    }
+
+    fn live_forks(&self) -> Option<&[FoldedTail; READINGS]> {
+        self.forks.as_deref().filter(|_| self.forked)
+    }
+
     fn any_tail(&self, mut check: impl FnMut(&FoldedTail) -> bool) -> bool {
-        match &self.forks {
+        match self.live_forks() {
             Some(forks) => forks.iter().any(check),
             None => check(&self.shared),
         }
     }
 
+    fn longest(&self) -> usize {
+        self.live_forks().map_or(self.shared.total, |forks| {
+            forks.iter().map(|tail| tail.total).max().unwrap_or_default()
+        })
+    }
+
+    fn could_hold_a_name(&self) -> bool {
+        self.longest() >= *SHORTEST_NAME
+    }
+
     fn ends_with_any(&self, words: &[&str]) -> bool {
-        words
-            .iter()
-            .any(|word| self.any_tail(|tail| tail.ends_with(word)))
+        self.any_tail(|tail| tail.candidates(words).any(|word| tail.ends_with(word)))
     }
 
     fn is_any(&self, words: &[&str]) -> bool {
-        words.iter().any(|word| self.any_tail(|tail| tail.is(word)))
+        self.any_tail(|tail| tail.candidates(words).any(|word| tail.is(word)))
     }
 
     fn push_shared(&mut self, characters: &str) {
-        match self.forks.as_deref_mut() {
+        let forked = self.forked;
+        match self.forks.as_deref_mut().filter(|_| forked) {
             Some(forks) => {
                 for tail in forks {
                     push_all(tail, characters.chars());
@@ -131,14 +164,20 @@ impl Readings {
         }
     }
 
-    fn forked(&mut self) -> &mut Box<[FoldedTail; READINGS]> {
+    fn forked(&mut self) -> &mut [FoldedTail; READINGS] {
         let shared = self.shared;
-        self.forks.get_or_insert_with(|| Box::new([shared; READINGS]))
+        let forking = !self.forked;
+        self.forked = true;
+        let forks = self.forks.get_or_insert_with(|| Box::new([shared; READINGS]));
+        if forking {
+            **forks = [shared; READINGS];
+        }
+        forks
     }
 
     fn push_digit(&mut self, digit: u32, skeleton: &str) {
         let digit_character = char::from_digit(digit, 10);
-        let [plain, spelled, leet_l, leet_i] = self.forked().as_mut();
+        let [plain, spelled, leet_l, leet_i] = self.forked();
         push_all(plain, digit_character);
         push_all(spelled, skeleton.chars());
         push_all(leet_l, leet_letter(digit, 'l').or(digit_character));
@@ -146,17 +185,14 @@ impl Readings {
     }
 
     fn push_symbol(&mut self, symbol: char, skeleton: &str) {
-        match leet_symbol(symbol)
-            .map(String::from)
-            .filter(|leet| leet != skeleton)
-        {
+        match leet_symbol(symbol).filter(|leet| !skeleton.chars().eq([*leet])) {
             None => self.push_shared(skeleton),
             Some(leet) => {
-                let [plain, spelled, leet_l, leet_i] = self.forked().as_mut();
+                let [plain, spelled, leet_l, leet_i] = self.forked();
                 push_all(plain, skeleton.chars());
                 push_all(spelled, skeleton.chars());
-                push_all(leet_l, leet.chars());
-                push_all(leet_i, leet.chars());
+                leet_l.push(leet);
+                leet_i.push(leet);
             }
         }
     }
@@ -169,6 +205,11 @@ struct NameStream {
 }
 
 impl NameStream {
+    fn clear(&mut self) {
+        self.unescaper = Unescaper::default();
+        self.readings.clear();
+    }
+
     fn push(&mut self, character: char) {
         let readings = &mut self.readings;
         self.unescaper
@@ -188,16 +229,40 @@ impl NameStream {
 }
 
 fn fold_character(character: char, readings: &mut Readings) {
-    for piece in character.nfkd() {
-        if is_ignorable(piece) || is_name_separator(piece) {
-            continue;
-        }
-        let skeleton = skeleton_of(&piece.to_string());
-        match decimal_value(piece) {
-            Some(digit) => readings.push_digit(digit, &skeleton),
-            None => readings.push_symbol(piece, &skeleton),
+    if character.is_ascii() {
+        fold_piece(character, readings);
+    } else {
+        for piece in character.nfkd() {
+            fold_piece(piece, readings);
         }
     }
+}
+
+fn fold_piece(piece: char, readings: &mut Readings) {
+    if is_ignorable(piece) || is_name_separator(piece) {
+        return;
+    }
+    let skeleton = piece_skeleton(piece);
+    match decimal_value(piece) {
+        Some(digit) => readings.push_digit(digit, &skeleton),
+        None => readings.push_symbol(piece, &skeleton),
+    }
+}
+
+static ASCII_SKELETONS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    (0..=127_u8)
+        .map(|byte| skeleton_of(&char::from(byte).to_string()))
+        .collect()
+});
+
+fn piece_skeleton(piece: char) -> Cow<'static, str> {
+    u8::try_from(piece)
+        .ok()
+        .and_then(|byte| ASCII_SKELETONS.get(usize::from(byte)))
+        .map_or_else(
+            || Cow::Owned(skeleton_of(&piece.to_string())),
+            |skeleton| Cow::Borrowed(skeleton.as_str()),
+        )
 }
 
 fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
@@ -252,19 +317,28 @@ fn is_decimal(character: char) -> bool {
 struct KeyRun {
     whole: NameStream,
     last_word: NameStream,
-    after_symbol: Option<NameStream>,
+    after_symbol: NameStream,
+    symbol_seen: bool,
 }
 
 impl KeyRun {
+    fn clear(&mut self) {
+        self.whole.clear();
+        self.last_word.clear();
+        self.after_symbol.clear();
+        self.symbol_seen = false;
+    }
+
     fn push(&mut self, character: char) {
         self.whole.push(character);
         if leet_symbol(character).is_some() {
-            self.after_symbol = Some(NameStream::default());
-        } else if let Some(after_symbol) = &mut self.after_symbol {
-            after_symbol.push(character);
+            self.after_symbol.clear();
+            self.symbol_seen = true;
+        } else if self.symbol_seen {
+            self.after_symbol.push(character);
         }
         if is_name_separator(character) {
-            self.last_word = NameStream::default();
+            self.last_word.clear();
         } else {
             self.last_word.push(character);
         }
@@ -274,59 +348,74 @@ impl KeyRun {
     fn names_a_secret(&self) -> bool {
         names_a_secret_key(&self.whole.finish())
             || self.last_word.finish().is_any(PASS_WORDS)
-            || self
-                .after_symbol
-                .as_ref()
-                .is_some_and(|after_symbol| names_a_secret_key(&after_symbol.finish()))
+            || (self.symbol_seen && names_a_secret_key(&self.after_symbol.finish()))
     }
 }
 
 fn names_a_secret_key(key: &Readings) -> bool {
-    key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS)
+    key.could_hold_a_name() && (key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS))
+}
+
+static SHORTEST_NAME: LazyLock<usize> = LazyLock::new(|| {
+    SECRET_WORDS
+        .iter()
+        .chain(PASS_WORDS)
+        .map(|word| word.chars().count())
+        .min()
+        .unwrap_or_default()
+});
+
+#[derive(Clone, Copy, Default)]
+enum Head {
+    #[default]
+    Kept,
+    Pending,
+    InRun {
+        deferred: char,
+    },
 }
 
 #[derive(Clone, Default)]
 pub(super) struct KeyScan {
     run: KeyRun,
     head: KeyRun,
-    pending: bool,
+    state: Head,
 }
 
 impl KeyScan {
     #[inline]
     pub(super) fn names_a_secret(&self) -> bool {
-        if self.pending {
-            self.run.names_a_secret()
-        } else {
-            self.head.names_a_secret()
-        }
-    }
-
-    fn settle(&mut self) {
-        if self.pending {
-            self.head = self.run.clone();
-            self.pending = false;
+        match self.state {
+            Head::Kept => self.head.names_a_secret(),
+            Head::Pending | Head::InRun { .. } => self.run.names_a_secret(),
         }
     }
 
     pub(super) fn advance(&mut self, character: char) {
         match character {
             '"' | '\'' => {
-                self.settle();
-                self.run = KeyRun::default();
+                if !matches!(self.state, Head::Kept) {
+                    mem::swap(&mut self.head, &mut self.run);
+                }
+                self.run.clear();
+                self.state = Head::Kept;
             }
-            whitespace if whitespace.is_whitespace() => {
-                self.settle();
-                self.run.push(whitespace);
-            }
+            whitespace if whitespace.is_whitespace() => match self.state {
+                Head::Pending => self.state = Head::InRun { deferred: whitespace },
+                Head::InRun { .. } => {}
+                Head::Kept => self.run.push(whitespace),
+            },
             key if is_key_character(key) => {
+                if let Head::InRun { deferred } = self.state {
+                    self.run.push(deferred);
+                }
                 self.run.push(key);
-                self.pending = true;
+                self.state = Head::Pending;
             }
             _ => {
-                self.run = KeyRun::default();
-                self.head = KeyRun::default();
-                self.pending = false;
+                self.run.clear();
+                self.head.clear();
+                self.state = Head::Kept;
             }
         }
     }
@@ -345,7 +434,7 @@ mod tests {
     }
 
     fn pushed_once_into_one_tail(stream: &NameStream, length: usize) -> bool {
-        stream.readings.forks.is_none() && stream.readings.shared.total == length
+        !stream.readings.forked && stream.readings.shared.total == length
     }
 
     #[test]
@@ -353,6 +442,6 @@ mod tests {
         let scan = scanned(&"a".repeat(1000));
         assert!(pushed_once_into_one_tail(&scan.run.whole, 1000));
         assert!(pushed_once_into_one_tail(&scan.run.last_word, 1000));
-        assert!(scan.run.after_symbol.is_none());
+        assert!(!scan.run.symbol_seen);
     }
 }
