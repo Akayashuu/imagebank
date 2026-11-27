@@ -25,6 +25,7 @@ use serde::Serialize;
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 pub(super) const LINK_NOT_FOLLOWED: &str =
     "a link is not followed, replace it with the file or folder it points to";
+const UNREADABLE_FILE: &str = "cannot read this file";
 pub(super) const MANIFEST_IS_LINK: &str =
     "the manifest is a link, the batch was not imported, replace the link with the manifest file";
 const IMPORT_CHUNK: usize = 256;
@@ -321,6 +322,10 @@ impl Bank {
                     path,
                     reason: refused.to_string(),
                 }),
+                Err(BankError::Io { .. }) => report.failures.push(ImportFailure {
+                    path,
+                    reason: UNREADABLE_FILE.to_owned(),
+                }),
                 Err(error) => return Err(error),
             }
             return Ok(());
@@ -342,6 +347,10 @@ impl Bank {
             Err(BankError::Image(refused)) => report.failures.push(ImportFailure {
                 path,
                 reason: refused.to_string(),
+            }),
+            Err(BankError::Io { .. }) => report.failures.push(ImportFailure {
+                path,
+                reason: UNREADABLE_FILE.to_owned(),
             }),
             Err(error) => return Err(error),
         }

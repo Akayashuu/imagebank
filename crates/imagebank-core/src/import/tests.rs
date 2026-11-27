@@ -290,3 +290,32 @@ fn an_unreadable_subfolder_is_a_named_failure_with_its_relative_path_and_error_k
         .unwrap_or_else(|| panic!("{:?}", report.failures));
     assert_eq!(failure.reason, "cannot read this folder: permission denied");
 }
+
+#[test]
+fn an_unreadable_file_in_a_batch_is_one_named_failure_and_the_rest_imports() {
+    use std::os::unix::fs::PermissionsExt;
+    let directory = tempfile::tempdir().unwrap();
+    let admitted = directory.path().join("admitted");
+    let shoot = admitted.join("shoot");
+    fs::create_dir_all(&shoot).unwrap();
+    fs::write(shoot.join("frame_a.png"), png(1, 1, 1)).unwrap();
+    fs::write(shoot.join("frame_b.png"), png(2, 2, 2)).unwrap();
+    fs::write(shoot.join("frame_c.png"), png(3, 3, 3)).unwrap();
+    let locked = shoot.join("frame_c.png");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "generator".parse().unwrap(),
+        dry_run: false,
+    };
+    let outcome = bank.import(&admitted, &options, &actor);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    let report = outcome.unwrap();
+    assert_eq!(report.added, 2, "{report:?}");
+    assert_eq!(report.failures.len(), 1, "{:?}", report.failures);
+    let failure = &report.failures[0];
+    assert_eq!(failure.path, Path::new("shoot/frame_c.png"));
+    assert_eq!(failure.reason, "cannot read this file");
+}
