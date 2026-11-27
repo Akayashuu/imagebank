@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use imagebank_core::{Actor, AnnotationChange, Bank, NewEntry, Origin};
-use imagebank_server::{bind, make_private, serve};
+use imagebank_server::{bind, bind_health, health_path, make_private, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -14,6 +14,8 @@ use tokio::time::{sleep, timeout};
 
 #[path = "transport/budget.rs"]
 mod budget;
+#[path = "transport/health.rs"]
+mod health;
 #[path = "transport/reserved.rs"]
 mod reserved;
 
@@ -49,7 +51,8 @@ async fn start_with(directory: TempDir, bank: Bank) -> (TempDir, PathBuf) {
     make_private(directory.path()).unwrap();
     let path = directory.path().join("imagebank.sock");
     let listener = bind(&path).await.unwrap();
-    tokio::spawn(serve(listener, bank, pending()));
+    let health = bind_health(&health_path(&path)).await.unwrap();
+    tokio::spawn(serve(listener, health, bank, pending()));
     (directory, path)
 }
 
@@ -84,8 +87,8 @@ async fn a_stalled_header_is_closed_within_the_bound() {
 #[tokio::test]
 async fn connections_past_the_cap_wait_until_one_closes() {
     let (_directory, path) = start().await;
-    let mut held = Vec::with_capacity(CONNECTION_CAP + RESERVED_CONNECTIONS);
-    for _ in 0..CONNECTION_CAP + RESERVED_CONNECTIONS {
+    let mut held = Vec::with_capacity(CONNECTION_CAP);
+    for _ in 0..CONNECTION_CAP {
         let mut stream = UnixStream::connect(&path).await.unwrap();
         stream.write_all(b"GET /v1/health HTTP/1.1\r\n").await.unwrap();
         held.push(stream);
@@ -95,7 +98,7 @@ async fn connections_past_the_cap_wait_until_one_closes() {
     let mut first = [0_u8; 1];
     assert!(
         timeout(PROBE_WAIT, waiting.read(&mut first)).await.is_err(),
-        "a connection past the cap and the reserved slots must not be served while the others hold them"
+        "a connection past the cap must not be served while the others hold every slot"
     );
     drop(held);
     let answer = timeout(CLOSE_BOUND, read_to_end(&mut waiting))
@@ -121,7 +124,7 @@ async fn a_full_pool_of_trickling_bodies_still_answers_health_within_the_bound()
         }));
     }
     sleep(Duration::from_millis(500)).await;
-    let mut health = UnixStream::connect(&path).await.unwrap();
+    let mut health = UnixStream::connect(&health_path(&path)).await.unwrap();
     health.write_all(&health_request()).await.unwrap();
     let answer = timeout(HEALTH_BOUND, read_to_end(&mut health))
         .await
@@ -133,26 +136,17 @@ async fn a_full_pool_of_trickling_bodies_still_answers_health_within_the_bound()
 }
 
 #[tokio::test]
-async fn a_request_other_than_health_on_a_reserved_slot_is_refused_503() {
+async fn a_request_other_than_health_on_the_health_socket_is_refused_404() {
     let (_directory, path) = start().await;
-    let mut held = Vec::with_capacity(CONNECTION_CAP);
-    for _ in 0..CONNECTION_CAP {
-        let mut stream = UnixStream::connect(&path).await.unwrap();
-        stream.write_all(b"GET /v1/health HTTP/1.1\r\n").await.unwrap();
-        held.push(stream);
-    }
-    let mut refused = UnixStream::connect(&path).await.unwrap();
+    let mut refused = UnixStream::connect(&health_path(&path)).await.unwrap();
     refused
         .write_all(b"GET /v1/projects HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
         .await
         .unwrap();
     let answer = timeout(HEALTH_BOUND, read_to_end(&mut refused))
         .await
-        .expect("a reserved slot answers at once");
-    let refusal_head = String::from_utf8_lossy(&answer).to_ascii_lowercase();
-    assert!(answer.starts_with(b"HTTP/1.1 503"));
-    assert!(refusal_head.contains("\r\nretry-after: 10\r\n"));
-    drop(held);
+        .expect("the health socket answers at once");
+    assert!(answer.starts_with(b"HTTP/1.1 404"));
 }
 
 #[tokio::test]

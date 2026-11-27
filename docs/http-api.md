@@ -35,19 +35,35 @@ The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
 Every response carries `X-Content-Type-Options: nosniff` and
 `Cross-Origin-Resource-Policy: same-origin`.
 
-The connection layer bounds its resources: a request header that is not
-complete within 10 seconds closes the connection, and at most 256 connections
-are served at once. Eight more connections are reserved for `GET /v1/health`;
-any other request on a reserved connection answers 503 `busy` with
-`Retry-After: 10`. A health request waits for the first slot to free. A reserved
-connection is closed 2 seconds after it was accepted (`RESERVED_DEADLINE`), even
-while an upload on it is still draining, so with every reserved slot busy health
-answers within 2 seconds of the earliest reserved accept. It can answer sooner
-when a general connection closes first. The wait is not zero: with all 256 general
-connections held and all 8 reserved slots draining, health answered in 1799 ms
-in a measured run. The bound is the 264 connections the process keeps open, and
-a new connection is only accepted once a slot is free, so health cannot be
-answered before a slot frees without exceeding it.
+The connection layer bounds its resources. A request header that is not
+complete within 10 seconds closes the connection.
+
+The server listens on two Unix sockets in the data directory, both owner-only
+(0600 in a 0700 directory) and both refusing any peer that is not the account
+running the server:
+
+- `imagebank.sock` serves the whole API, with at most 256 connections at once.
+  A connection past that waits until one closes.
+- `health.sock` (`health_path` next to the main socket) serves only
+  `GET /v1/health`, with at most 8 connections at once and a listen backlog of
+  8. Any other request on it answers 404 and closes the connection, without
+  serving its body.
+
+The main socket is never queued behind health: a flood that fills its 256 slots
+leaves `health.sock` free, and a flood on `health.sock` fills only its own 8
+slots and cannot take a slot from `imagebank.sock`. Both sockets are removed on
+shutdown, and a stale file left by an earlier run is replaced at start, as for
+the main socket.
+
+A connection on `health.sock` is closed 2 seconds after it was accepted
+(`RESERVED_DEADLINE`), even while a body on it is still unread, so a ninth health
+request during a flood of eight held health connections waits at most about
+2 seconds. Measured over three runs, a ninth request waited 1991 to 1997 ms. With
+all 256 connections of `imagebank.sock` held, health on `health.sock` answered in
+under 1 ms in three runs.
+
+Open connections are bounded by 264 plus the two listening sockets: 256 on the
+main socket, 8 on the health socket.
 
 A write takes one of 4 write slots only after its whole body has been received
 and read, so an upload that is still arriving never holds a slot. A write that

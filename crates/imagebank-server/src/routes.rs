@@ -10,8 +10,8 @@ use axum::extract::multipart::MultipartRejection;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRef, Multipart, Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, IF_NONE_MATCH,
-    TRANSFER_ENCODING, X_CONTENT_TYPE_OPTIONS,
+    ACCEPT_RANGES, CACHE_CONTROL, CONNECTION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG,
+    IF_NONE_MATCH, TRANSFER_ENCODING, X_CONTENT_TYPE_OPTIONS,
 };
 use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
@@ -121,7 +121,7 @@ pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router 
         .with_state(state)
 }
 
-pub(crate) fn reserved_router() -> Router {
+pub(crate) fn health_router() -> Router {
     Router::new()
         .route("/v1/health", get(health))
         .fallback(refuse_reserved)
@@ -132,11 +132,11 @@ pub(crate) fn reserved_router() -> Router {
         ))
 }
 
-async fn refuse_reserved(headers: HeaderMap, Extension(activity): Extension<Activity>) -> ApiError {
+async fn refuse_reserved(headers: HeaderMap, Extension(activity): Extension<Activity>) -> Response {
     if declares_body(&headers) {
         activity.leave_unread();
     }
-    ApiError::Saturated
+    ([(CONNECTION, "close")], StatusCode::NOT_FOUND).into_response()
 }
 
 fn declares_body(headers: &HeaderMap) -> bool {

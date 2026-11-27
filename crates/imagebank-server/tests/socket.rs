@@ -8,7 +8,7 @@ use std::os::unix::net::UnixListener as StdUnixListener;
 use std::path::{Path, PathBuf};
 
 use imagebank_core::Bank;
-use imagebank_server::{ServeError, bind, make_private, serve};
+use imagebank_server::{ServeError, bind, bind_health, health_path, make_private, serve};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -35,7 +35,8 @@ async fn a_client_over_the_socket_is_served() {
     let path = private_socket_in(&directory).unwrap();
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let listener = bind(&path).await.unwrap();
-    let server = spawn(serve(listener, bank, pending()));
+    let health = bind_health(&health_path(&path)).await.unwrap();
+    let server = spawn(serve(listener, health, bank, pending()));
     let mut stream = UnixStream::connect(&path).await.unwrap();
     stream
         .write_all(b"GET /v1/health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")

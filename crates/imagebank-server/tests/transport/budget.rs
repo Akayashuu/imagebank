@@ -137,7 +137,7 @@ async fn refusals_and_their_drains_stay_within_the_connection_cap() {
     for holder in pinned {
         holder.abort();
     }
-    let slots = CONNECTION_CAP + RESERVED_CONNECTIONS;
+    let slots = CONNECTION_CAP;
     assert!(
         open + PINNED_CONNECTIONS <= slots,
         "{open} refused and {PINNED_CONNECTIONS} pinned connections stayed open at once, the {slots} slots are the cap"

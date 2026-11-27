@@ -8,6 +8,7 @@ use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder;
 use hyper_util::server::graceful::GracefulShutdown;
 use hyper_util::service::TowerToHyperService;
+use tokio::net::UnixStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::sleep;
 
@@ -19,31 +20,21 @@ pub(crate) const RESERVED_CONNECTIONS: usize = 8;
 pub(crate) const RESERVED_DEADLINE: Duration = Duration::from_secs(2);
 pub(crate) const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 
-struct Slot {
-    _permit: OwnedSemaphorePermit,
-    reserved: bool,
-}
-
-impl Slot {
-    fn is_reserved(&self) -> bool {
-        self.reserved
-    }
-}
-
-async fn take_slot(general: &Arc<Semaphore>, reserved: &Arc<Semaphore>) -> io::Result<Slot> {
-    tokio::select! {
-        biased;
-        permit = Arc::clone(general).acquire_owned() => {
-            Ok(Slot { _permit: permit.map_err(io::Error::other)?, reserved: false })
-        }
-        permit = Arc::clone(reserved).acquire_owned() => {
-            Ok(Slot { _permit: permit.map_err(io::Error::other)?, reserved: true })
-        }
-    }
+async fn admit(
+    slots: &Arc<Semaphore>,
+    listener: &mut SocketListener,
+) -> io::Result<(UnixStream, OwnedSemaphorePermit)> {
+    let permit = Arc::clone(slots)
+        .acquire_owned()
+        .await
+        .map_err(io::Error::other)?;
+    let (stream, _address) = listener.accept().await;
+    Ok((stream, permit))
 }
 
 pub(crate) async fn run(
     mut listener: SocketListener,
+    mut health: SocketListener,
     router: Router,
     reserved: Router,
     shutdown: impl Future<Output = ()>,
@@ -58,26 +49,23 @@ pub(crate) async fn run(
     let reserve = Arc::new(Semaphore::new(RESERVED_CONNECTIONS));
     tokio::pin!(shutdown);
     loop {
-        let slot = tokio::select! {
+        let (stream, permit, service, bounded) = tokio::select! {
             () = &mut shutdown => break,
-            slot = take_slot(&general, &reserve) => slot?,
+            admitted = admit(&general, &mut listener) => {
+                let (stream, permit) = admitted?;
+                (stream, permit, router.clone(), false)
+            }
+            admitted = admit(&reserve, &mut health) => {
+                let (stream, permit) = admitted?;
+                (stream, permit, reserved.clone(), true)
+            }
         };
-        let accepted = tokio::select! {
-            () = &mut shutdown => break,
-            accepted = listener.accept() => accepted,
-        };
-        let (stream, _address) = accepted;
         let activity = Activity::new();
-        let bounded = slot.is_reserved();
-        let service = if bounded {
-            reserved.clone().layer(Extension(activity.clone()))
-        } else {
-            router.clone().layer(Extension(activity.clone()))
-        };
+        let service = service.layer(Extension(activity.clone()));
         let connection = builder
             .clone()
             .serve_connection_with_upgrades(
-                TokioIo::new(Watched::new(stream, activity.clone(), slot)),
+                TokioIo::new(Watched::new(stream, activity.clone(), permit)),
                 TowerToHyperService::new(service),
             )
             .into_owned();
@@ -91,7 +79,7 @@ pub(crate) async fn run(
                 }
                 () = stalled(activity) => tracing::debug!("connection moved no bytes, closed"),
                 () = sleep(RESERVED_DEADLINE), if bounded => {
-                    tracing::debug!("reserved connection outlived its deadline, closed");
+                    tracing::debug!("health connection outlived its deadline, closed");
                 }
             }
         });
