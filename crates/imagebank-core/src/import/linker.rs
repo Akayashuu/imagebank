@@ -1,3 +1,5 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::cell::OnceCell;
 use std::io;
 use std::path::Path;
@@ -23,6 +25,11 @@ use crate::file::read_regular_file;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static JOB_SCRUBS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[derive(Debug, Error)]
 pub(super) enum ManifestError {
@@ -211,6 +218,8 @@ impl Manifest {
     }
 
     fn scrub(&self, position: usize) -> Option<ScrubbedJob> {
+        #[cfg(test)]
+        JOB_SCRUBS.with(|count| count.set(count.get().saturating_add(1)));
         let job = self.job(position)?;
         let mut scrub = Redaction::default();
         let mut options = job.clone();
