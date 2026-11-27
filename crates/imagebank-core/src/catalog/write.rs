@@ -13,7 +13,6 @@ use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
-/// Where a collection sits, once project and collection exist.
 #[derive(Debug, Clone, Copy)]
 struct Placement {
     collection_id: i64,
