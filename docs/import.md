@@ -302,9 +302,11 @@ or equals a pass word. The readings are: each decimal digit as its ASCII digit
 value, from any script; each character as its look-alike letter, so `١` and `٥`
 read as `l` and `o`; each digit as a leetspeak letter, `0` as `o`, `1` as `l`,
 `3` as `e`, `4` as `a`, `5` as `s` and `7` as `t`; and the same leetspeak
-reading with `1` as `i`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
-`pass w0rd`, `credentia1s`, `passw٥rd` and `pr1vatekey` are redacted. Leetspeak
-built from other symbols (`pa$$`) is not redacted: that is a known limit.
+reading with `1` as `i`. In the two leetspeak readings only, `$` reads as `s`
+and `@` as `a`. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
+`pass w0rd`, `credentia1s`, `passw٥rd`, `pr1vatekey`, `pa$$word`, `p@ssword`,
+`p@$$w0rd` and `$ecret` are redacted. In the other readings `$` and `@` stay
+separators, so `US$5` and `user@host` are not over-redacted.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 

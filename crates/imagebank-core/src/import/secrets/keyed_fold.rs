@@ -106,15 +106,6 @@ impl Readings {
         [&self.value, &self.skeleton, &self.leet_l, &self.leet_i]
     }
 
-    fn tails_mut(&mut self) -> [&mut FoldedTail; 4] {
-        [
-            &mut self.value,
-            &mut self.skeleton,
-            &mut self.leet_l,
-            &mut self.leet_i,
-        ]
-    }
-
     fn ends_with_any(&self, words: &[&str]) -> bool {
         words
             .iter()
@@ -159,11 +150,7 @@ fn fold_character(character: char, readings: &mut Readings) {
         let skeleton = skeleton_of(&piece.to_string());
         match decimal_value(piece) {
             Some(digit) => push_digit(readings, digit, &skeleton),
-            None => {
-                for tail in readings.tails_mut() {
-                    push_all(tail, skeleton.chars());
-                }
-            }
+            None => push_symbol(readings, piece, &skeleton),
         }
     }
 }
@@ -174,6 +161,22 @@ fn push_digit(readings: &mut Readings, digit: u32, skeleton: &str) {
     push_all(&mut readings.skeleton, skeleton.chars());
     push_all(&mut readings.leet_l, leet_letter(digit, 'l').or(digit_character));
     push_all(&mut readings.leet_i, leet_letter(digit, 'i').or(digit_character));
+}
+
+fn push_symbol(readings: &mut Readings, symbol: char, skeleton: &str) {
+    push_all(&mut readings.value, skeleton.chars());
+    push_all(&mut readings.skeleton, skeleton.chars());
+    let leet = leet_symbol(symbol).map_or_else(|| skeleton.to_owned(), String::from);
+    push_all(&mut readings.leet_l, leet.chars());
+    push_all(&mut readings.leet_i, leet.chars());
+}
+
+fn leet_symbol(symbol: char) -> Option<char> {
+    match symbol {
+        '$' => Some('s'),
+        '@' => Some('a'),
+        _ => None,
+    }
 }
 
 fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {

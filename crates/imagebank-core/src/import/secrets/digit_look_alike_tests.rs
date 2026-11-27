@@ -37,3 +37,33 @@ fn every_digit_look_alike_of_a_secret_word_is_redacted() {
         .collect();
     assert_eq!(leaking, Vec::<&str>::new());
 }
+
+const SYMBOL_LOOK_ALIKE_KEYS: &[&str] = &["pa$$word", "p@ssword", "p@$$w0rd", "$ecret"];
+
+const ORDINARY_TEXTS: &[&str] = &[
+    "US$5",
+    "user@host",
+    "contact: user@host",
+    "cost: US$5, paid",
+    "total: US$5 and 5 units",
+];
+
+#[test]
+fn every_symbol_look_alike_of_a_secret_word_is_redacted() {
+    let leaking: Vec<&str> = SYMBOL_LOOK_ALIKE_KEYS
+        .iter()
+        .copied()
+        .filter(|key| scrubbed(&format!("{key}: {MARKER}, next")).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}
+
+#[test]
+fn ordinary_text_with_a_dollar_or_an_at_sign_is_not_over_redacted() {
+    let changed: Vec<&str> = ORDINARY_TEXTS
+        .iter()
+        .copied()
+        .filter(|text| scrubbed(text) != *text)
+        .collect();
+    assert_eq!(changed, Vec::<&str>::new());
+}
