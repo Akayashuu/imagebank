@@ -93,8 +93,9 @@ residual, which is not closed by this rule.
 
 Measured for this residual: 255 connections, each sending 16 KiB per second
 (about 4 MiB per second in total), fill the 128 MiB budget at about 33 seconds.
-In the measured run, 136 connections were answered 408 at the 60 second limit and
-119 were refused 503 with `Retry-After: 10`; the split varies between runs. A per-peer cap does not close it. The
+In two measured runs, the split between the two answers varied: run 1 answered
+144 connections 408 at the 60 second limit and refused 111 with 503 and
+`Retry-After: 10`, and run 2 answered 198 with 408 and refused 57 with 503. A per-peer cap does not close it. The
 socket is private to the owning uid, and `SO_PEERCRED` admits only that uid, so
 every client is the same peer, and a cap per peer would count all of them as one.
 
