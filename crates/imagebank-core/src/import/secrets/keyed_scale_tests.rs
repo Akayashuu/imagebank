@@ -20,7 +20,9 @@ fn hostile(unit: &str, bytes: usize) -> String {
 
 const FORKING_COST_RATIO: u32 = 10;
 
-const FORKING_UNITS: [&str; 9] = ["1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "$pass "];
+const FORKING_UNITS: [&str; 10] = [
+    "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
+];
 
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]

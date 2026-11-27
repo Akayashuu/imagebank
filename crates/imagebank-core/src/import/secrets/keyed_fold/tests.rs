@@ -48,6 +48,7 @@ fn a_forking_name_pushes_each_character_once_into_each_reading() {
         ("a1", 2),
         ("@p@s$_", 5),
         ("$p", 2),
+        ("\\u0024p", 2),
         ("$pass ", 5),
     ] {
         let scan = scanned(&unit.repeat(1000));
@@ -82,17 +83,26 @@ fn a_forking_name_pushes_each_character_once_into_each_reading() {
 
 #[test]
 fn a_reading_after_a_symbol_run_stops_once_longer_than_any_pass_word() {
-    let overgrown: Vec<(&str, Vec<usize>)> = ["a$", "a@_", "ab$$", "abcdefgh@", "@p@s$_", "$p", "$pass "]
-        .into_iter()
-        .map(|unit| {
-            let scan = scanned(&unit.repeat(1000));
-            let names = settled_names(&scan);
-            (unit, names.restarts.readings.iter().map(most_pushes).collect())
-        })
-        .filter(|(_, pushes): &(&str, Vec<usize>)| {
-            pushes.iter().any(|total| *total > 2 * *super::LONGEST_PASS_WORD)
-        })
-        .collect();
+    let overgrown: Vec<(&str, Vec<usize>)> = [
+        "a$",
+        "a@_",
+        "ab$$",
+        "abcdefgh@",
+        "@p@s$_",
+        "$p",
+        "\\u0024p",
+        "$pass ",
+    ]
+    .into_iter()
+    .map(|unit| {
+        let scan = scanned(&unit.repeat(1000));
+        let names = settled_names(&scan);
+        (unit, names.restarts.readings.iter().map(most_pushes).collect())
+    })
+    .filter(|(_, pushes): &(&str, Vec<usize>)| {
+        pushes.iter().any(|total| *total > 2 * *super::LONGEST_PASS_WORD)
+    })
+    .collect();
     assert!(
         overgrown.is_empty(),
         "readings after symbol runs hold too many pushes: {overgrown:?}"
