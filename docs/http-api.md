@@ -198,7 +198,7 @@ Every request is checked before its route runs
 
 | Method and path | Body or query | Answer |
 |---|---|---|
-| `GET /v1/entries` | query below | `{"entries": [Entry], "total": n}` |
+| `GET /v1/entries` | query below | `{"entries": [Entry], "total": n or null, "next": cursor or null}` |
 | `POST /v1/entries` | multipart, below | `Entry`, 201 |
 | `GET /v1/entries/{id}` | | `Entry` |
 | `PATCH /v1/entries/{id}/annotation` | `AnnotationChange` | `Annotation` |
@@ -226,7 +226,9 @@ All parameters are optional and combine with AND.
 Entries come newest first. A `project` or a `collection` that does not exist
 answers 404 `not_found`, not an empty page.
 
-The response is `{"entries", "total", "next"}`. `next` is the cursor of the last
+The response is `{"entries", "total", "next"}`. `total` counts every match on a
+page read without `after`, and is `null` on a page read from a cursor, so a walk
+counts once instead of on every page. `next` is the cursor of the last
 entry of a full page, and `null` when there is no following page. Send it back
 as `after` to read the page that follows. The cursor is opaque: a forged one
 reads from some position in the bank, and a malformed one answers 400 `invalid`.

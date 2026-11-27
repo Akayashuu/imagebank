@@ -11,7 +11,7 @@
 //! let directory = tempfile::tempdir()?;
 //! let bank = Bank::open(directory.path())?;
 //! let page = bank.search(&SearchQuery::default())?;
-//! assert_eq!(page.total, 0);
+//! assert_eq!(page.total, Some(Some(0)));
 //! let _owner: Actor = "owner".parse()?;
 //! # Ok(())
 //! # }

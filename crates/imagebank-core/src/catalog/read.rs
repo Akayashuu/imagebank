@@ -15,6 +15,15 @@ use crate::listing::{
 };
 use crate::name::Slug;
 
+fn count_matches(connection: &Connection, query: &SearchQuery) -> Result<u64, BankError> {
+    let counted = Filter::from_query(query, ENTRY_JOINS, None);
+    let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", counted.clause());
+    let total: i64 = connection
+        .query_row(&count_sql, params_from_iter(&counted.values), |row| row.get(0))
+        .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
+    u64::try_from(total).map_err(BankError::corrupt)
+}
+
 impl Catalog {
     pub(crate) fn entry(&self, id: EntryId) -> Result<Entry, BankError> {
         self.read(IndexAction::Read, |connection| entry_in(connection, id))
@@ -23,11 +32,10 @@ impl Catalog {
     pub(crate) fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
         self.snapshot(IndexAction::Search, |connection| {
             let choice = plan_for(connection, query)?;
-            let counted = Filter::from_query(query, ENTRY_JOINS, None);
-            let count_sql = format!("SELECT count(*) {ENTRY_JOINS} {}", counted.clause());
-            let total: i64 = connection
-                .query_row(&count_sql, params_from_iter(&counted.values), |row| row.get(0))
-                .map_err(|error| BankError::from(error).during(IndexAction::Count))?;
+            let total = match query.after {
+                None => Some(count_matches(connection, query)?),
+                Some(_) => None,
+            };
             let page = Filter::from_query(query, choice.joins, choice.tag).after(query.after);
             let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
             let mut values = page.values;
@@ -35,11 +43,7 @@ impl Catalog {
             values.push(SqlValue::Integer(i64::from(query.offset)));
             let entries = read_entries(connection, &page_sql, &values)?;
             let next = next_cursor(&entries, query.limit);
-            Ok(SearchPage {
-                entries,
-                total: u64::try_from(total).map_err(BankError::corrupt)?,
-                next,
-            })
+            Ok(SearchPage { entries, total, next })
         })
     }
 

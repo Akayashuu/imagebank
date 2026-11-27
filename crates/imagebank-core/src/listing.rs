@@ -114,8 +114,8 @@ impl Serialize for Cursor {
 pub struct SearchPage {
     /// The entries of this page.
     pub entries: Vec<Entry>,
-    /// How many entries match in all pages.
-    pub total: u64,
+    /// How many entries match in all pages, counted only for a first page (no [`SearchQuery::after`]).
+    pub total: Option<u64>,
     /// Where the next page starts, when this page is full; pass it as [`SearchQuery::after`].
     pub next: Option<Cursor>,
 }

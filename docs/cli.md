@@ -25,8 +25,9 @@ terminal. `--actor` defaults to `owner`.
 | `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
 | `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
 
-`search` prints a `next<TAB><cursor>` line after the entries when the page is
-full. Pass that cursor to `--after` to read the following page. A malformed
+`search` ends with `n of total entries` on a first page and `n entries` on a
+page read with `--after`, which does not count the matches again. It prints a
+`next<TAB><cursor>` line after the entries when the page is full. Pass that cursor to `--after` to read the following page. A malformed
 cursor exits 65.
 
 `export` refuses, before it writes anything, a target that names no folder of
