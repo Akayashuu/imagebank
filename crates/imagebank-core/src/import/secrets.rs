@@ -170,6 +170,7 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
     }
 }
 
+/// Redacts the credential shapes in a text field such as a prompt, counting each redaction.
 pub(crate) fn scrub_text(text: &str, findings: &mut Redaction) -> String {
     match redact(text) {
         Some(clean) => {
