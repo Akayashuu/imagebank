@@ -291,7 +291,7 @@ impl Bank {
                 }
                 Err(error) => report.refuse(ImportFailure {
                     path,
-                    reason: error.to_string(),
+                    reason: error.import_reason(),
                 }),
             }
             return;
@@ -312,7 +312,7 @@ impl Bank {
             }
             Err(error) => report.refuse(ImportFailure {
                 path,
-                reason: error.to_string(),
+                reason: error.import_reason(),
             }),
         }
     }
