@@ -1,4 +1,6 @@
 use super::*;
+use std::fs;
+use std::os::unix::fs::symlink;
 use std::time::{Duration, Instant};
 
 trait Linked {
@@ -20,6 +22,20 @@ fn manifest(text: &str) -> Manifest {
 
 fn pixellab() -> Slug {
     "pixellab".parse().unwrap()
+}
+
+#[test]
+fn a_manifest_reached_through_a_linked_folder_is_refused() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("root");
+    let outside = directory.path().join("outside");
+    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("manifest.json"), "{}").unwrap();
+    symlink(&outside, root.join("batch")).unwrap();
+    let held = crate::HeldRoot::open(&root).unwrap();
+    let outcome = Manifest::load(&Tree::new(&held, Path::new("")), Path::new("batch/manifest.json"));
+    assert!(matches!(outcome, Err(ManifestError::File(_))));
 }
 
 #[test]

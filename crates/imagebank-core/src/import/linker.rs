@@ -19,9 +19,9 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::secrets::{self, Redaction};
+use super::tree::Tree;
 use crate::entry::Generation;
 use crate::error::BankError;
-use crate::file::read_regular_file;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -98,8 +98,8 @@ impl ManifestError {
 }
 
 impl Manifest {
-    pub(super) fn load(path: &Path) -> Result<Option<Self>, ManifestError> {
-        let bytes = match read_regular_file(path, MAX_MANIFEST_BYTES) {
+    pub(super) fn load(tree: &Tree<'_>, path: &Path) -> Result<Option<Self>, ManifestError> {
+        let bytes = match tree.read(path, MAX_MANIFEST_BYTES) {
             Ok(bytes) => bytes,
             Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(None);

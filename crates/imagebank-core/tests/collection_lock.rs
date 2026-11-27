@@ -41,12 +41,7 @@ where
 
 #[cfg(test)]
 fn lock_file(directory: &TempDir) -> fs::File {
-    fs::File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(directory.path().join("data/gc.lock"))
-        .unwrap()
+    fs::File::open(directory.path().join("data")).unwrap()
 }
 
 #[test]

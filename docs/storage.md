@@ -15,6 +15,42 @@ Resolved in this order: `--data <dir>`, then `IMAGEBANK_DATA`, then
 
 The directory is created with mode `0700` on first use.
 
+Links inside the data directory are never followed. A symbolic link at the
+root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`) is refused with a link refusal, and so is a path that is not the
+folder or file the bank needs, or a folder owned by another user. Nothing is
+read or written through a link.
+
+The bank opens the root folder once, checks its owner on that open folder, and
+opens `blobs/` from it. Each add and each collection takes the lock on that
+folder and is refused as replaced when the data path no longer names it, so a
+folder moved or swapped after the bank opened it is never written to in its
+place.
+
+Blobs are written and read through the folders held open at start: `blobs/`
+and each shard folder are opened relative to the held `blobs/` descriptor with
+no link followed. A write creates a temporary file in the held shard and renames
+it inside that same descriptor, so a shard swapped for a link after it was
+opened cannot redirect the write: it lands in the folder that was opened, and
+the add is refused as a link when the shard name refers to a link at that point.
+
+The bank refuses to run on a network filesystem. The root and `blobs/` are
+checked with `fstatfs` when opened, and a folder on NFS, CIFS or SMB (including
+SMB2 and SMB3), Ceph, Lustre, GPFS, 9P, AFS (both magics), Coda, NCP, GFS2 or
+OCFS2 is refused with a network filesystem refusal, because their locks and
+renames do not give the guarantees the bank relies on.
+
+Every FUSE mount is refused too, including local ones such as encfs or
+gocryptfs. The kernel reports the same type for sshfs, rclone and other remote
+FUSE mounts as for a local FUSE filesystem, and their locks and renames depend
+on a user-space daemon the bank cannot inspect. The refusal is a false positive
+for local FUSE, and it is the accepted cost: a remote FUSE mount must not be
+run as a data folder. Keep the data folder on a local disk or a local
+filesystem. The FUSE refusal is not measured on a real sshfs mount, because no
+such mount exists on the machine where it was written.
+
+One gap remains: a shard folder or a mount placed below `blobs/` is not checked
+one by one.
+
 ## Blobs
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
@@ -56,36 +92,112 @@ The directory is created with mode `0700` on first use.
   27 s after; 500 images took 6.8 to 13.8 s before and 3.4 to 3.6 s after.
   Peak resident memory was 85 MB on the large files, because a chunk is written
   and released before the next one is read.
-- The index (`imagebank.db`, with its `-wal` and `-shm` files) and `gc.lock`
-  are created mode 0600, and a wider file found on open is tightened to 0600.
+- The index (`imagebank.db`, with its `-wal` and `-shm` files) is created
+  mode 0600, and a wider file found on open is tightened to 0600.
   The data directory's own mode is left as it is.
 - Writing bytes that are already stored renews the file's modification
   time, so `gc` counts a re-added image as recent again.
+- Every read of a blob (the image bytes, the server's image route, export, the
+  MCP view) hashes the file before its bytes leave the bank. A file that does
+  not hash to its name is refused with an integrity error and is never served.
+  A file larger than the image limit (32 MiB) is refused the same way, and the
+  read stops at that limit rather than reading the file whole.
+  Writing bytes that are already stored hashes the stored copy the same way,
+  and replaces it when it is damaged.
+- Export hashes each blob it copies, on purpose. Nothing earlier on the
+  export path reads the bytes: the catalog only names the hash, so the hash
+  check is the one thing that stops a blob corrupted on disk, or swapped for
+  another file under the same name, from being published as that entry. It
+  costs a sha256 per entry and is kept for that reason.
+- A blob path that is a symlink is refused on read. On write it is replaced by
+  the new file, never written through, so the link's target is left alone.
+- Before a new blob is written, and before each entry of an export, the bank
+  checks that the filesystem has at least 512 MiB plus the size of the
+  pending write free. For an export entry the pending write is the image file
+  plus its manifest line, checked with one `fstatvfs` call before either is
+  written. The check stays per entry rather than once per export, so a disk
+  that fills while the export runs is still caught before the next write. Below that the write is
+  refused with an I/O error of kind storage-full, and no partial file is left
+  behind.
+- SQLite WAL growth is not covered by this reserve. The reserve gates blob and
+  export writes only, so catalog writes can still fill the disk until the WAL
+  is checkpointed.
 - `gc` only deletes regular files. A symlink in `blobs/`, or a shard that is
-  a symlink, is neither followed nor removed.
-- A file `gc.lock` in the data directory, created when the bank opens,
-  serialises collection against writes. Each add, and each chunk of an import,
-  holds a shared lock from the blob write until its catalog rows are committed. `gc` holds the exclusive
-  lock for its whole run, including the read of the referenced hashes, so an
-  add in flight is never swept and a blob written by an add is never removed
-  before its row exists. The lock is an advisory `flock`, released when the
+  a symlink, is neither followed nor removed. The walk holds each folder open
+  and removes entries relative to that handle, so a folder swapped for a link
+  during the walk is not followed either.
+- The lock that serialises collection against writes is an advisory `flock` on
+  the data directory itself. The bank opens that directory once, when it opens,
+  and every add and `gc` takes the lock on that descriptor, so no file name
+  takes part in locking: renaming, replacing or removing any file in the folder
+  cannot split the lock. Every process that opens the same data directory takes
+  the same lock. If the data directory path later names another folder, each add
+  and `gc` refuses with a `Replaced` refusal, because the bank holds the old one.
+  A `gc.lock` file left by an older version is never opened. Each add, and each
+  chunk of an import, holds a shared lock from the blob write until its catalog
+  rows are committed. `gc` waits up to 10 seconds for the exclusive lock before
+  each batch and fails with a held error if it does not get it. It walks the
+  folders without the lock, one shard at a time. It then removes the candidates
+  in batches of 256 files, taking the exclusive lock for each batch and
+  releasing it before the next. Each candidate is checked against the index
+  again under the lock, so a blob written by an add is never removed before its
+  row exists, and an add in flight is never swept. The lock is released when the
   process ends.
-- The lock is not fair: `flock` gives no queue, so a steady stream of adds can
-  delay a waiting `gc`. An add waits at most `SHARED_LOCK_WAIT` (10 seconds)
-  for a running `gc`, then fails with a `Held` error: the server answers 503
-  `busy` and the CLI exits unavailable, and nothing is written. `gc` itself
-  still blocks on its exclusive lock for its whole sweep, and no server route
-  runs `gc`, so only the CLI waits there. Run `imagebank gc` when no import or
-  agent session is writing. An add that is still waiting after 10 seconds
-  answers 503 `busy` and stores nothing, so an add never commits after its
-  answer.
+- The exact guarantee: a sweep and a write serialise through that one lock, so
+  a batch and an add never run at the same time. Order is not guaranteed by the
+  lock. Fairness comes from the two markers described below, which make a
+  waiting write and a waiting sweep yield to each other. The sweep does not
+  split or bypass the lock; it only releases it between batches.
+- The handover between batches is what lets a waiting add in. `flock` gives no
+  queue, so without it a sweep that takes the lock again straight after each
+  batch starves the adds. A write that waits for the lock announces itself with
+  a shared lock on `gc.intent`, a second file in the data directory, for as
+  long as it waits. After each batch `gc` tries that file: when a write holds
+  it, `gc` leaves the lock free for 10 milliseconds before the next batch. Waiting
+  writes poll every 5 milliseconds, so one of them takes the lock inside that
+  gap. A write therefore waits at most two batches plus about 15 milliseconds,
+  not the whole sweep. The price is a longer sweep while writes arrive.
+  Measured on 200,000 blobs in release with a write every 20 milliseconds, the
+  sweep took 13.1 seconds before the handover, with writes waiting up to 7.5
+  seconds. With the handover it took 22.7 seconds, and all 789 writes finished,
+  p50 5.9 milliseconds, p95 15.9 milliseconds, the slowest 52.9 milliseconds.
+- A sweep that is about to wait for the exclusive lock announces itself with an
+  exclusive lock on `gc.sweep`. A write that finds `gc.sweep` held yields for
+  1 millisecond and polls again, instead of queueing on the main lock behind a
+  sweep that is already waiting. Measured with saturating writers on 200,000
+  orphans: with 3 writers and with 5 writers, no write failed, and the slowest
+  write waited 7.4 milliseconds and 18.7 milliseconds. On the previous code
+  (2d057d3) the same saturating five-writer test fails with `Held` after 10
+  seconds.
+- The sweep holds one batch in memory at a time. It walks the shards lazily and
+  stops at 256 candidates, so the memory of a sweep is bounded by the batch and
+  not by the number of orphans. Measured on 200,000 orphans with the sweep alone
+  in release: peak resident memory 27.7 MB, against 51.3 MB for the previous
+  code, which collected every candidate before the first removal.
+- An add waits at most `SHARED_LOCK_WAIT` (10 seconds) for a running `gc`,
+  then fails with a `Held` error: the server answers 503 `busy` and the CLI
+  exits unavailable, and nothing is written. `gc` itself still blocks on its
+  exclusive lock for its whole sweep, and no server route runs `gc`, so only the
+  CLI waits there. Run `imagebank gc` when no import or agent session is
+  writing. An add that is still waiting after 10 seconds answers 503 `busy` and
+  stores nothing, so an add never commits after its answer.
 
 ## Export
 
-`imagebank export` writes a collection into an empty target directory. The
-files go first into a staging folder `.imagebank-export-*` beside the target,
-which is renamed to the target only once complete. A failed export removes
-the staging folder and leaves no target behind. Each image is written under
+`imagebank export` writes a collection into an empty target directory. Each
+exported file and the manifest are created owner-only (mode `0600`) with
+`O_EXCL` and `O_NOFOLLOW`: a file that already exists, or a link at its path,
+is refused and never overwritten or written through. Names that differ only
+by case get different files, so a case-insensitive filesystem cannot hold two
+images under one name. The files go first into a staging folder
+`.imagebank-export-*` beside the target, which is renamed to the target only once complete. The staging folder is
+created and written through a descriptor the bank holds open, and before the
+rename the bank checks that its name still refers to that folder. The rename
+is `renameat2` with `RENAME_NOREPLACE` on the two held descriptors, so it never replaces
+an existing target. A filesystem without that flag refuses the export: there is no plain-rename fallback. A failed export removes the staging folder
+and leaves no target behind. The parent folder of the target is taken as the
+user named it: links among its components are followed, as for any path the
+user gives. Each image is written under
 `sources/` at the path its name gives, `:` making sub-folders. Two names that
 would give one file get a counter (`_2`), and a file name longer than 255
 bytes is shortened at a character boundary; the manifest's `source` field
@@ -94,14 +206,46 @@ created with mode `0700`, and the exported folder keeps that mode. A missing
 parent of the target is created with the default mode of the process (the
 umask applies), not `0700`: only the exported folder is private.
 
-The entries are read in one ordered query, not page by page: the export keeps
-the newest-first order of the listing and needs no `OFFSET`, whose cost grew
-with each page. Measured on 100,000 entries (release build, three runs each): a
-full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
+`manifest.json` is one valid JSON object that is not pretty-printed: its header
+fields (`project`, `collection`, `purpose`, `metadata`, `exported_at`) open the
+file, then each element of `entries` is written compact on its own line, so a
+line-by-line reader gets one entry per line and a JSON parser reads the whole
+object.
+
+The summary and every entry are read inside one read transaction, which is one
+snapshot of the index. An add or an annotation that lands while the export runs
+does not appear in it, and it does not make the export skip an entry. The `entry` table has no
+`AUTOINCREMENT`, so SQLite can give a new entry the id of a deleted row only when
+that row had the highest id. Within one export this cannot skip or repeat an
+entry; across two exports the ids and their order are not a stable identity.
+
+The entries come from one prepared statement, streamed row by row in `id`
+order inside that snapshot. The statement is prepared once, and no page boundary
+re-runs a query. The snapshot is held only while the rows are read: the image
+files are written after it is released. The manifest still holds the metadata
+of every entry in memory, but never the image bytes, which are read one file at
+a time.
+
+While the snapshot is open SQLite cannot checkpoint the WAL past its start, so
+the WAL grows by the bytes of the writes committed during the reading phase and
+no more. The bound is therefore the reading time times the commit rate. Measured
+on 100,000 entries with one writer adding entries in a loop (release build, one
+run each): the previous paged reads (one query per 500 rows) took 1.55 s and
+the WAL peaked at 194 MB while 4,458 writes landed; the single streamed statement
+took 155 ms and the WAL peaked at 20.5 MB while 479 writes landed. Seeding
+took 34 to 37 s in both runs. The WAL is not capped by the disk reserve (see
+above), so a long reading phase on a busy bank is the case to watch.
 
 ## SQLite
 
 - Bundled SQLite through `rusqlite`, so the binary needs no system library.
+- The database is opened through the held data directory descriptor. Its name is
+  checked against the held file before the open, after it, and after WAL is set:
+  a link is refused, and so is a file whose device and inode differ from the held
+  one. SQLite is told not to follow a link on the final path component
+  (`SQLITE_OPEN_NOFOLLOW`). The `-wal` and `-shm` files are checked for links and
+  owner only: SQLite creates and deletes them at each last close, so their identity
+  cannot be pinned.
 - `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`,
   `busy_timeout = 5000`. WAL lets readers run while one writer commits; the
   busy timeout makes a second writer wait instead of failing. With
@@ -172,6 +316,28 @@ full export took 33 to 39 s before this change and 1.3 to 3.3 s after.
   took under 1 ms. The total is still a full count, which costs the same scan
   on every page. The HTTP API, the MCP server and the CLI all pass that cursor
   as `after`, so every door pages the same way.
+
+### Residual: SQLite opens the database by path
+
+`rusqlite` takes a path, not a descriptor, so the open itself is not made
+through the held data directory: the name is checked before and after it, and
+`SQLITE_OPEN_NOFOLLOW` refuses a link on the final component. A link swapped
+in during the window between the check and the open is not caught by that
+open. This is accepted. The data directory is created and kept at mode `0700`
+and checked to be owned by the running user, so anything able to replace an
+entry inside it already runs as that user and could read or change the
+database directly. The bank does not defend against its own owner. FS round 6
+judges this residual.
+
+### WAL growth during a long read
+
+A reader holds a snapshot, and a checkpoint cannot go past the oldest snapshot
+still open, so the WAL keeps the commits made while that snapshot lives. The
+growth is therefore bounded by the length of the longest snapshot, not by the
+number of writes. Measured once: a 126 ms snapshot during which 417 adds ran
+left a WAL of 17,930,272 bytes. That is one run, not a curve. The bound is
+reasoned from how SQLite checkpoints, not measured across lengths. No keyset
+paging was added for this.
 
 ## Concurrency
 

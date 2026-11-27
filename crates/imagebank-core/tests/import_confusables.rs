@@ -28,8 +28,8 @@ fn a_name_confusable_with_an_existing_one_is_refused_and_named() {
     fs::create_dir_all(&batch).unwrap();
     fs::write(batch.join("сор.png"), png(8, 8, 62)).unwrap();
     let report = bank.import(&incoming, &options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
-    let reason = &report.failures[0].reason;
+    assert_eq!((report.added, report.failures().len()), (0, 1));
+    let reason = &report.failures()[0].reason;
     assert_eq!(reason, "the name reads like another name in the collection");
 }
 
@@ -42,7 +42,7 @@ fn a_dry_run_refuses_the_same_confusable_name() {
     fs::create_dir_all(&batch).unwrap();
     fs::write(batch.join("сор.png"), png(8, 8, 64)).unwrap();
     let report = bank.import(&incoming, &options(true), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (0, 1));
+    assert_eq!((report.added, report.failures().len()), (0, 1));
 }
 
 #[test]
@@ -54,8 +54,8 @@ fn within_one_batch_the_second_confusable_name_is_refused_and_named() {
     fs::write(batch.join("cop.png"), png(8, 8, 65)).unwrap();
     fs::write(batch.join("сор.png"), png(8, 8, 66)).unwrap();
     let report = bank.import(&incoming, &options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (1, 1));
-    let reason = &report.failures[0].reason;
+    assert_eq!((report.added, report.failures().len()), (1, 1));
+    let reason = &report.failures()[0].reason;
     assert_eq!(reason, "the name reads like another name in the collection");
 }
 
@@ -68,5 +68,5 @@ fn a_name_that_only_resembles_nothing_is_imported_beside_an_existing_one() {
     fs::create_dir_all(&batch).unwrap();
     fs::write(batch.join("cat.png"), png(8, 8, 68)).unwrap();
     let report = bank.import(&incoming, &options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures.len()), (1, 0));
+    assert_eq!((report.added, report.failures().len()), (1, 0));
 }

@@ -67,7 +67,7 @@ fn sigterm_stops_the_server_while_an_upload_waits_behind_a_collection() {
     let directory = tempfile::tempdir().unwrap();
     let data = directory.path().join("bank");
     imagebank_core::Bank::open(&data).unwrap();
-    let collection_lock = File::options().write(true).open(data.join("gc.lock")).unwrap();
+    let collection_lock = File::open(&data).unwrap();
     collection_lock.lock().unwrap();
 
     let socket: PathBuf = data.join("imagebank.sock");

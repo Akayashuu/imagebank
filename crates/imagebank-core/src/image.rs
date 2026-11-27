@@ -1,4 +1,5 @@
 use std::fmt;
+use std::io;
 use std::num::TryFromIntError;
 use std::str::FromStr;
 
@@ -35,7 +36,17 @@ pub struct ImageHash(String);
 impl ImageHash {
     /// Hashes the given bytes.
     pub fn of(bytes: &[u8]) -> Self {
-        let hex = Sha256::digest(bytes)
+        Self::from_digest(&Sha256::digest(bytes))
+    }
+
+    pub(crate) fn of_reader(reader: &mut impl io::Read) -> io::Result<Self> {
+        let mut hasher = Sha256::new();
+        io::copy(reader, &mut hasher)?;
+        Ok(Self::from_digest(&hasher.finalize()))
+    }
+
+    fn from_digest(digest: &[u8]) -> Self {
+        let hex = digest
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<Vec<_>>()

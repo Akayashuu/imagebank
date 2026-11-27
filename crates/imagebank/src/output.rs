@@ -186,7 +186,7 @@ impl Printable for ImportReport {
             "{} collections, {verb} {} images ({} linked to their job), skipped {}",
             self.collections, self.added, self.linked, self.skipped
         )?;
-        for failure in &self.failures {
+        for failure in self.failures() {
             writeln!(
                 sink,
                 "refused\t{}\t{}",
@@ -270,14 +270,12 @@ mod tests {
             sink: Vec::new(),
             json: false,
         };
-        let report = ImportReport {
-            dropped_keys: vec![DroppedKeys {
-                path: PathBuf::from("pets\u{1b}[2J/manifest.json"),
-                dropped: 1,
-                redacted: 0,
-            }],
-            ..ImportReport::default()
-        };
+        let mut report = ImportReport::default();
+        report.dropped_keys = vec![DroppedKeys {
+            path: PathBuf::from("pets\u{1b}[2J/manifest.json"),
+            dropped: 1,
+            redacted: 0,
+        }];
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
@@ -291,12 +289,10 @@ mod tests {
             sink: Vec::new(),
             json: false,
         };
-        let report = ImportReport {
-            failures_omitted: 3,
-            cleanup_failures_omitted: 2,
-            dropped_keys_omitted: 1,
-            ..ImportReport::default()
-        };
+        let mut report = ImportReport::default();
+        report.failures_omitted = 3;
+        report.cleanup_failures_omitted = 2;
+        report.dropped_keys_omitted = 1;
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
@@ -310,13 +306,11 @@ mod tests {
             sink: Vec::new(),
             json: false,
         };
-        let report = ImportReport {
-            dry_run: true,
-            collections: 2,
-            added: 5,
-            linked: 4,
-            ..ImportReport::default()
-        };
+        let mut report = ImportReport::default();
+        report.dry_run = true;
+        report.collections = 2;
+        report.added = 5;
+        report.linked = 4;
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),

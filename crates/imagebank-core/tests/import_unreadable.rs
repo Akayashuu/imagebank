@@ -49,7 +49,7 @@ fn an_oversized_file_is_a_failure_and_the_rest_of_its_batch_goes_on() {
 
 fn failure_paths(report: &ImportReport) -> Vec<PathBuf> {
     report
-        .failures
+        .failures()
         .iter()
         .map(|failure| failure.path.clone())
         .collect()

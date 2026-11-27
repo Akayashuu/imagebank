@@ -1,3 +1,4 @@
+mod held;
 mod migrate;
 mod plan;
 mod read;
@@ -6,34 +7,36 @@ mod row;
 mod tests;
 mod write;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK;
 use rusqlite::functions::FunctionFlags;
-use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
+use self::held::HeldDatabase;
 use self::migrate::migrate;
 
 use crate::confusables::{casefold, skeleton_of};
-use crate::error::{BankError, FileAction, IndexAction};
-use crate::private_file::open_private;
+use crate::error::{BankError, IndexAction, Refusal};
+use crate::private_file::refused;
+use crate::root::PinnedDir;
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const IDLE_CONNECTIONS: usize = 4;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Catalog {
-    path: PathBuf,
+    held: Arc<HeldDatabase>,
     idle: Arc<Mutex<Vec<Connection>>>,
 }
 
 impl Catalog {
-    pub(crate) fn open(path: &Path) -> Result<Self, BankError> {
-        open_private(path).map_err(BankError::io(FileAction::Write, path))?;
+    pub(crate) fn open(root: &PinnedDir, name: &str) -> Result<Self, BankError> {
         let catalog = Self {
-            path: path.to_owned(),
+            held: Arc::new(HeldDatabase::open(root, name)?),
             idle: Arc::default(),
         };
         let mut connection = catalog.connect()?;
@@ -53,6 +56,7 @@ impl Catalog {
     }
 
     fn check_out(&self) -> Result<Connection, BankError> {
+        self.held.check()?;
         let idle = self.idle.lock().ok().and_then(|mut idle| idle.pop());
         match idle {
             Some(connection) => Ok(connection),
@@ -70,9 +74,20 @@ impl Catalog {
     }
 
     fn connect(&self) -> Result<Connection, BankError> {
-        let connection = Connection::open(&self.path)?;
+        self.connect_between(|| {})
+    }
+
+    fn connect_between(&self, between_check_and_open: impl FnOnce()) -> Result<Connection, BankError> {
+        self.held.check()?;
+        between_check_and_open();
+        let flags = OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW;
+        let connection = Connection::open_with_flags(self.held.path(), flags)
+            .map_err(|error| open_failure(error, self.held.path()))?;
+        self.held.check()?;
         connection.busy_timeout(BUSY_TIMEOUT)?;
         connection.pragma_update_and_check(None, "journal_mode", "WAL", |row| row.get::<_, String>(0))?;
+        connection.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+        self.held.check()?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         register_functions(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
@@ -154,18 +169,30 @@ pub(crate) fn id_of(
     Ok(connection.query_row(sql, params, |row| row.get(0)).optional()?)
 }
 
+fn open_failure(error: rusqlite::Error, path: &Path) -> BankError {
+    let symlink = error
+        .sqlite_error()
+        .is_some_and(|failure| failure.extended_code == SQLITE_CANTOPEN_SYMLINK);
+    if symlink {
+        refused(path, Refusal::Link)
+    } else {
+        BankError::from(error)
+    }
+}
+
 #[cfg(test)]
 mod pool {
     use tempfile::TempDir;
 
     use super::Catalog;
-    use crate::error::BankError;
-    use crate::error::IndexAction;
+    use crate::error::{BankError, IndexAction};
+    use crate::root::PinnedDir;
 
     #[test]
     fn calls_reuse_the_connection_the_previous_call_left() {
         let directory = TempDir::new().unwrap();
-        let catalog = Catalog::open(&directory.path().join("imagebank.db")).unwrap();
+        let root = PinnedDir::open_root(directory.path()).unwrap();
+        let catalog = Catalog::open(&root, "imagebank.db").unwrap();
         for _ in 0..5 {
             catalog
                 .read(IndexAction::Read, |connection| {

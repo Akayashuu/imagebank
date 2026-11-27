@@ -2,8 +2,10 @@ mod discover;
 mod linker;
 mod report;
 pub(crate) mod secrets;
+mod tree;
 
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 
@@ -12,17 +14,22 @@ pub(crate) use self::linker::ScrubbedGeneration;
 use self::linker::{IndexOverflow, Linking, Manifest};
 pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
 use self::secrets::Redaction;
+use self::tree::Tree;
 use crate::annotation::AnnotationChange;
 use crate::bank::{Bank, ScrubbedEntry, StagedImage};
 use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
-use crate::image::ImageInfo;
+use crate::file::{HeldRoot, Kind};
+use crate::image::{ImageInfo, MAX_IMAGE_BYTES};
 use crate::name::{Actor, Slug};
 
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 pub(super) const LINK_NOT_FOLLOWED: &str =
     "a link is not followed, replace it with the file or folder it points to";
+const UNREADABLE_FILE: &str = "cannot read this file";
+pub(super) const MANIFEST_IS_LINK: &str =
+    "the manifest is a link, the batch was not imported, replace the link with the manifest file";
 const IMPORT_CHUNK: usize = 256;
 const IMPORT_CHUNK_BYTES: usize = 64 * 1024 * 1024;
 
@@ -41,7 +48,7 @@ struct Intake<'a> {
     options: &'a ImportOptions,
     batch: &'a Batch,
     manifest: Option<&'a Manifest>,
-    base: &'a Path,
+    tree: &'a Tree<'a>,
 }
 
 struct Names {
@@ -88,78 +95,82 @@ impl Bank {
         options: &ImportOptions,
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
-        self.import_named(root, root, options, actor)
+        let absolute = root
+            .canonicalize()
+            .map_err(BankError::io(FileAction::List, root))?;
+        if !absolute.is_dir() {
+            return Err(BankError::io(FileAction::List, root)(io::Error::from(
+                io::ErrorKind::NotADirectory,
+            )));
+        }
+        let held = HeldRoot::open(&absolute)?;
+        self.import_within(&held, Path::new(""), options, actor)
     }
 
-    /// Imports the folder at `root`, naming it in messages as `typed`.
+    /// Imports a folder of an admitted root; every step walks from the root.
+    ///
+    /// A link swapped in for a folder or a file after the root was admitted is
+    /// refused, and nothing behind it is read.
     ///
     /// # Errors
     ///
-    /// The same as [`Bank::import`].
-    pub fn import_named(
+    /// Returns [`BankError::Refused`] when a link is on the way to a folder the
+    /// walk starts from, and otherwise the errors of [`Bank::import`].
+    pub fn import_held(
         &self,
-        root: &Path,
-        typed: &Path,
+        root: &HeldRoot,
+        folder: &Path,
         options: &ImportOptions,
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
-        let base = root
-            .canonicalize()
-            .map_err(BankError::io(FileAction::List, typed))?;
-        let shown = shown_root(typed);
-        self.import_under(&base, options, actor)
-            .map_err(|error| error.rebased(&base, &shown))
+        self.import_within(root, folder, options, actor)
     }
 
-    fn import_under(
+    fn import_within(
         &self,
-        base: &Path,
+        root: &HeldRoot,
+        folder: &Path,
         options: &ImportOptions,
         actor: &Actor,
     ) -> Result<ImportReport, BankError> {
-        let discovery = discover(base)?;
-        let mut report = discovery.report;
-        if discovery.batches.is_empty() && !report.has_refusals() {
+        let tree = Tree::new(root, folder);
+        let discovery = discover(&tree)?;
+        if discovery.batches.is_empty() && !discovery.report.has_refusals() {
             return Err(InvalidInput::NothingToImport {
-                path: base.to_owned().into(),
+                path: root.path().join(folder).into(),
             }
             .into());
         }
+        let mut report = discovery.report;
         report.dry_run = options.dry_run;
         for batch in discovery.batches {
             let added_before = report.added;
-            self.import_batch(&batch, options, actor, base, &mut report)?;
+            self.import_batch(&tree, &batch, options, actor, &mut report)?;
             if report.added > added_before {
                 report.collections = report.collections.saturating_add(1);
             }
-        }
-        for failure in &mut report.failures {
-            failure.path = relative_to(&failure.path, base);
-        }
-        for dropped in &mut report.dropped_keys {
-            dropped.path = relative_to(&dropped.path, base);
         }
         Ok(report)
     }
 
     fn import_batch(
         &self,
+        tree: &Tree<'_>,
         batch: &Batch,
         options: &ImportOptions,
         actor: &Actor,
-        base: &Path,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let manifest_path = batch.directory.join(MANIFEST_FILE);
-        if manifest_path.is_symlink() {
+        if let Ok(Some(Kind::Link)) = tree.kind(&manifest_path) {
             return Ok(());
         }
-        let manifest = match Manifest::load(&manifest_path) {
+        let manifest = match Manifest::load(tree, &manifest_path) {
             Ok(manifest) => manifest,
             Err(error) => {
                 report.refuse(ImportFailure {
                     path: manifest_path,
-                    reason: error.rebased(base, base).to_string(),
+                    reason: error.rebased(tree.base(), Path::new(".")).to_string(),
                 });
                 return Ok(());
             }
@@ -172,10 +183,10 @@ impl Bank {
             options,
             batch,
             manifest: manifest.as_ref(),
-            base,
+            tree,
         };
         let mut chunk = Chunk::default();
-        for (path, named) in image_names(&batch.directory) {
+        for (path, named) in image_names(batch) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
             if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;
@@ -270,7 +281,7 @@ impl Bank {
                 collection: intake.batch.collection.clone(),
                 name,
                 origin: Origin::Imported,
-                source_path: source_label(&relative_to(&path, intake.base)),
+                source_path: source_label(&path),
                 generation: None,
                 annotation: AnnotationChange::default(),
             },
@@ -286,8 +297,8 @@ impl Bank {
         }
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
-            match Self::check_image_file(&path) {
-                Ok(()) => {
+            match read_image(intake.tree, &path).and_then(|bytes| Ok(ImageInfo::read(&bytes)?)) {
+                Ok(_) => {
                     taken.reserve(&reserved);
                     report.added = report.added.saturating_add(1);
                     report.linked = report
@@ -296,12 +307,12 @@ impl Bank {
                 }
                 Err(error) => report.refuse(ImportFailure {
                     path,
-                    reason: error.import_reason(),
+                    reason: image_refusal(&error),
                 }),
             }
             return;
         }
-        let staged = Self::read_image_file(&path).and_then(|bytes| {
+        let staged = read_image(intake.tree, &path).and_then(|bytes| {
             let image = ImageInfo::read(&bytes)?;
             Ok((bytes, image))
         });
@@ -317,7 +328,7 @@ impl Bank {
             }
             Err(error) => report.refuse(ImportFailure {
                 path,
-                reason: error.import_reason(),
+                reason: image_refusal(&error),
             }),
         }
     }
@@ -378,14 +389,6 @@ impl Chunk {
     }
 }
 
-fn shown_root(root: &Path) -> PathBuf {
-    if root.is_absolute() {
-        root.file_name().map_or_else(|| PathBuf::from("."), PathBuf::from)
-    } else {
-        root.to_path_buf()
-    }
-}
-
 fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     ImportFailure {
         path,
@@ -393,11 +396,15 @@ fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     }
 }
 
-fn relative_to(path: &Path, base: &Path) -> PathBuf {
-    path.strip_prefix(base).map_or_else(
-        |_| path.file_name().map(PathBuf::from).unwrap_or_default(),
-        Path::to_path_buf,
-    )
+fn image_refusal(error: &BankError) -> String {
+    if let BankError::Io { .. } = error {
+        return UNREADABLE_FILE.to_owned();
+    }
+    error.import_reason()
+}
+
+fn read_image(tree: &Tree<'_>, path: &Path) -> Result<Vec<u8>, BankError> {
+    tree.read(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
 }
 
 fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Redaction) {
@@ -412,3 +419,5 @@ fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Redactio
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;

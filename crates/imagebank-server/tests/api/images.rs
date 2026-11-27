@@ -52,12 +52,7 @@ async fn writes_wait_for_a_slot_and_answer_busy_when_the_bank_stays_held() {
     use std::time::Instant;
 
     let (directory, app) = app();
-    let gate = File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(directory.path().join("gc.lock"))
-        .unwrap();
+    let gate = File::open(directory.path()).unwrap();
     gate.lock().unwrap();
     let entry = json!({"project": "enderbot", "collection": "pets"});
     let started = Instant::now();

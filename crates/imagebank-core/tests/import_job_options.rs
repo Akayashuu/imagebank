@@ -117,16 +117,16 @@ fn refused_batches(batches: usize, images: usize) -> Fixture {
 #[cfg(test)]
 fn assert_capped(report: &ImportReport, total: usize) {
     assert_eq!(
-        report.failures.len(),
+        report.failures().len(),
         MAX_LISTED.min(total),
         "{:?}",
-        report.failures.len()
+        report.failures().len()
     );
     assert_eq!(
         report.failures_omitted,
         u64::try_from(total.saturating_sub(MAX_LISTED)).unwrap()
     );
-    assert_ne!(report.failures.len(), 0);
+    assert_ne!(report.failures().len(), 0);
 }
 
 #[test]
@@ -136,7 +136,7 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
     assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
     assert_eq!(report.added, 0);
     let mut named: Vec<String> = report
-        .failures
+        .failures()
         .iter()
         .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
         .map(|failure| failure.path.file_name().unwrap().to_string_lossy().into_owned())
@@ -146,14 +146,14 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
         named,
         ["photo_0000.png", "photo_0001.png", "photo_0002.png"],
         "{:?}",
-        report.failures
+        report.failures()
     );
     assert!(
-        report.failures[0]
+        report.failures()[0]
             .reason
             .contains(&format!("above the limit of {MAX_OPTIONS_BYTES} bytes")),
         "{:?}",
-        report.failures[0]
+        report.failures()[0]
     );
 }
 
@@ -163,7 +163,7 @@ fn a_job_at_the_options_cap_imports_all_its_images_under_a_fifteen_second_smoke_
     let started = Instant::now();
     let report = import(&fixture);
     let elapsed = started.elapsed();
-    assert_eq!(report.added, 1000, "{:?}", report.failures);
+    assert_eq!(report.added, 1000, "{:?}", report.failures());
     assert!(elapsed < Duration::from_secs(15), "took {elapsed:?}");
 }
 
@@ -171,15 +171,15 @@ fn a_job_at_the_options_cap_imports_all_its_images_under_a_fifteen_second_smoke_
 fn a_job_whose_canonical_options_are_exactly_at_the_cap_is_accepted() {
     let fixture = one_job_with_notes(NOTES_AT_CAP, 3);
     let report = import(&fixture);
-    assert_eq!(report.added, 3, "{:?}", report.failures);
+    assert_eq!(report.added, 3, "{:?}", report.failures());
     assert_eq!(stored_count(&fixture.bank), 3);
     assert!(
         report
-            .failures
+            .failures()
             .iter()
             .all(|failure| !failure.reason.contains("options")),
         "{:?}",
-        report.failures
+        report.failures()
     );
 }
 
@@ -192,11 +192,11 @@ fn a_job_whose_canonical_options_are_one_byte_over_the_cap_is_refused() {
     let over = MAX_OPTIONS_BYTES + 1;
     assert!(
         report
-            .failures
+            .failures()
             .iter()
             .any(|failure| failure.reason.contains(&format!("options of {over} bytes"))),
         "{:?}",
-        report.failures
+        report.failures()
     );
 }
 
@@ -254,7 +254,7 @@ fn distinct_reasons_past_the_budget_give_one_thousand_lines_and_no_more() {
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0);
     let listed_reasons: HashSet<&str> = report
-        .failures
+        .failures()
         .iter()
         .map(|failure| failure.reason.as_str())
         .collect();
@@ -262,7 +262,7 @@ fn distinct_reasons_past_the_budget_give_one_thousand_lines_and_no_more() {
         listed_reasons.len(),
         MAX_LISTED / 2,
         "{:?}",
-        report.failures.len()
+        report.failures().len()
     );
     assert_capped(&report, 2 * batches);
 }

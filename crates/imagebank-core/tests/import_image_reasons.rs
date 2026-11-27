@@ -24,7 +24,7 @@ fn options(dry_run: bool) -> ImportOptions {
 #[cfg(test)]
 fn reason_for<'report>(report: &'report ImportReport, file: &str) -> &'report str {
     let failure = report
-        .failures
+        .failures()
         .iter()
         .find(|failure| failure.path.ends_with(file))
         .expect("the refused image is listed in the failures");

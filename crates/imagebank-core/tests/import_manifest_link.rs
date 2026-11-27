@@ -35,9 +35,9 @@ fn a_symlinked_manifest_is_one_failure_and_its_batch_is_not_counted() {
     assert_eq!(report.collections, 0);
     assert_eq!(failure_paths(&report), [PathBuf::from("linked/manifest.json")]);
     assert!(
-        report.failures[0].reason.contains("a link is not followed"),
+        report.failures()[0].reason.contains("the manifest is a link"),
         "{:?}",
-        report.failures
+        report.failures()
     );
 }
 
@@ -63,7 +63,7 @@ fn a_real_batch_next_to_a_symlinked_manifest_is_counted_once() {
 
 fn failure_paths(report: &ImportReport) -> Vec<PathBuf> {
     report
-        .failures
+        .failures()
         .iter()
         .map(|failure| failure.path.clone())
         .collect()

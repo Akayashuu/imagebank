@@ -227,7 +227,7 @@ fn a_linked_manifest_in_an_allowed_batch_is_one_failure_and_its_batch_is_not_cou
         failures[0]["reason"]
             .as_str()
             .unwrap()
-            .contains("a link is not followed"),
+            .contains("the manifest is a link"),
         "{report}"
     );
 }
@@ -250,8 +250,10 @@ fn an_unreadable_file_in_an_imported_batch_is_named_relative_to_the_admitted_fol
         "bank_import",
         &json!({"path": allowed, "project": "enderbot"}),
     );
+    assert_ne!(result["isError"], json!(true), "{result}");
     let text = result["content"][0]["text"].as_str().unwrap();
     assert!(text.contains("sub/secret.png"), "{text}");
+    assert!(text.contains("cannot read this file"), "{text}");
     assert!(!text.contains(allowed.to_str().unwrap()), "{text}");
     assert!(!text.contains(base.path().to_str().unwrap()), "{text}");
     assert!(!text.contains("Permission denied"), "{text}");

@@ -1,21 +1,125 @@
-use std::fs::{File, OpenOptions, Permissions};
 use std::io;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::fd::BorrowedFd;
 use std::path::Path;
 
-const PRIVATE_MODE: u32 = 0o600;
-const PERMISSION_BITS: u32 = 0o777;
+use rustix::fs::{StatVfs, fstatvfs, statvfs};
+use rustix::io::Errno;
+use rustix::process::geteuid;
 
-pub(crate) fn open_private(path: &Path) -> io::Result<File> {
-    let file = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(PRIVATE_MODE)
-        .open(path)?;
-    let mode = file.metadata()?.permissions().mode() & PERMISSION_BITS;
-    if mode & !PRIVATE_MODE != 0 {
-        file.set_permissions(Permissions::from_mode(PRIVATE_MODE))?;
+use crate::error::{BankError, FileAction, Refusal};
+
+pub(crate) const FREE_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
+pub(crate) const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
+
+pub(crate) fn ensure_free_space(path: &Path, pending: usize) -> Result<(), BankError> {
+    let stat =
+        statvfs(path).map_err(|errno| BankError::io(FileAction::Write, path)(io::Error::from(errno)))?;
+    reserve_for(path, &stat, pending)
+}
+
+pub(crate) fn ensure_free_space_on(
+    descriptor: BorrowedFd<'_>,
+    path: &Path,
+    pending: usize,
+) -> Result<(), BankError> {
+    let stat = fstatvfs(descriptor)
+        .map_err(|errno| BankError::io(FileAction::Write, path)(io::Error::from(errno)))?;
+    reserve_for(path, &stat, pending)
+}
+
+fn reserve_for(path: &Path, stat: &StatVfs, pending: usize) -> Result<(), BankError> {
+    let pending = u64::try_from(pending).unwrap_or(u64::MAX);
+    check_reserve(path, stat.f_bavail.saturating_mul(stat.f_frsize), pending)
+}
+
+fn check_reserve(path: &Path, available: u64, pending: u64) -> Result<(), BankError> {
+    if available < FREE_SPACE_RESERVE.saturating_add(pending) {
+        return Err(BankError::io(FileAction::Write, path)(io::Error::from(
+            io::ErrorKind::StorageFull,
+        )));
     }
-    Ok(file)
+    Ok(())
+}
+
+pub(crate) fn ensure_owned(path: &Path, owner: u32) -> Result<(), BankError> {
+    if owner == geteuid().as_raw() {
+        Ok(())
+    } else {
+        Err(refused(path, Refusal::NotOwned))
+    }
+}
+
+pub(crate) fn open_error(path: &Path, action: FileAction, source: io::Error) -> BankError {
+    if source.raw_os_error() == Some(libc::ELOOP) {
+        refused(path, Refusal::Link)
+    } else {
+        BankError::io(action, path)(source)
+    }
+}
+
+pub(crate) fn errno_error(path: &Path, errno: Errno) -> BankError {
+    if errno == Errno::LOOP {
+        refused(path, Refusal::Link)
+    } else if errno == Errno::NOTDIR {
+        refused(path, Refusal::NotADirectory)
+    } else {
+        BankError::io(FileAction::Read, path)(io::Error::from(errno))
+    }
+}
+
+pub(crate) fn refused(path: &Path, refusal: Refusal) -> BankError {
+    BankError::Refused {
+        path: path.to_owned(),
+        refusal,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::path::Path;
+
+    use rustix::process::geteuid;
+
+    use super::{FREE_SPACE_RESERVE, check_reserve, ensure_owned};
+    use crate::error::BankError;
+    use crate::error::Refusal;
+
+    #[test]
+    fn a_file_owned_by_another_user_is_refused() {
+        let foreign = geteuid().as_raw().wrapping_add(1);
+        assert!(matches!(
+            ensure_owned(Path::new("bank"), foreign),
+            Err(BankError::Refused {
+                refusal: Refusal::NotOwned,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_disk_below_the_reserve_is_refused_as_storage_full() {
+        assert!(matches!(
+            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE - 1, 0),
+            Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::StorageFull
+        ));
+    }
+
+    #[test]
+    fn a_disk_at_the_reserve_is_accepted() {
+        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE, 0).unwrap();
+    }
+
+    #[test]
+    fn a_write_that_would_cross_the_reserve_is_refused() {
+        assert!(matches!(
+            check_reserve(Path::new("bank"), FREE_SPACE_RESERVE + 10, 11),
+            Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::StorageFull
+        ));
+    }
+
+    #[test]
+    fn a_write_that_ends_exactly_at_the_reserve_is_accepted() {
+        check_reserve(Path::new("bank"), FREE_SPACE_RESERVE + 10, 10).unwrap();
+    }
 }

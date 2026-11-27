@@ -32,7 +32,7 @@ fn import_one_job_with_secrets() -> serde_json::Value {
     };
     let actor: Actor = "scrub".parse().unwrap();
     let report = bank.import(&import, &options, &actor).unwrap();
-    assert_eq!(report.added, 1, "{:?}", report.failures);
+    assert_eq!(report.added, 1, "{:?}", report.failures());
     let stored = bank.search(&SearchQuery::default()).unwrap().entries;
     serde_json::to_value(&stored).unwrap()
 }

@@ -30,7 +30,7 @@ fn a_manifest_that_is_not_json_is_refused_with_its_own_text_only() {
     let actor: Actor = "reason".parse().unwrap();
     let report = bank.import(&import, &options, &actor).unwrap();
     let reasons: Vec<&str> = report
-        .failures
+        .failures()
         .iter()
         .map(|failure| failure.reason.as_str())
         .collect();
@@ -57,7 +57,7 @@ fn a_manifest_that_cannot_be_read_gives_a_reason_without_its_path() {
     let actor: Actor = "reason".parse().unwrap();
     let report = bank.import(&import, &options, &actor).unwrap();
     let failure = report
-        .failures
+        .failures()
         .iter()
         .find(|failure| failure.path.ends_with("manifest.json"))
         .expect("the unreadable manifest is a failure");

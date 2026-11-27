@@ -368,7 +368,7 @@ to a file or to a folder, is never followed. Each one is listed in `failures`
 with the reason "a link is not followed", and the rest of the import goes on. A batch folder that is a
 link is listed and not imported, even when it points inside the root or
 outside it. A batch whose `manifest.json` is a link is left out, and the link
-is listed. Dry run lists them too.
+is listed with the reason "the manifest is a link". Dry run lists them too.
 
 ## Chunks
 
