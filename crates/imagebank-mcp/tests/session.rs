@@ -146,6 +146,18 @@ fn mistakes_are_answered_never_fatal() {
 }
 
 #[test]
+fn a_project_name_is_not_echoed_in_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"project": "markervalue"}))],
+    );
+    let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
+    assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!text.contains("markervalue"), "{text}");
+}
+
+#[test]
 fn a_null_id_is_an_invalid_request_answered_with_a_null_id() {
     let directory = tempfile::tempdir().unwrap();
     let replies = session(

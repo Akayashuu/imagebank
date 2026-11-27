@@ -68,11 +68,11 @@ async fn a_bad_entry_id_is_answered_without_its_text() {
 async fn a_marker_in_any_path_or_query_is_answered_without_its_text() {
     let (_directory, app) = app();
     let requests = [
-        get(&format!("/v1/projects/{MARKER}!/collections")),
+        get(&format!("/v1/projects/{MARKER}/collections")),
         get(&format!("/v1/images/{MARKER}")),
         get(&format!("/v1/entries?status={MARKER}")),
         get(&format!("/v1/entries?limit={MARKER}")),
-        get(&format!("/v1/entries?project={MARKER}!")),
+        get(&format!("/v1/entries?project={MARKER}")),
         get(&format!("/v1/entries?after={MARKER}")),
         get(&format!("/v1/entries?{MARKER}=1")),
     ];

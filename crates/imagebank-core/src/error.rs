@@ -234,8 +234,8 @@ pub enum Missing {
 impl fmt::Display for Missing {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Project(project) => write!(f, "project `{project}`"),
-            Self::Collection { project, collection } => write!(f, "collection `{project}/{collection}`"),
+            Self::Project(_) => f.write_str("the project"),
+            Self::Collection { .. } => f.write_str("the collection"),
             Self::Entry(id) => write!(f, "entry {id}"),
             Self::Image(hash) => write!(f, "image {hash}"),
         }
