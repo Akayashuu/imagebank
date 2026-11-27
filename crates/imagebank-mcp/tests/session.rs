@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::iter::repeat_n;
+use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -154,6 +155,33 @@ fn a_project_name_is_not_echoed_in_a_tool_error() {
     );
     let text = replies[0]["result"]["content"][0]["text"].as_str().unwrap();
     assert_eq!(replies[0]["result"]["isError"], true);
+    assert!(!text.contains("markervalue"), "{text}");
+}
+
+#[test]
+fn a_taken_name_is_not_echoed_in_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let first = directory.path().join("markervalue.png");
+    fs::write(&first, png(1)).unwrap();
+    let again = directory.path().join("again");
+    fs::create_dir(&again).unwrap();
+    let second = again.join("markervalue.png");
+    fs::write(&second, png(2)).unwrap();
+    let add = |path: &Path| {
+        json!({
+            "path": path, "project": "enderbot", "collection": "pets",
+            "generation": {"generator": "pixellab", "prompt": "purple dice", "seed": 11}
+        })
+    };
+    let replies = session(
+        &directory,
+        &[
+            call(1, "bank_add", &add(&first)),
+            call(2, "bank_add", &add(&second)),
+        ],
+    );
+    assert_eq!(replies[1]["result"]["isError"], true);
+    let text = replies[1]["result"]["content"][0]["text"].as_str().unwrap();
     assert!(!text.contains("markervalue"), "{text}");
 }
 

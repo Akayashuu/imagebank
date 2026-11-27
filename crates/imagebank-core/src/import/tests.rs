@@ -143,7 +143,10 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     assert_eq!((report.added, report.skipped), (0, 0));
     assert_eq!(report.failures.len(), 1);
     assert_eq!(report.failures[0].path, PathBuf::from("сор.png"));
-    assert!(report.failures[0].reason.contains("cop"));
+    assert_eq!(
+        report.failures[0].reason,
+        "the name reads like another name in the collection"
+    );
 }
 
 #[test]

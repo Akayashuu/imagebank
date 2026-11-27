@@ -29,7 +29,7 @@ pub enum BankError {
     #[error("{0} does not exist")]
     NotFound(Missing),
     /// The entry name is already taken in that collection.
-    #[error("`{name}` already exists in {project}/{collection}")]
+    #[error("the name is already taken in the collection")]
     Conflict {
         /// The project of the collection.
         project: Slug,
@@ -39,7 +39,7 @@ pub enum BankError {
         name: EntryName,
     },
     /// The name reads like another name in that collection once confusable characters are folded.
-    #[error("`{name}` is confusable with `{other}` in {project}/{collection}")]
+    #[error("the name reads like another name in the collection")]
     Confusable {
         /// The project of the collection.
         project: Slug,

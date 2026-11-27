@@ -82,3 +82,13 @@ async fn a_marker_in_any_path_or_query_is_answered_without_its_text() {
         assert_no_echo(&bytes);
     }
 }
+
+#[tokio::test]
+async fn a_marker_in_a_taken_name_is_answered_without_its_text() {
+    let (_directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    json_of(&app, upload(&png(6), "markervalue.png", &entry)).await;
+    let (status, bytes) = send(&app, upload(&png(7), "markervalue.png", &entry)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_no_echo(&bytes);
+}
