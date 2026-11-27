@@ -37,7 +37,7 @@ use crate::guard::{Guard, enforce};
 use crate::progress::{Activity, BodyBudget, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
-use crate::upload::{declared_body_length, read_upload};
+use crate::upload::read_upload;
 
 /// The largest request body, a little over the largest image to leave room for the form.
 pub const MAX_BODY_BYTES: usize = 40 * 1024 * 1024;
@@ -157,6 +157,16 @@ fn refusal(status: StatusCode) -> Response {
 
 fn declares_body(headers: &HeaderMap) -> bool {
     headers.contains_key(TRANSFER_ENCODING) || headers.get(CONTENT_LENGTH).is_some_and(|length| length != "0")
+}
+
+fn declared_body_length(headers: &HeaderMap) -> Option<usize> {
+    headers
+        .get(CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse::<usize>()
+        .ok()
+        .map(|length| length.min(MAX_BODY_BYTES))
 }
 
 async fn blocking<T>(

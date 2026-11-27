@@ -5,8 +5,6 @@ use std::time::Duration;
 use axum::body::Bytes;
 use axum::extract::Multipart;
 use axum::extract::multipart::Field;
-use axum::http::HeaderMap;
-use axum::http::header::CONTENT_LENGTH;
 use imagebank_core::{
     AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug, source_label,
 };
@@ -14,7 +12,6 @@ use serde::Deserialize;
 use tokio::time::timeout;
 
 use crate::error::ApiError;
-use crate::routes::MAX_BODY_BYTES;
 
 mod assembly;
 
@@ -58,16 +55,6 @@ async fn part_bytes(mut field: Field<'_>, capacity_hint: Option<usize>) -> Resul
             Err(_elapsed) => return Err(ApiError::Stalled),
         }
     }
-}
-
-pub(crate) fn declared_body_length(headers: &HeaderMap) -> Option<usize> {
-    headers
-        .get(CONTENT_LENGTH)?
-        .to_str()
-        .ok()?
-        .parse::<usize>()
-        .ok()
-        .map(|length| length.min(MAX_BODY_BYTES))
 }
 
 pub(crate) async fn read_upload(
