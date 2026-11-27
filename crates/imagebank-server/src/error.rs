@@ -78,7 +78,7 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Image(UnsupportedImage::TooLarge { .. }) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
         BankError::Image(
             UnsupportedImage::Format
-            | UnsupportedImage::Header { .. }
+            | UnsupportedImage::Header
             | UnsupportedImage::Dimensions(_)
             | UnsupportedImage::ZeroSize { .. }
             | UnsupportedImage::TooManyPixels { .. }

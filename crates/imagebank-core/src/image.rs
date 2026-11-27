@@ -211,9 +211,7 @@ impl ImageInfo {
         }
         let format = ImageFormat::sniff(bytes).ok_or(UnsupportedImage::Format)?;
         structure::verify(format, bytes).map_err(|reason| UnsupportedImage::Structure { format, reason })?;
-        let size = imagesize::blob_size(bytes).map_err(|error| UnsupportedImage::Header {
-            reason: error.to_string(),
-        })?;
+        let size = imagesize::blob_size(bytes).map_err(|_unreadable| UnsupportedImage::Header)?;
         let width = u32::try_from(size.width)?;
         let height = u32::try_from(size.height)?;
         if width == 0 || height == 0 {
@@ -253,11 +251,8 @@ pub enum UnsupportedImage {
     #[error("the bytes are not a PNG, WebP, GIF or JPEG image")]
     Format,
     /// The header is recognised but cannot be read.
-    #[error("the image header cannot be read: {reason}")]
-    Header {
-        /// What the header reader reported.
-        reason: String,
-    },
+    #[error("the image header cannot be read")]
+    Header,
     /// The layout of the file breaks its format.
     #[error("the {format} file is malformed: {reason}")]
     Structure {
@@ -345,6 +340,17 @@ pub(crate) mod fixture {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unreadable_header_is_refused_without_the_reader_text() {
+        for bytes in [
+            b"\xff\xd8\xff\xd9".as_slice(),
+            b"\xff\xd8\xff\xc0\x00\x02\xff\xd9".as_slice(),
+        ] {
+            let message = ImageInfo::read(bytes).unwrap_err().to_string();
+            assert_eq!(message, "the image header cannot be read");
+        }
+    }
 
     #[test]
     fn a_refused_hash_is_refused_without_echoing_it() {
