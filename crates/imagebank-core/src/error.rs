@@ -83,6 +83,10 @@ pub enum BankError {
     Migration {
         /// The step that failed.
         version: i64,
+        /// The SQLite result code, for the log only.
+        code: ErrorCode,
+        /// The SQLite extended result code, for the log only.
+        extended_code: i32,
     },
     /// The index holds a value this version cannot read.
     #[error("the index holds an unreadable value: {reason}")]
@@ -158,10 +162,15 @@ impl BankError {
     pub(crate) fn in_migration(self, version: i64) -> Self {
         if let Self::Database {
             action: IndexAction::Statement,
-            ..
+            source,
         } = self
         {
-            Self::Migration { version }
+            let (code, extended_code) = sqlite_codes(&source);
+            Self::Migration {
+                version,
+                code,
+                extended_code,
+            }
         } else {
             self
         }
@@ -330,4 +339,10 @@ pub enum InvalidInput {
         /// The largest size read, in bytes.
         limit: u64,
     },
+}
+
+fn sqlite_codes(source: &rusqlite::Error) -> (ErrorCode, i32) {
+    source
+        .sqlite_error()
+        .map_or((ErrorCode::Unknown, 0), |error| (error.code, error.extended_code))
 }

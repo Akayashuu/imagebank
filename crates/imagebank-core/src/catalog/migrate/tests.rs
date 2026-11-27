@@ -140,3 +140,30 @@ fn a_failed_migration_reports_no_sqlite_text() {
     assert!(!rendered.contains("no such"), "{rendered}");
     assert_eq!(rendered, "migration 6 failed to run a statement");
 }
+
+#[test]
+fn a_failed_migration_keeps_the_sqlite_codes_for_the_log_and_no_statement() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut connection = Connection::open(directory.path().join("index.sqlite")).unwrap();
+    register_functions(&connection).unwrap();
+    connection.pragma_update(None, "foreign_keys", false).unwrap();
+    connection.execute_batch(INIT).unwrap();
+    connection.execute_batch("DROP TABLE annotation;").unwrap();
+    connection.pragma_update(None, "user_version", 5).unwrap();
+    let error = migrate(&mut connection).unwrap_err();
+    let debugged = format!("{error:?}");
+    let BankError::Migration {
+        version,
+        code,
+        extended_code,
+    } = error
+    else {
+        panic!("{debugged}");
+    };
+    assert_eq!(
+        (version, code, extended_code),
+        (6, rusqlite::ErrorCode::Unknown, 1)
+    );
+    assert!(!debugged.contains("annotation"), "{debugged}");
+    assert!(!debugged.contains("no such"), "{debugged}");
+}

@@ -54,7 +54,7 @@ impl Shutdown {
 
 pub(crate) const SOCKET_FILE: &str = "imagebank.sock";
 
-pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
+pub(crate) fn install_logging() {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::builder()
@@ -63,6 +63,9 @@ pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
         )
         .with_writer(io::stderr)
         .init();
+}
+
+pub(crate) fn run(bank: Bank, socket: &Path) -> Result<(), Failure> {
     let runtime = Builder::new_multi_thread()
         .enable_all()
         .max_blocking_threads(MAX_BLOCKING_THREADS)
