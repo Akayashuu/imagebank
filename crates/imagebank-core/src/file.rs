@@ -206,7 +206,8 @@ fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError
     if !opened.is_file() {
         return Err(not_regular(path));
     }
-    let mut bytes = Vec::new();
+    let expected = usize::try_from(opened.len().min(limit).saturating_add(1)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(expected);
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(BankError::io(FileAction::Read, path))?;
@@ -264,6 +265,17 @@ mod tests {
         let path = directory.path().join("small.bin");
         fs::write(&path, b"abcd").unwrap();
         assert_eq!(read_regular_file(&path, 4).unwrap(), b"abcd");
+    }
+
+    #[test]
+    fn a_file_is_read_into_a_buffer_sized_from_its_length() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sized.bin");
+        let length = 100_000;
+        fs::write(&path, vec![7_u8; length]).unwrap();
+        let bytes = read_regular_file(&path, 1 << 20).unwrap();
+        assert_eq!(bytes.len(), length);
+        assert!(bytes.capacity() <= length + 1, "capacity {}", bytes.capacity());
     }
 
     #[test]

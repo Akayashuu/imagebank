@@ -146,7 +146,7 @@ impl BlobStore {
     pub(crate) fn read(&self, hash: &ImageHash, format: ImageFormat) -> Result<Vec<u8>, BankError> {
         let path = self.path(hash, format);
         let opened = self.open_stored(hash, format)?;
-        let bytes = read_capped(opened.file, &path)?;
+        let bytes = read_capped(opened.file, opened.metadata.len(), &path)?;
         if ImageHash::of(&bytes) == *hash {
             Ok(bytes)
         } else {
@@ -222,8 +222,10 @@ fn too_large(path: &Path) -> BankError {
     ))
 }
 
-fn read_capped(reader: impl Read, path: &Path) -> Result<Vec<u8>, BankError> {
-    let mut bytes = Vec::new();
+fn read_capped(reader: impl Read, stored_length: u64, path: &Path) -> Result<Vec<u8>, BankError> {
+    let expected =
+        usize::try_from(stored_length).map_or(0, |length| length.min(MAX_IMAGE_BYTES).saturating_add(1));
+    let mut bytes = Vec::with_capacity(expected);
     reader
         .take(
             u64::try_from(MAX_IMAGE_BYTES)
@@ -267,9 +269,18 @@ mod tests {
     }
 
     #[test]
+    fn a_read_buffer_is_sized_from_the_stored_length() {
+        let length = 100_000_usize;
+        let reader = io::repeat(1).take(u64::try_from(length).unwrap());
+        let bytes = read_capped(reader, u64::try_from(length).unwrap(), Path::new("blob")).unwrap();
+        assert_eq!(bytes.len(), length);
+        assert!(bytes.capacity() <= length + 1, "capacity {}", bytes.capacity());
+    }
+
+    #[test]
     fn a_read_takes_at_most_one_byte_past_the_limit() {
         let mut reader = io::repeat(0).take(u64::try_from(4 * MAX_IMAGE_BYTES).unwrap());
-        let error = read_capped(&mut reader, Path::new("blob")).unwrap_err();
+        let error = read_capped(&mut reader, 0, Path::new("blob")).unwrap_err();
         let consumed = u64::try_from(4 * MAX_IMAGE_BYTES)
             .unwrap()
             .saturating_sub(reader.limit());
