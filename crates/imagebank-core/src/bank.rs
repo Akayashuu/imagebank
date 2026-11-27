@@ -411,7 +411,16 @@ impl Bank {
     /// opened or is larger than [`MAX_IMAGE_BYTES`].
     pub fn open_image(&self, hash: &ImageHash) -> Result<(ImageFormat, fs::File), BankError> {
         let format = self.catalog.image_format(hash)?;
-        Ok((format, self.blobs.open_verified(hash, format)?))
+        Ok((format, self.open_image_file(hash, format)?))
+    }
+
+    /// An open file of an image whose format [`Bank::image_file`] gave, verified like [`Bank::open_image`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Bank::open_image`], with [`BankError::NotFound`] when no file of that format holds it.
+    pub fn open_image_file(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
+        self.blobs.open_verified(hash, format)
     }
 
     /// Removes blobs no image refers to and temporary files left by interrupted writes.
