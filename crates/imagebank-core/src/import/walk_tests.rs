@@ -13,7 +13,7 @@ use crate::image::fixture::png;
 fn a_refused_path_gives_an_import_reason_that_never_names_it() {
     for refused in [
         BankError::Refused {
-            path: PathBuf::from("/private/holder/markerfile.png"),
+            path: PathBuf::from("/private/holder/markerfile.png").into(),
             refusal: Refusal::Link,
         },
         BankError::Integrity {

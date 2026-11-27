@@ -7,6 +7,7 @@ use rustix::io::Errno;
 use rustix::process::geteuid;
 
 use crate::error::{BankError, FileAction, Refusal};
+use crate::error_path::ErrorPath;
 
 pub(crate) const FREE_SPACE_RESERVE: u64 = 512 * 1024 * 1024;
 pub(crate) const SIDECAR_SUFFIXES: [&str; 2] = ["-wal", "-shm"];
@@ -69,7 +70,7 @@ pub(crate) fn errno_error(path: &Path, errno: Errno) -> BankError {
 
 pub(crate) fn refused(path: &Path, refusal: Refusal) -> BankError {
     BankError::Refused {
-        path: path.to_owned(),
+        path: ErrorPath::from(path.to_owned()),
         refusal,
     }
 }

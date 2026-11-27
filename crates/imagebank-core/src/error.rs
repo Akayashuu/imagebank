@@ -78,10 +78,10 @@ pub enum BankError {
         path: PathBuf,
     },
     /// A path in the data directory the bank refuses to use.
-    #[error("refusing {}: it {refusal}", path.display())]
+    #[error("refusing {path}: it {refusal}")]
     Refused {
         /// The path refused.
-        path: PathBuf,
+        path: ErrorPath,
         /// Why the path is refused.
         refusal: Refusal,
     },
@@ -216,6 +216,10 @@ impl BankError {
                 source,
             },
             Self::Input(input) => Self::Input(input.rebased(base, root)),
+            Self::Refused { path, refusal } => Self::Refused {
+                path: path.rebased(base, root),
+                refusal,
+            },
             other @ (Self::Name(_)
             | Self::Hash(_)
             | Self::Image(_)
@@ -227,8 +231,7 @@ impl BankError {
             | Self::Database { .. }
             | Self::Migration { .. }
             | Self::Corrupt { .. }
-            | Self::Integrity { .. }
-            | Self::Refused { .. }) => other,
+            | Self::Integrity { .. }) => other,
         }
     }
 
