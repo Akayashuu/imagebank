@@ -1,4 +1,6 @@
+use std::ffi::OsStr;
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -8,7 +10,9 @@ use serde_json::{Map, Value};
 use crate::annotation::{Annotation, AnnotationChange};
 use crate::error::InvalidInput;
 use crate::image::ImageInfo;
+use crate::import::secrets::{self, Redaction};
 use crate::name::{EntryName, InvalidName, Slug};
+use crate::text::{MAX_PROMPT_BYTES, MAX_SOURCE_PATH_BYTES, check_options, check_text};
 
 /// The number that identifies an entry in the bank.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -116,6 +120,15 @@ impl Generation {
             options: Map::new(),
         }
     }
+
+    pub(crate) fn scrubbed(&self, redaction: &mut Redaction) -> Self {
+        let mut clean = self.clone();
+        clean.model = clean.model.map(|text| secrets::scrub_text(&text, redaction));
+        clean.prompt = clean.prompt.map(|text| secrets::scrub_text(&text, redaction));
+        clean.negative = clean.negative.map(|text| secrets::scrub_text(&text, redaction));
+        secrets::strip_object(&mut clean.options, redaction);
+        clean
+    }
 }
 
 /// An image placed in a collection under a name, with what is known of it.
@@ -163,6 +176,21 @@ pub struct NewEntry {
 }
 
 impl NewEntry {
+    pub(crate) fn scrubbed(&self) -> (Self, Redaction) {
+        let mut redaction = Redaction::default();
+        let generation = self
+            .generation
+            .as_ref()
+            .map(|generation| generation.scrubbed(&mut redaction));
+        (
+            Self {
+                generation,
+                ..self.clone()
+            },
+            redaction,
+        )
+    }
+
     /// Names an entry after a file's stem when no name is given.
     ///
     /// # Errors
@@ -179,6 +207,41 @@ impl NewEntry {
                 file: file_name.to_owned(),
             })
     }
+}
+
+impl NewEntry {
+    pub(crate) fn check_text_limits(&self) -> Result<(), InvalidInput> {
+        if let Some(path) = &self.source_path {
+            check_text("source path", path, MAX_SOURCE_PATH_BYTES)?;
+        }
+        if let Some(generation) = &self.generation {
+            if let Some(prompt) = &generation.prompt {
+                check_text("prompt", prompt, MAX_PROMPT_BYTES)?;
+            }
+            if let Some(negative) = &generation.negative {
+                check_text("negative prompt", negative, MAX_PROMPT_BYTES)?;
+            }
+            check_options(&generation.options)?;
+        }
+        Ok(())
+    }
+}
+
+/// A stored entry's source: its path if every part is a name, else its file name, or `None`.
+#[must_use]
+pub fn source_label(path: &Path) -> Option<String> {
+    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+    let label = if plain {
+        path.iter()
+            .map(OsStr::to_string_lossy)
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    (!label.is_empty()).then_some(label)
 }
 
 #[cfg(test)]
@@ -212,5 +275,28 @@ mod tests {
         assert_eq!("42".parse::<EntryId>().unwrap().get(), 42);
         "0".parse::<EntryId>().unwrap_err();
         "abc".parse::<EntryId>().unwrap_err();
+    }
+
+    #[test]
+    fn a_label_with_nothing_left_to_name_is_not_stored() {
+        for path in ["", ".", "..", "/", "x/.."] {
+            assert_eq!(source_label(Path::new(path)), None, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_is_dropped_from_a_label() {
+        assert_eq!(source_label(Path::new("photo/")), Some("photo".to_owned()));
+        assert_eq!(
+            source_label(Path::new("sub/photo/")),
+            Some("sub/photo".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_non_utf8_name_is_reduced_lossily() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(OsStr::from_bytes(b"ph\xffoto.png"));
+        assert_eq!(source_label(path), Some("ph\u{fffd}oto.png".to_owned()));
     }
 }

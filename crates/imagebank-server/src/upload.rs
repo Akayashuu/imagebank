@@ -1,9 +1,19 @@
+use std::path::Path;
+use std::str::from_utf8;
+use std::time::Duration;
+
 use axum::body::Bytes;
 use axum::extract::Multipart;
-use imagebank_core::{AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug};
+use axum::extract::multipart::Field;
+use imagebank_core::{
+    AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug, source_label,
+};
 use serde::Deserialize;
+use tokio::time::timeout;
 
 use crate::error::ApiError;
+
+const PROGRESS_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,19 +33,52 @@ pub(crate) struct Upload {
     pub(crate) entry: NewEntry,
 }
 
+async fn next_part(multipart: &mut Multipart) -> Result<Option<Field<'_>>, ApiError> {
+    match timeout(PROGRESS_WAIT, multipart.next_field()).await {
+        Ok(field) => Ok(field?),
+        Err(_elapsed) => Err(ApiError::Stalled),
+    }
+}
+
+async fn part_bytes(mut field: Field<'_>) -> Result<Bytes, ApiError> {
+    let mut chunks = Vec::new();
+    let mut total = 0_usize;
+    loop {
+        match timeout(PROGRESS_WAIT, field.chunk()).await {
+            Ok(chunk) => match chunk? {
+                Some(chunk) => {
+                    total = total.saturating_add(chunk.len());
+                    chunks.push(chunk);
+                }
+                None => return Ok(join_exact(&chunks, total)),
+            },
+            Err(_elapsed) => return Err(ApiError::Stalled),
+        }
+    }
+}
+
+fn join_exact(chunks: &[Bytes], total: usize) -> Bytes {
+    let mut joined = Vec::with_capacity(total);
+    for chunk in chunks {
+        joined.extend_from_slice(chunk);
+    }
+    Bytes::from(joined)
+}
+
 pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiError> {
     let mut image = None;
     let mut form = None;
-    while let Some(field) = multipart.next_field().await? {
+    while let Some(field) = next_part(&mut multipart).await? {
         let part = field.name().map(str::to_owned);
         match part.as_deref() {
             Some("image") => {
                 let file_name = field.file_name().map(str::to_owned);
-                image = Some((field.bytes().await?, file_name));
+                image = Some((part_bytes(field).await?, file_name));
             }
             Some("entry") => {
-                let text = field.text().await?;
-                form = Some(serde_json::from_str::<EntryForm>(&text).map_err(ApiError::malformed)?);
+                let raw = part_bytes(field).await?;
+                let text = from_utf8(&raw).map_err(ApiError::malformed)?;
+                form = Some(serde_json::from_str::<EntryForm>(text).map_err(ApiError::malformed)?);
             }
             Some(_) | None => {
                 return Err(ApiError::invalid(
@@ -59,7 +102,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             collection: form.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: form.source_path,
+            source_path: form.source_path.and_then(|path| source_label(Path::new(&path))),
             generation: form.generation,
             annotation: form.annotation,
         },

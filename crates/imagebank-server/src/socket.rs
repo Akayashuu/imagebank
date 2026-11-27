@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::serve::Listener;
+use rustix::net::listen;
 use rustix::process::geteuid;
 use tokio::net::{UnixListener, UnixStream, unix::SocketAddr};
 use tokio::time::sleep;
@@ -16,6 +17,8 @@ const OWNER_ONLY_DIRECTORY: u32 = 0o700;
 const PERMISSION_BITS: u32 = 0o777;
 const CLOSED_TO_OTHERS: u32 = 0o077;
 const ACCEPT_RETRY: Duration = Duration::from_secs(1);
+const HEALTH_BACKLOG: i32 = 8;
+const HEALTH_SOCKET_NAME: &str = "health.sock";
 
 /// A Unix socket that only the account running the server can connect to.
 #[derive(Debug)]
@@ -101,6 +104,25 @@ impl Listener for SocketListener {
 /// Returns [`ServeError`] when the directory is open to others, the path is taken,
 /// or the socket cannot be created.
 pub async fn bind(path: &Path) -> Result<SocketListener, ServeError> {
+    bind_with_backlog(path, None).await
+}
+
+/// Binds the health socket at `path` with a backlog of 8, so a flood waits in a
+/// short queue instead of the kernel default.
+///
+/// # Errors
+///
+/// Returns [`ServeError`] under the same conditions as [`bind`].
+pub async fn bind_health(path: &Path) -> Result<SocketListener, ServeError> {
+    bind_with_backlog(path, Some(HEALTH_BACKLOG)).await
+}
+
+/// The health socket that sits beside the main socket at `socket`.
+pub fn health_path(socket: &Path) -> PathBuf {
+    socket.with_file_name(HEALTH_SOCKET_NAME)
+}
+
+async fn bind_with_backlog(path: &Path, backlog: Option<i32>) -> Result<SocketListener, ServeError> {
     let owner = geteuid().as_raw();
     check_directory(path, owner)?;
     clear_stale(path, owner).await?;
@@ -108,6 +130,12 @@ pub async fn bind(path: &Path) -> Result<SocketListener, ServeError> {
         path: path.to_owned(),
         source,
     })?;
+    if let Some(backlog) = backlog {
+        listen(&listener, backlog).map_err(|errno| ServeError::Socket {
+            path: path.to_owned(),
+            source: io::Error::from(errno),
+        })?;
+    }
     restrict(path, OWNER_ONLY_SOCKET)?;
     let identity = FileIdentity::at(path).ok_or_else(|| ServeError::Socket {
         path: path.to_owned(),

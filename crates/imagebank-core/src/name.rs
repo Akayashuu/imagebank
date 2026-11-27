@@ -12,7 +12,8 @@ use unicode_security::{GeneralSecurityProfile, RestrictionLevel, RestrictionLeve
 
 const SLUG_MAX_CHARS: usize = 64;
 const ENTRY_NAME_MAX_CHARS: usize = 200;
-const ACTOR_MAX_CHARS: usize = 64;
+const DECLARED_ACTOR_PREFIX_CHARS: usize = "agent:declared:".len();
+const ACTOR_MAX_CHARS: usize = DECLARED_ACTOR_PREFIX_CHARS + SLUG_MAX_CHARS;
 
 /// What kind of name a piece of text was meant to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -431,6 +432,13 @@ mod tests {
     fn actors_are_visible_ascii_without_spaces() {
         "agent:claude".parse::<Actor>().unwrap();
         "two words".parse::<Actor>().unwrap_err();
+    }
+
+    #[test]
+    fn a_declared_actor_with_the_longest_slug_fits_and_one_more_character_does_not() {
+        let longest = format!("agent:declared:{}", "a".repeat(SLUG_MAX_CHARS));
+        longest.parse::<Actor>().unwrap();
+        format!("{longest}a").parse::<Actor>().unwrap_err();
     }
 
     #[test]

@@ -2,9 +2,29 @@
 
 use std::fs;
 use std::io::Write;
+use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
+use imagebank_core::{MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH};
+use serde_json::{Map, Value};
 use tempfile::TempDir;
+
+#[cfg(test)]
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
 
 #[cfg(test)]
 fn imagebank(data: &TempDir, arguments: &[&str]) -> Output {
@@ -83,6 +103,201 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     assert_eq!(output.status.code(), Some(78));
 }
 
+#[cfg(test)]
+fn add_with(data: &TempDir, image: &Path, extra: &[&str], stdin: &[u8]) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .arg("--data")
+        .arg(data.path())
+        .arg("add")
+        .arg(image)
+        .args([
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+        ])
+        .args(extra)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(stdin).unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_secret_in_the_options_never_reaches_the_stored_entry() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = r#"{"api_key":"sk-LEAKKEY123456789","steps":20,"style":"sk-LEAKTOKEN123456789"}"#;
+    let added = add_with(&data, &image, &["--options", options], b"");
+    assert_eq!(added.status.code(), Some(0));
+    let shown = imagebank(&data, &["--json", "show", "1"]);
+    let stored = String::from_utf8_lossy(&shown.stdout);
+    assert!(!stored.contains("LEAK"), "{stored}");
+    assert!(!stored.contains("api_key"), "{stored}");
+    assert!(stored.contains("steps"), "{stored}");
+}
+
+#[test]
+fn options_read_from_stdin_are_stored_and_the_report_counts_them() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = br#"{"api_key":"sk-LEAKKEY123456789","steps":20,"style":"sk-LEAKTOKEN123456789"}"#;
+    let added = add_with(&data, &image, &["--options-file", "-"], options);
+    assert_eq!(added.status.code(), Some(0));
+    let reported = String::from_utf8_lossy(&added.stdout);
+    assert!(
+        reported.contains("dropped 1 keys, redacted 1 values"),
+        "{reported}"
+    );
+    assert!(!reported.contains("LEAK"), "{reported}");
+    let shown = imagebank(&data, &["--json", "show", "1"]);
+    assert!(!String::from_utf8_lossy(&shown.stdout).contains("LEAK"));
+}
+
+#[test]
+fn an_options_file_that_is_missing_exits_74() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let missing = data.path().join("absent.json");
+    let added = add_with(&data, &image, &["--options-file", missing.to_str().unwrap()], b"");
+    assert_eq!(added.status.code(), Some(74));
+}
+
+fn search_with_tags(data: &TempDir, count: usize) -> Output {
+    let tags: Vec<String> = (0..count).map(|index| format!("tag-{index}")).collect();
+    let mut arguments = vec!["search", "--limit", "1"];
+    for tag in &tags {
+        arguments.push("--tag");
+        arguments.push(tag);
+    }
+    imagebank(data, &arguments)
+}
+
+#[test]
+fn a_search_with_tags_at_the_cap_runs() {
+    let data = tempfile::tempdir().unwrap();
+    let output = search_with_tags(&data, 64);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
+    let data = tempfile::tempdir().unwrap();
+    let output = search_with_tags(&data, 65);
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("at most 64 tags"), "{stderr}");
+}
+
+#[cfg(test)]
+fn png_file(data: &TempDir) -> String {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    let path = data.path().join("pet.png");
+    fs::write(&path, bytes).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+#[cfg(test)]
+fn add_with_options(data: &TempDir, options: &Map<String, Value>) -> Output {
+    let image = png_file(data);
+    let options = serde_json::to_string(options).unwrap();
+    imagebank(
+        data,
+        &[
+            "add",
+            &image,
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+            "--generator",
+            "pixellab",
+            "--options",
+            &options,
+        ],
+    )
+}
+
+#[cfg(test)]
+fn options_of_bytes(bytes: usize) -> Map<String, Value> {
+    const OVERHEAD: usize = r#"{"description":""}"#.len();
+    Map::from_iter([(
+        "description".to_owned(),
+        Value::from(
+            "o ".repeat(bytes)
+                .chars()
+                .take(bytes.saturating_sub(OVERHEAD))
+                .collect::<String>(),
+        ),
+    )])
+}
+
+#[cfg(test)]
+fn nested(levels: usize) -> Value {
+    (1..levels).fold(Value::Array(Vec::new()), |inner, _| Value::Array(vec![inner]))
+}
+
+#[test]
+fn options_at_the_byte_cap_are_added() {
+    let data = TempDir::new().unwrap();
+    let output = add_with_options(&data, &options_of_bytes(MAX_OPTIONS_BYTES));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn options_one_byte_over_the_byte_cap_exit_65() {
+    let data = TempDir::new().unwrap();
+    let output = add_with_options(&data, &options_of_bytes(MAX_OPTIONS_BYTES + 1));
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("options holds at most 16384 bytes"), "{stderr}");
+}
+
+#[test]
+fn options_nested_at_the_depth_cap_are_added() {
+    let data = TempDir::new().unwrap();
+    let options = Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH - 1))]);
+    let output = add_with_options(&data, &options);
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn options_nested_one_level_past_the_depth_cap_exit_65() {
+    let data = TempDir::new().unwrap();
+    let options = Map::from_iter([("description".to_owned(), nested(MAX_OPTIONS_DEPTH))]);
+    let output = add_with_options(&data, &options);
+    assert_eq!(output.status.code(), Some(65));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("generation options nest at most 8 levels deep"),
+        "{stderr}"
+    );
+}
+
 #[test]
 fn a_search_page_over_the_maximum_exits_65() {
     let data = TempDir::new().unwrap();
@@ -96,21 +311,60 @@ fn a_search_page_over_the_maximum_exits_65() {
     );
 }
 
-#[cfg(test)]
-fn png(salt: u8) -> Vec<u8> {
+#[test]
+fn an_added_absolute_path_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let output = imagebank(
+        &data,
+        &[
+            "--json",
+            "add",
+            image.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
+}
+
+#[test]
+fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let sub = data.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .current_dir(&sub)
+        .arg("--data")
+        .arg(data.path())
+        .args([
+            "--json",
+            "add",
+            "../photo.png",
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
+}
+
+fn png_salted(salt: u8) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
     bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
     bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
     bytes
 }
 
@@ -120,7 +374,7 @@ fn a_search_prints_its_next_cursor_and_a_malformed_one_exits_65() {
     let images = TempDir::new().unwrap();
     for salt in [1, 2] {
         let file = images.path().join(format!("casino_{salt}.png"));
-        fs::write(&file, png(salt)).unwrap();
+        fs::write(&file, png_salted(salt)).unwrap();
         let file = file.to_str().unwrap();
         let added = imagebank(
             &data,
@@ -165,7 +419,7 @@ fn a_malformed_cursor_is_named_without_echoing_it() {
 fn malformed_options_are_named_without_the_json_parser_position() {
     let data = TempDir::new().unwrap();
     let file = data.path().join("frame.png");
-    fs::write(&file, png(1)).unwrap();
+    fs::write(&file, png_salted(1)).unwrap();
     let refused = imagebank(
         &data,
         &[

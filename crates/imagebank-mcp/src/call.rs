@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, CollectionSummary, Cursor, DEFAULT_PAGE, EntryId, EntryName,
     Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, SearchQuery, Slug, Status,
+    source_label,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -158,9 +159,10 @@ fn call_json(
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let bytes = Bank::read_image_file(&roots.admit(&args.path)?)?;
-            let entry = new_entry(args)?;
-            Ok(vec![text(&bank.add(&bytes, &entry, actor)?)])
+            let resolved = roots.admit(&args.path)?;
+            let bytes = Bank::read_image_file(&resolved)?;
+            let entry = new_entry(args, &roots.relative(&resolved))?;
+            Ok(vec![text(&bank.add_reporting(&bytes, &entry, actor)?)])
         }
         "bank_annotate" => {
             let args: AnnotateArgs = parse(arguments)?;
@@ -187,8 +189,10 @@ fn call_json(
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            let directory = roots.admit(&args.path)?;
-            Ok(vec![text(&bank.import(&directory, &options, actor)?)])
+            let resolved = roots.admit(&args.path)?;
+            Ok(vec![text(
+                &bank.import_named(&resolved, &args.path, &options, actor)?,
+            )])
         }
         _unknown => Err(ToolError::Unknown),
     }
@@ -229,7 +233,7 @@ fn search_query(args: SearchArgs) -> Result<SearchQuery, BankError> {
     })
 }
 
-fn new_entry(args: AddArgs) -> Result<NewEntry, BankError> {
+fn new_entry(args: AddArgs, source: &Path) -> Result<NewEntry, BankError> {
     let name = match args.name {
         Some(name) => name,
         None => NewEntry::name_from_file(&file_name_of(&args.path))?,
@@ -239,7 +243,7 @@ fn new_entry(args: AddArgs) -> Result<NewEntry, BankError> {
         collection: args.collection,
         name,
         origin: Origin::Uploaded,
-        source_path: Some(args.path.display().to_string()),
+        source_path: source_label(source),
         generation: args.generation,
         annotation: args.annotation,
     })
@@ -249,4 +253,27 @@ fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use imagebank_core::FileAction;
+
+    use super::*;
+
+    #[test]
+    fn a_bank_io_failure_names_the_file_without_its_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let blob = directory.path().join("blobs").join("ab").join("hash.png");
+        let error = ToolError::Bank(BankError::Io {
+            action: FileAction::Write,
+            path: blob.into(),
+            source: io::Error::other("denied"),
+        });
+        let text = failure(&error)["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(text, "cannot write hash.png");
+        assert!(!text.contains(&*directory.path().to_string_lossy()));
+    }
 }

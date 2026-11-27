@@ -154,7 +154,12 @@ An image with no match is imported without a generation record.
 
 ## Secrets
 
-Nothing secret is stored, in the metadata or in a generation's `options`.
+Every add path scrubs the generation before it is stored: an import, the CLI
+`add`, `POST /v1/entries` and the MCP tools. In the metadata and in a
+generation's `options`, credential-shaped values are redacted and unknown keys
+are dropped at every depth. This is not a guarantee: a plain-text password
+under an allowed key (`description`, `prompt`, `name`) is stored unless it
+matches a credential shape, and free text under `prompt` is kept as written.
 The manifest is an allowlist, not a denylist: only the keys below are kept.
 Every other key is dropped at any depth, together with its whole value, so a
 secret never has to be guessed by its name. The keys are:
@@ -314,6 +319,17 @@ answers, so a secret-named key cannot leak through the output. The CLI prints on
 `dropped keys` line per file, with its two counts:
 `dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
 separated.
+
+Each of the three lists (`failures`, `cleanup_failures`, `dropped_keys`) holds
+at most 1000 entries. Past that, the extra entries are not listed but counted
+exactly in `failures_omitted`, `cleanup_failures_omitted` and
+`dropped_keys_omitted`, so a large import with a flood of refused files
+returns a bounded answer. The CLI adds a `refused`, `cleanup` or
+`dropped keys` line reading `N more not listed` after a list that was cut.
+
+Paths in the report are relative to the imported folder. The client message
+never shows a machine's absolute path: a file error names the file, and the
+full path goes only to the server's log and to the MCP server's stderr log.
 
 ## Idempotence
 

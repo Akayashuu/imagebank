@@ -192,7 +192,8 @@ uploads run at once; further uploads wait up to 10 seconds for a slot and then
 answer 503 `busy`. A request that runs past the 60-second timeout answers 408,
 but the timeout cannot stop a blocking closure that is already running, so an
 abandoned slow call keeps its thread until it ends. On SIGTERM the server stops
-accepting and drains open requests, each bounded by that timeout; blocking work
+accepting and drains open requests, each bounded by its request limits (an add by its own phases,
+see [http-api](http-api.md)); blocking work
 still running 15 seconds later is abandoned, so a parked lock wait cannot keep
 the process alive.
 

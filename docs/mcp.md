@@ -12,10 +12,18 @@ so no `imagebank serve` needs to run.
 }
 ```
 
-The actor of every write is `agent:` followed by the client's
+The actor of every write is `agent:declared:` followed by the client's
 `clientInfo.name` from its `initialize` call, normalized to a slug
-(`Claude Code` becomes `agent:claude-code`), and `agent:unknown` when the
-client sends no usable name.
+(`Claude Code` becomes `agent:declared:claude-code`), and `agent:unknown`
+when the client sends no usable name or the declared name is too long for an
+actor.
+Journal rows written before the `agent:declared:` prefix kept `agent:<name>`;
+filters on the actor must match both forms.
+
+The `clientInfo.name` is a label the client chooses, not an identity: any
+client can claim any name, and the journal records it as declared. The
+server does not verify it. Use it to tell clients apart in a review, never as
+proof of who made a change.
 
 ## Tools
 

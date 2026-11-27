@@ -1,12 +1,13 @@
 use std::fmt;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rusqlite::ErrorCode;
 use thiserror::Error;
 
 use crate::entry::EntryId;
+use crate::error_path::ErrorPath;
 use crate::image::{ImageHash, InvalidHash, UnsupportedImage};
 use crate::name::{EntryName, InvalidName, Slug};
 
@@ -60,12 +61,12 @@ pub enum BankError {
         waited: Duration,
     },
     /// A file could not be read or written.
-    #[error("cannot {action} {}", path.display())]
+    #[error("cannot {action} {path}")]
     Io {
         /// What was being done.
         action: FileAction,
         /// The file or directory.
-        path: PathBuf,
+        path: ErrorPath,
         /// What the system reported.
         source: io::Error,
     },
@@ -143,7 +144,7 @@ impl fmt::Display for IndexAction {
 
 impl BankError {
     pub(crate) fn io(action: FileAction, path: impl Into<PathBuf>) -> impl FnOnce(io::Error) -> Self {
-        let path = path.into();
+        let path = ErrorPath::from(path.into());
         move |source| Self::Io { action, path, source }
     }
 
@@ -183,6 +184,28 @@ impl BankError {
             }
         } else {
             self
+        }
+    }
+
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::Io { action, path, source } => Self::Io {
+                action,
+                path: path.rebased(base, root),
+                source,
+            },
+            Self::Input(input) => Self::Input(input.rebased(base, root)),
+            other @ (Self::Name(_)
+            | Self::Hash(_)
+            | Self::Image(_)
+            | Self::NotFound(_)
+            | Self::Conflict { .. }
+            | Self::Confusable { .. }
+            | Self::Busy(_)
+            | Self::Held { .. }
+            | Self::Database { .. }
+            | Self::Migration { .. }
+            | Self::Corrupt { .. }) => other,
         }
     }
 
@@ -288,6 +311,16 @@ pub enum InvalidInput {
         /// The largest page.
         max: u32,
     },
+    /// More statuses or tags in one search than the bank takes.
+    #[error("a search takes at most {max} {what}, not {count}")]
+    TooManyFilters {
+        /// Which filter, `statuses` or `tags`.
+        what: &'static str,
+        /// How many were given.
+        count: usize,
+        /// The most that are taken.
+        max: usize,
+    },
     /// A collection filter without its project.
     #[error("filtering on a collection needs its project too")]
     CollectionWithoutProject,
@@ -307,16 +340,16 @@ pub enum InvalidInput {
         file: String,
     },
     /// An export target that already holds files.
-    #[error("{} is not empty, export into a new directory", path.display())]
+    #[error("{path} is not empty, export into a new directory")]
     ExportTarget {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// An export target that names no folder of its own, so it cannot be replaced.
-    #[error("{} names no folder of its own, give the new directory's name", path.display())]
+    #[error("{path} names no folder of its own, give the new directory's name")]
     ExportTargetUnnamed {
         /// The target as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A change that adds and removes more tags than one call may move.
     #[error("a change moves at most {max} tags, not {count}")]
@@ -334,6 +367,22 @@ pub enum InvalidInput {
         /// The most tags an entry may hold.
         max: usize,
     },
+    /// A text field longer than the bank stores.
+    #[error("{field} holds at most {max} bytes, not {bytes}")]
+    TextTooLong {
+        /// Which field is too long.
+        field: &'static str,
+        /// The bytes the field holds.
+        bytes: usize,
+        /// The most the field may hold.
+        max: usize,
+    },
+    /// Generation options nested deeper than the bank keeps.
+    #[error("generation options nest at most {max} levels deep")]
+    OptionsTooDeep {
+        /// The deepest the options may nest.
+        max: usize,
+    },
     /// A note longer than the bank stores.
     #[error("a note holds at most {max} bytes, not {bytes}")]
     NoteTooLong {
@@ -343,22 +392,22 @@ pub enum InvalidInput {
         max: usize,
     },
     /// A directory to import that holds no image.
-    #[error("{} holds no image to import", path.display())]
+    #[error("{path} holds no image to import")]
     NothingToImport {
         /// The directory.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is not a regular file, such as a device, a pipe or a folder.
-    #[error("{} is not a regular file", path.display())]
+    #[error("{path} is not a regular file")]
     NotARegularFile {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
     },
     /// A file to read that is larger than the bank reads for its kind.
-    #[error("{} is larger than the {limit} byte limit", path.display())]
+    #[error("{path} is larger than the {limit} byte limit")]
     FileTooLarge {
         /// The file as given.
-        path: PathBuf,
+        path: ErrorPath,
         /// The largest size read, in bytes.
         limit: u64,
     },
@@ -376,6 +425,41 @@ impl InvalidInput {
             return "the directory holds no image to import".to_owned();
         }
         self.to_string()
+    }
+
+    pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::ExportTarget { path } => Self::ExportTarget {
+                path: path.rebased(base, root),
+            },
+            Self::ExportTargetUnnamed { path } => Self::ExportTargetUnnamed {
+                path: path.rebased(base, root),
+            },
+            Self::NothingToImport { path } => Self::NothingToImport {
+                path: path.rebased(base, root),
+            },
+            Self::NotARegularFile { path } => Self::NotARegularFile {
+                path: path.rebased(base, root),
+            },
+            Self::FileTooLarge { path, limit } => Self::FileTooLarge {
+                path: path.rebased(base, root),
+                limit,
+            },
+            other @ (Self::Rating { .. }
+            | Self::RatingText
+            | Self::Status
+            | Self::Limit { .. }
+            | Self::TooManyFilters { .. }
+            | Self::CollectionWithoutProject
+            | Self::NotAnObject { .. }
+            | Self::Cursor
+            | Self::NoName { .. }
+            | Self::TooManyTags { .. }
+            | Self::TooManyTagsOnEntry { .. }
+            | Self::TextTooLong { .. }
+            | Self::OptionsTooDeep { .. }
+            | Self::NoteTooLong { .. }) => other,
+        }
     }
 }
 

@@ -276,6 +276,27 @@ fn an_export_folder_is_readable_by_its_owner_only() {
 }
 
 #[test]
+fn a_target_that_names_no_folder_is_reported_as_given() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    write_batch(&incoming);
+    bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    let empty = directory.path().join("empty");
+    for target in [empty.join(".."), Path::new("/").to_owned()] {
+        let error = bank
+            .export(&slug("enderbot"), &slug("2026-11-21-octopus-pet"), &target)
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{} names no folder of its own, give the new directory's name",
+                target.display()
+            )
+        );
+    }
+}
+
+#[test]
 fn a_target_that_names_no_folder_is_refused_before_any_write() {
     let (directory, bank) = bank();
     let incoming = directory.path().join("incoming");

@@ -114,8 +114,26 @@ fn an_agent_adds_looks_at_and_reviews_an_image() {
         .iter()
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
-    assert_eq!(actors, ["agent:claude-code"; 3]);
+    assert_eq!(actors, ["agent:declared:claude-code"; 3]);
     assert_eq!(text_of(projects)[0]["collections"][0]["entries"], 1);
+}
+
+#[test]
+fn a_bank_add_names_the_image_relative_to_its_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("sub");
+    fs::create_dir_all(&folder).unwrap();
+    let image = folder.join("casino_a.png");
+    fs::write(&image, png(2)).unwrap();
+    let replies = session(
+        &directory,
+        &[call(
+            1,
+            "bank_add",
+            &json!({"path": image, "project": "enderbot", "collection": "pets"}),
+        )],
+    );
+    assert_eq!(text_of(&replies[0])["source_path"], "sub/casino_a.png");
 }
 
 #[test]
@@ -288,6 +306,70 @@ fn an_annotate_over_the_tag_cap_is_a_tool_error_that_writes_nothing() {
     let message = refused["result"]["content"][0]["text"].as_str().unwrap();
     assert!(message.contains("at most 256"), "{message}");
     assert_eq!(text_of(fetched)["annotation"]["tags"], json!([]));
+}
+
+#[test]
+fn an_agent_add_keeps_no_generation_secret_and_counts_what_it_dropped() {
+    let directory = tempfile::tempdir().unwrap();
+    let image = directory.path().join("secret.png");
+    fs::write(&image, png(9)).unwrap();
+    let replies = session(
+        &directory,
+        &[
+            json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                   "params": {"protocolVersion": "2025-03-26", "clientInfo": {"name": "Claude Code"}}}),
+            json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            call(
+                2,
+                "bank_add",
+                &json!({
+                    "path": image, "project": "enderbot", "collection": "pets",
+                    "generation": {"generator": "pixellab", "options": {
+                        "api_key": "sk-LEAKKEY123456789", "steps": 20, "style": "sk-LEAKTOKEN123456789"
+                    }}
+                }),
+            ),
+        ],
+    );
+    let everything: String = replies.iter().map(Value::to_string).collect();
+    assert!(!everything.contains("LEAK"), "{everything}");
+    assert!(!everything.contains("api_key"), "{everything}");
+    let added = text_of(&replies[1]);
+    assert_eq!(added["redaction"]["dropped"], 1);
+    assert_eq!(added["redaction"]["redacted"], 1);
+}
+
+fn search_tags(count: usize) -> Vec<String> {
+    (0..count).map(|index| format!("tag-{index}")).collect()
+}
+
+#[test]
+fn a_search_with_tags_at_the_cap_is_answered() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"tags": search_tags(64)}))],
+    );
+    let [searched] = replies.as_slice() else {
+        panic!("one reply expected");
+    };
+    assert_ne!(searched["result"]["isError"], true);
+    assert_eq!(text_of(searched)["total"], 0);
+}
+
+#[test]
+fn a_search_with_one_tag_over_the_cap_is_a_tool_error() {
+    let directory = tempfile::tempdir().unwrap();
+    let replies = session(
+        &directory,
+        &[call(1, "bank_search", &json!({"tags": search_tags(65)}))],
+    );
+    let [refused] = replies.as_slice() else {
+        panic!("one reply expected");
+    };
+    assert_eq!(refused["result"]["isError"], true);
+    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("at most 64 tags"), "{message}");
 }
 
 #[test]
