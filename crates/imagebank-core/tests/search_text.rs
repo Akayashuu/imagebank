@@ -9,7 +9,7 @@ use std::cmp::Reverse;
 use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{env, fs, process, thread};
 
 use imagebank_core::{AnnotationChange, BankError, SearchQuery};
@@ -21,6 +21,8 @@ use support::{bank, owner, png};
 const BANK_ROOT: &str = "data";
 const INDEX_FILE: &str = "imagebank.db";
 const EVIDENCE_KEEP: usize = 5;
+const CAPTURE_MARK: &str = "imagebank-evidence.mark";
+const CAPTURE_MARK_TEXT: &str = "written by search_text on a failed search";
 
 #[test]
 fn a_note_written_after_the_add_is_found_by_text_ignoring_case() {
@@ -94,6 +96,7 @@ fn keep_evidence(bank_directory: &Path, error: &BankError) -> String {
         .map_or(0, |elapsed| elapsed.as_millis());
     let kept = root.join(format!("{stamp}-{}", process::id()));
     let report = match copy_bank(bank_directory, &kept)
+        .and_then(|()| mark_capture(&kept))
         .and_then(|()| inspect(&kept.join(BANK_ROOT).join(INDEX_FILE)))
     {
         Ok(report) => report,
@@ -109,18 +112,73 @@ fn keep_evidence(bank_directory: &Path, error: &BankError) -> String {
     )
 }
 
+fn mark_capture(kept: &Path) -> Result<(), String> {
+    fs::write(kept.join(CAPTURE_MARK), CAPTURE_MARK_TEXT).map_err(|error| error.to_string())
+}
+
 fn prune(root: &Path) -> Result<(), String> {
     let entries = fs::read_dir(root).map_err(|error| error.to_string())?;
     let mut captures: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .map(|entry| entry.path())
+        .filter(|path| is_capture(path))
+        .filter_map(|path| Some((fs::metadata(&path).ok()?.modified().ok()?, path)))
         .collect();
     captures.sort_by_key(|(modified, _)| Reverse(*modified));
     for (_, path) in captures.into_iter().skip(EVIDENCE_KEEP) {
         fs::remove_dir_all(path).map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+fn is_capture(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_capture_name)
+        && fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir())
+        && path.join(BANK_ROOT).join(INDEX_FILE).is_file()
+        && fs::read_to_string(path.join(CAPTURE_MARK)).is_ok_and(|text| text == CAPTURE_MARK_TEXT)
+}
+
+fn is_capture_name(name: &str) -> bool {
+    name.split_once('-')
+        .is_some_and(|(stamp, process)| is_digits(stamp) && is_digits(process))
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+#[test]
+fn a_shared_directory_keeps_its_foreign_entries_when_pruned() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let oldest = SystemTime::now() - Duration::from_secs(3600);
+    let notes = root.join("notes");
+    fs::create_dir(&notes).unwrap();
+    fs::write(notes.join("todo.txt"), "keep").unwrap();
+    fs::File::open(&notes)
+        .unwrap()
+        .set_modified(oldest - Duration::from_secs(10))
+        .unwrap();
+    let captures: Vec<PathBuf> = (0..7u64)
+        .map(|index| root.join(format!("{}-{}", 1_000_000 + index, 4_000 + index)))
+        .collect();
+    for (index, capture) in captures.iter().enumerate() {
+        fs::create_dir_all(capture.join(BANK_ROOT)).unwrap();
+        fs::write(capture.join(BANK_ROOT).join(INDEX_FILE), b"").unwrap();
+        fs::write(capture.join(CAPTURE_MARK), CAPTURE_MARK_TEXT).unwrap();
+        let when = oldest + Duration::from_secs(u64::try_from(index).unwrap() * 10);
+        fs::File::open(capture).unwrap().set_modified(when).unwrap();
+    }
+    prune(root).unwrap();
+    assert!(notes.join("todo.txt").is_file());
+    for capture in &captures[..2] {
+        assert!(!capture.exists());
+    }
+    for capture in &captures[2..] {
+        assert!(capture.exists());
+    }
 }
 
 fn copy_bank(source: &Path, kept: &Path) -> Result<(), String> {
