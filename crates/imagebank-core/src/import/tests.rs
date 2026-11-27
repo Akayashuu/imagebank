@@ -3,7 +3,7 @@ use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 
-use super::secrets::REDACTIONS_RUN;
+use super::secrets::SCRUB_CALLS;
 use super::*;
 use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
@@ -250,7 +250,7 @@ fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
     assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
 }
 
-fn redactions_of_an_import_of(images: usize) -> usize {
+fn scrub_calls_of_an_import_of(images: usize) -> usize {
     let work = tempfile::tempdir().unwrap();
     let batch = work.path().join("import").join("batch");
     let images_dir = batch.join("images");
@@ -271,18 +271,18 @@ fn redactions_of_an_import_of(images: usize) -> usize {
         dry_run: false,
     };
     let actor: Actor = "scrub".parse().unwrap();
-    REDACTIONS_RUN.with(|count| count.set(0));
+    SCRUB_CALLS.with(|count| count.set(0));
     let report = bank
         .import(&work.path().join("import"), &options, &actor)
         .unwrap();
     assert_eq!(report.added, u64::try_from(images).unwrap());
-    REDACTIONS_RUN.with(Cell::get)
+    SCRUB_CALLS.with(Cell::get)
 }
 
 #[test]
 fn a_job_is_scrubbed_once_however_many_images_it_yields() {
-    let few = redactions_of_an_import_of(3);
-    let many = redactions_of_an_import_of(30);
+    let few = scrub_calls_of_an_import_of(3);
+    let many = scrub_calls_of_an_import_of(30);
     assert!(few > 0, "the job carries a secret to scrub");
     assert_eq!(
         many, few,

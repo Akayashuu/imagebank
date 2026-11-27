@@ -31,7 +31,7 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
         if separator >= settled
             && is_separator(character)
             && scan.names_a_secret()
-            && let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8()))
+            && let Some((start, end)) = value_after(text, value_start_after(text, separator, character))
         {
             settled = end;
             spans.push((start, end));
@@ -50,6 +50,17 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     }
     clean.push_str(text.get(copied..).unwrap_or_default());
     Some(clean)
+}
+
+fn value_start_after(text: &str, separator: usize, character: char) -> usize {
+    if text
+        .get(separator..)
+        .is_some_and(|rest| rest.starts_with(REDACTED))
+    {
+        separator
+    } else {
+        separator.saturating_add(character.len_utf8())
+    }
 }
 
 pub(super) fn is_separator(character: char) -> bool {

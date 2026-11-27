@@ -13,7 +13,9 @@ const REDACTED: &str = "[redacted]";
 
 #[cfg(test)]
 thread_local! {
-    pub(crate) static REDACTIONS_RUN: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SCRUB_CALLS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SETTLE_PASSES: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SETTLE_CAP_HITS: Cell<usize> = const { Cell::new(0) };
 }
 
 const ALLOWED_KEYS: &[&str] = &[
@@ -172,13 +174,35 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
     }
 }
 
+const MAX_REDACTION_PASSES: usize = 8;
+
 pub(crate) fn scrub_text(text: &str, findings: &mut Redaction) -> String {
-    match redact(text) {
-        Some(clean) => {
-            findings.redacted = findings.redacted.saturating_add(1);
-            clean
-        }
-        None => text.to_owned(),
+    #[cfg(test)]
+    SCRUB_CALLS.with(|count| count.set(count.get().saturating_add(1)));
+    let Some(mut clean) = redact(text) else {
+        return text.to_owned();
+    };
+    findings.redacted = findings.redacted.saturating_add(1);
+    let mut passes = 1;
+    while passes < MAX_REDACTION_PASSES {
+        passes = passes.saturating_add(1);
+        let Some(next) = redact(&clean) else {
+            #[cfg(test)]
+            record_settling(passes, false);
+            return clean;
+        };
+        clean = next;
+    }
+    #[cfg(test)]
+    record_settling(passes, true);
+    clean
+}
+
+#[cfg(test)]
+fn record_settling(passes: usize, capped: bool) {
+    SETTLE_PASSES.with(|max| max.set(max.get().max(passes)));
+    if capped {
+        SETTLE_CAP_HITS.with(|hits| hits.set(hits.get().saturating_add(1)));
     }
 }
 
@@ -210,8 +234,6 @@ fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Redaction) -
 }
 
 fn redact(text: &str) -> Option<String> {
-    #[cfg(test)]
-    REDACTIONS_RUN.with(|count| count.set(count.get().saturating_add(1)));
     let mut clean = if is_opaque_value(text) {
         REDACTED.to_owned()
     } else {
@@ -248,6 +270,8 @@ fn is_base64_blob(text: &str) -> bool {
 
 #[cfg(test)]
 mod digit_look_alike_tests;
+#[cfg(test)]
+mod idempotence_tests;
 #[cfg(test)]
 mod keyed_reference_tests;
 #[cfg(test)]
