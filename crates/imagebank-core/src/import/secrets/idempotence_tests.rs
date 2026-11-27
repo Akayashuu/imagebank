@@ -131,3 +131,45 @@ fn the_fixed_point_settles_before_the_cap_on_the_corpus_and_fuzz_shapes() {
     assert_eq!(cap_hits, 0, "the pass cap was reached {cap_hits} times");
     assert!(max_passes < MAX_REDACTION_PASSES, "max passes {max_passes}");
 }
+
+const N27_PINS: &[(&str, &str)] = &[
+    (
+        "Zq9xLeakValtokentoken[redacted]\n］：[1",
+        "Zq9xLeakValtokentoken[redacted]\n］：[1",
+    ),
+    (
+        "[Zq9xLeakVal：：apikey sk-LEAKTOKEN123456789u0070[hunter2［",
+        "[Zq9xLeakVal：：apikey [redacted]",
+    ),
+    (
+        "redacted]'\":Zq9xLeakValBearerauthorization\u{301}password[redacted]\"'",
+        "redacted]'\":Zq9xLeakValBearerauthorization\u{301}password[redacted]",
+    ),
+    (
+        ":\u{301}1[redactedZq9xLeakValsecret ghp_VALUELEAK[redacted]sk-LEAKTOKEN123456789[redacted]sk-LEAKTOKEN123456789",
+        ":\u{301}1[redactedZq9xLeakValsecret [redacted]",
+    ),
+    (
+        "foxZq9xLeakVal\"u0070password\u{200b}[redacted]",
+        "foxZq9xLeakVal\"u0070password\u{200b}[redacted]",
+    ),
+    (
+        "passredacted]Zq9xLeakVal[authorization[redacted]sk-LEAKTOKEN123456789＝a[redacted]",
+        "passredacted]Zq9xLeakVal[authorization[redacted]",
+    ),
+    (
+        "\\u0070Zq9xLeakVal]secretBearer\u{301}secret[redacted]\u{301}",
+        "\\u0070Zq9xLeakVal]secretBearer\u{301}secret[redacted]",
+    ),
+    (
+        "Bearer\\u0070pass[api_keyZq9xLeakValtoken[redacted]sk-LEAKTOKEN123456789[redacted]",
+        "Bearer\\u0070pass[api_keyZq9xLeakValtoken[redacted]",
+    ),
+];
+
+#[test]
+fn the_inputs_the_fuzz_found_with_a_marker_at_the_separator_keep_their_scrub() {
+    for (text, expected) in N27_PINS {
+        assert_eq!(scrub(text), *expected, "{text:?}");
+    }
+}
