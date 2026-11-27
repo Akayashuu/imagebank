@@ -85,7 +85,7 @@ fn keep<T>(list: &mut Vec<T>, omitted: &mut u64, item: T) {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{DroppedKeys, ImportReport, MAX_LISTED};
+    use super::{DroppedKeys, ImportFailure, ImportReport, MAX_LISTED};
 
     const FLOOD: usize = MAX_LISTED + 100;
 
@@ -111,5 +111,23 @@ mod tests {
         }
         assert_eq!(report.dropped_keys.len(), MAX_LISTED);
         assert_eq!(report.dropped_keys_omitted, 100);
+    }
+
+    #[test]
+    fn a_flood_of_refusals_lists_the_first_1000_and_counts_the_rest() {
+        let mut report = ImportReport::default();
+        for index in 0..FLOOD {
+            report.refuse(ImportFailure {
+                path: PathBuf::from(format!("batch/{index}.png")),
+                reason: format!("refusal {index}"),
+            });
+        }
+        assert_eq!(report.failures.len(), MAX_LISTED);
+        assert_eq!(report.failures_omitted, 100);
+        assert!(report.has_refusals());
+        assert_eq!(
+            report.failures.last().map(|failure| failure.reason.as_str()),
+            Some("refusal 999")
+        );
     }
 }
