@@ -190,14 +190,8 @@ impl Printable for ImportReport {
                 Visible(&failure.reason)
             )?;
         }
-        if self.failures_omitted > 0 {
-            writeln!(sink, "refused\t{} more not listed", self.failures_omitted)?;
-        }
         for cleanup in &self.cleanup_failures {
             writeln!(sink, "cleanup\tleftover blobs kept for gc\t{}", Visible(cleanup))?;
-        }
-        if self.cleanup_failures_omitted > 0 {
-            writeln!(sink, "cleanup\t{} more not listed", self.cleanup_failures_omitted)?;
         }
         for dropped in &self.dropped_keys {
             writeln!(
@@ -208,12 +202,12 @@ impl Printable for ImportReport {
                 dropped.redacted
             )?;
         }
-        if self.dropped_keys_omitted > 0 {
-            writeln!(
-                sink,
-                "dropped keys\t{} more not listed",
-                self.dropped_keys_omitted
-            )?;
+        let omitted = self
+            .failures_omitted
+            .saturating_add(self.cleanup_failures_omitted)
+            .saturating_add(self.dropped_keys_omitted);
+        if omitted > 0 {
+            writeln!(sink, "omitted\t{omitted} more not listed")?;
         }
         Ok(())
     }
@@ -297,7 +291,7 @@ mod tests {
         output.show(&report).unwrap();
         assert_eq!(
             String::from_utf8(output.sink).unwrap(),
-            "0 collections, added 0 images (0 linked to their job), skipped 0\nrefused\t3 more not listed\ncleanup\t2 more not listed\ndropped keys\t1 more not listed\n"
+            "0 collections, added 0 images (0 linked to their job), skipped 0\nomitted\t6 more not listed\n"
         );
     }
 

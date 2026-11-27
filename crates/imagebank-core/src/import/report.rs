@@ -17,17 +17,17 @@ pub struct ImportReport {
     pub linked: u64,
     /// Images already in their collection under the same name.
     pub skipped: u64,
-    /// Files that look like images but are not, up to 1000 listed.
+    /// Files that look like images but are not, sharing one budget of 1000 listed lines with the other lists.
     pub failures: Vec<ImportFailure>,
-    /// Refusals past the 1000 listed in `failures`, counted and not listed.
+    /// Refusals past the shared 1000 listed lines, counted and not listed.
     pub failures_omitted: u64,
-    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure), up to 1000 listed.
+    /// Cleanup that failed after rows were stored: the leftover blobs wait for `gc` (not a failure), sharing the 1000-line budget.
     pub cleanup_failures: Vec<String>,
-    /// Cleanup messages past the 1000 listed in `cleanup_failures`, counted and not listed.
+    /// Cleanup messages past the shared 1000 listed lines, counted and not listed.
     pub cleanup_failures_omitted: u64,
-    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure), up to 1000 listed.
+    /// Keys dropped outside the allowlist or redacted as secrets, counted for each manifest and image (not a failure), sharing the 1000-line budget.
     pub dropped_keys: Vec<DroppedKeys>,
-    /// Dropped-key records past the 1000 listed in `dropped_keys`, counted and not listed.
+    /// Dropped-key records past the shared 1000 listed lines, counted and not listed.
     pub dropped_keys_omitted: u64,
 }
 
@@ -57,27 +57,38 @@ impl ImportReport {
     }
 
     pub(super) fn refuse(&mut self, failure: ImportFailure) {
-        keep(&mut self.failures, &mut self.failures_omitted, failure);
+        if self.has_room() {
+            self.failures.push(failure);
+        } else {
+            self.failures_omitted = self.failures_omitted.saturating_add(1);
+        }
     }
 
     pub(super) fn leave_for_gc(&mut self, cleanup: String) {
-        keep(
-            &mut self.cleanup_failures,
-            &mut self.cleanup_failures_omitted,
-            cleanup,
-        );
+        if self.has_room() {
+            self.cleanup_failures.push(cleanup);
+        } else {
+            self.cleanup_failures_omitted = self.cleanup_failures_omitted.saturating_add(1);
+        }
     }
 
     pub(super) fn drop_keys(&mut self, dropped: DroppedKeys) {
-        keep(&mut self.dropped_keys, &mut self.dropped_keys_omitted, dropped);
+        if self.has_room() {
+            self.dropped_keys.push(dropped);
+        } else {
+            self.dropped_keys_omitted = self.dropped_keys_omitted.saturating_add(1);
+        }
     }
-}
 
-fn keep<T>(list: &mut Vec<T>, omitted: &mut u64, item: T) {
-    if list.len() < MAX_LISTED {
-        list.push(item);
-    } else {
-        *omitted = omitted.saturating_add(1);
+    fn has_room(&self) -> bool {
+        self.listed_lines() < MAX_LISTED
+    }
+
+    fn listed_lines(&self) -> usize {
+        self.failures
+            .len()
+            .saturating_add(self.cleanup_failures.len())
+            .saturating_add(self.dropped_keys.len())
     }
 }
 
@@ -129,5 +140,32 @@ mod tests {
             report.failures.last().map(|failure| failure.reason.as_str()),
             Some("refusal 999")
         );
+    }
+
+    #[test]
+    fn every_kind_of_line_shares_one_budget_of_1000_named_lines() {
+        let mut report = ImportReport::default();
+        for index in 0..400 {
+            report.refuse(ImportFailure {
+                path: PathBuf::from(format!("batch/{index}.png")),
+                reason: format!("refusal {index}"),
+            });
+        }
+        for index in 0..400 {
+            report.leave_for_gc(format!("blob {index}: left for garbage collection"));
+        }
+        for index in 0..400 {
+            report.drop_keys(DroppedKeys {
+                path: PathBuf::from(format!("batch/{index}.json")),
+                dropped: 1,
+                redacted: 0,
+            });
+        }
+        assert_eq!(report.failures.len(), 400);
+        assert_eq!(report.cleanup_failures.len(), 400);
+        assert_eq!(report.dropped_keys.len(), 200);
+        assert_eq!(report.failures_omitted, 0);
+        assert_eq!(report.cleanup_failures_omitted, 0);
+        assert_eq!(report.dropped_keys_omitted, 200);
     }
 }

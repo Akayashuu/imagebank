@@ -383,12 +383,13 @@ answers, so a secret-named key cannot leak through the output. The CLI prints on
 `dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
 separated.
 
-Each of the three lists (`failures`, `cleanup_failures`, `dropped_keys`) holds
-at most 1000 entries. Past that, the extra entries are not listed but counted
-exactly in `failures_omitted`, `cleanup_failures_omitted` and
-`dropped_keys_omitted`, so a large import with a flood of refused files
-returns a bounded answer. The CLI adds a `refused`, `cleanup` or
-`dropped keys` line reading `N more not listed` after a list that was cut.
+The three lists (`failures`, `cleanup_failures`, `dropped_keys`) share one
+budget of 1000 named lines in total, whatever the kind. Past that, the extra
+entries are not listed but counted exactly in `failures_omitted`,
+`cleanup_failures_omitted` and `dropped_keys_omitted`, so a large import
+returns a bounded answer. The CLI prints the named lines, then one
+`omitted` line reading `N more not listed`, where N is the sum of the three
+counts.
 
 Paths in the report are relative to the imported folder. The client message
 never shows a machine's absolute path: a file error names the file, and the
