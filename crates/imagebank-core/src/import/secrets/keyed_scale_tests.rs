@@ -44,6 +44,14 @@ fn hostile_shapes_scale_linearly_and_stay_in_budget() {
             "long key then separators",
             format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
         ),
+        (
+            "keys inside one value",
+            format!("pass:{}", hostile("token:x ", MIB)),
+        ),
+        (
+            "quoted keys inside one value",
+            format!("pass:{}", hostile("token:'x\\' secret:\"y ", MIB)),
+        ),
     ]
     .into_iter()
     .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))));
@@ -68,6 +76,14 @@ fn sixteen_mib_of_each_shape_finishes_within_budget() {
         (
             "long key then separators",
             format!("{}{}", "x".repeat(8 * KIB), "_".repeat(16 * MIB)),
+        ),
+        (
+            "keys inside one value",
+            format!("pass:{}", hostile("token:x ", 16 * MIB)),
+        ),
+        (
+            "quoted keys inside one value",
+            format!("pass:{}", hostile("token:'x\\' secret:\"y ", 16 * MIB)),
         ),
     ]
     .into_iter()

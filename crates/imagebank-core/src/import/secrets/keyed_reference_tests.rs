@@ -1,10 +1,10 @@
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    PASS_WORDS, SECRET_WORDS, hex_character, is_ignorable, is_key_character, is_name_separator, is_separator,
-    value_after,
+    LineBreaks, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable, is_key_character,
+    is_name_separator, is_separator, keyed_spans, value_after,
 };
-use super::keyed_fold::{KeyScan, decimal_value};
+use super::keyed_fold::decimal_value;
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -15,18 +15,14 @@ const TOKENS: &[&str] = &[
 ];
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut settled = 0;
+    let mut spans = Vec::new();
     for (separator, character) in text.char_indices() {
-        if separator < settled
-            || !is_separator(character)
-            || !reference_names_a_secret(reference_key_before(text, separator))
-        {
+        if !is_separator(character) || !reference_names_a_secret(reference_key_before(text, separator)) {
             continue;
         }
-        if let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8())) {
-            settled = end;
-            spans.push((start, end));
+        let value_start = separator.saturating_add(character.len_utf8());
+        if let Some(span) = value_after(text, value_start, &mut LineBreaks::default()) {
+            cover(&mut spans, span);
         }
     }
     spans
@@ -105,24 +101,6 @@ fn reference_decode(name: &str) -> String {
     decoded
 }
 
-fn scanned_spans(text: &str) -> Vec<(usize, usize)> {
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut settled = 0;
-    let mut scan = KeyScan::default();
-    for (separator, character) in text.char_indices() {
-        if separator >= settled
-            && is_separator(character)
-            && scan.names_a_secret()
-            && let Some((start, end)) = value_after(text, separator.saturating_add(character.len_utf8()))
-        {
-            settled = end;
-            spans.push((start, end));
-        }
-        scan.advance(character);
-    }
-    spans
-}
-
 fn covers(outer: &[(usize, usize)], inner: &[(usize, usize)]) -> bool {
     inner.iter().all(|(start, end)| {
         outer
@@ -156,7 +134,7 @@ fn the_scanner_redacts_every_span_the_reference_redacts_on_random_short_texts() 
     for _ in 0..200_000 {
         let text = random_text(&mut state);
         let reference = reference_spans(&text);
-        assert!(covers(&scanned_spans(&text), &reference), "text: {text:?}");
+        assert!(covers(&keyed_spans(&text), &reference), "text: {text:?}");
     }
 }
 

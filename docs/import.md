@@ -280,7 +280,11 @@ is redacted and the key is recorded as holding a credential:
   replaced, whatever its words, so `password: correct horse battery staple`
   loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
   `"ab\"c"`, or a value holding a newline) is replaced through its closing
-  unescaped quote; without one, the rest of the text is replaced;
+  unescaped quote and the rest of that line; without one, the rest of the
+  text is replaced. A secret
+  word inside a replaced value is still read, and when its own value reaches
+  further, the replacement grows to cover it, so in `pass: abc token:` with
+  the token on the next line, both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is

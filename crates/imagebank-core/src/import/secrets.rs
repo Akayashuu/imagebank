@@ -277,6 +277,8 @@ mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
 #[cfg(test)]
+mod nested_key_tests;
+#[cfg(test)]
 mod over_redaction_tests;
 #[cfg(test)]
 mod separator_tests;

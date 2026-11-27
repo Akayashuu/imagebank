@@ -24,32 +24,62 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
-    let mut spans: Vec<(usize, usize)> = Vec::new();
-    let mut settled = 0;
+    redact_spans(text, &keyed_spans(text))
+}
+
+pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut breaks = LineBreaks::default();
     let mut scan = KeyScan::default();
     for (separator, character) in text.char_indices() {
-        if separator >= settled
-            && is_separator(character)
+        if is_separator(character)
             && scan.names_a_secret()
-            && let Some((start, end)) = value_after(text, value_start_after(text, separator, character))
+            && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
         {
-            settled = end;
-            spans.push((start, end));
+            cover(&mut spans, span);
         }
         scan.advance(character);
     }
+    spans
+}
+
+pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize)) {
+    match spans.last_mut() {
+        Some(last) if start < last.1 => last.1 = last.1.max(end),
+        _ => spans.push((start, end)),
+    }
+}
+
+fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
     if spans.is_empty() {
         return None;
     }
     let mut clean = String::with_capacity(text.len());
     let mut copied = 0;
-    for (start, end) in spans {
+    for &(start, end) in spans {
         clean.push_str(text.get(copied..start).unwrap_or_default());
         clean.push_str(REDACTED);
         copied = end;
     }
     clean.push_str(text.get(copied..).unwrap_or_default());
     Some(clean)
+}
+
+#[derive(Default)]
+pub(super) struct LineBreaks {
+    searched_from: usize,
+    next: usize,
+}
+
+impl LineBreaks {
+    fn next_at_or_after(&mut self, text: &str, position: usize) -> usize {
+        if !(self.searched_from..=self.next).contains(&position) {
+            let rest = text.get(position..).unwrap_or_default();
+            self.searched_from = position;
+            self.next = position.saturating_add(rest.find(['\n', '\r']).unwrap_or(rest.len()));
+        }
+        self.next
+    }
 }
 
 fn value_start_after(text: &str, separator: usize, character: char) -> usize {
@@ -115,26 +145,25 @@ pub(super) fn hex_character(hex: &str) -> Option<char> {
     u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
 }
 
-pub(super) fn value_after(text: &str, start: usize) -> Option<(usize, usize)> {
+pub(super) fn value_after(text: &str, start: usize, breaks: &mut LineBreaks) -> Option<(usize, usize)> {
     let rest = text.get(start..)?;
     let value = rest.trim_start_matches(char::is_whitespace);
     let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
     let first = value.chars().next()?;
-    if matches!(first, '"' | '\'') {
-        return Some(quoted_value(value, value_start, first));
-    }
-    let line_length = value.find(['\n', '\r']).unwrap_or(value.len());
-    Some((value_start, value_start.saturating_add(line_length)))
+    let value_end = if matches!(first, '"' | '\'') {
+        quoted_value_end(value, value_start, first)
+    } else {
+        value_start
+    };
+    Some((value_start, breaks.next_at_or_after(text, value_end)))
 }
 
-fn quoted_value(value: &str, value_start: usize, quote: char) -> (usize, usize) {
+fn quoted_value_end(value: &str, value_start: usize, quote: char) -> usize {
     let quote_length = quote.len_utf8();
     let inside = value.get(quote_length..).unwrap_or_default();
-    let end = closing_quote_end(inside, quote);
-    (
-        value_start,
-        value_start.saturating_add(quote_length).saturating_add(end),
-    )
+    value_start
+        .saturating_add(quote_length)
+        .saturating_add(closing_quote_end(inside, quote))
 }
 
 fn closing_quote_end(inside: &str, quote: char) -> usize {
