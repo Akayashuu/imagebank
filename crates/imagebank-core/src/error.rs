@@ -294,6 +294,12 @@ pub enum InvalidInput {
         /// The most a note may hold.
         max: usize,
     },
+    /// A folder to import that holds more entries than the scan admits.
+    #[error("more than {limit} entries under the folder, the import is refused")]
+    ScanTooLarge {
+        /// The admitted number of entries.
+        limit: usize,
+    },
     /// A directory to import that holds no image.
     #[error("{} holds no image to import", path.display())]
     NothingToImport {

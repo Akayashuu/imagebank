@@ -1,4 +1,5 @@
 use std::ffi::OsStr;
+use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 use crate::error::BankError;
@@ -27,6 +28,24 @@ impl<'a> Tree<'a> {
 
     pub(super) fn kind(&self, relative: &Path) -> Result<Option<Kind>, BankError> {
         self.root.kind(&self.folder.join(relative))
+    }
+
+    pub(super) fn open_folder(&self) -> Result<OwnedFd, BankError> {
+        self.root.folder_at(&self.folder)
+    }
+
+    pub(super) fn list(&self, folder: &OwnedFd, relative: &Path) -> Result<Vec<Entry>, BankError> {
+        self.root.list_folder(folder, &self.folder.join(relative))
+    }
+
+    pub(super) fn open_child(
+        &self,
+        folder: &OwnedFd,
+        name: &OsStr,
+        relative: &Path,
+    ) -> Result<OwnedFd, BankError> {
+        self.root
+            .open_child_folder(folder, name, &self.folder.join(relative))
     }
 
     pub(super) fn read(&self, relative: &Path, limit: u64) -> Result<Vec<u8>, BankError> {

@@ -1,5 +1,8 @@
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::os::unix::fs::symlink;
+
+use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
 
 use crate::error::Refusal;
 
@@ -189,4 +192,41 @@ fn a_folder_swapped_for_a_link_after_admission_is_refused_and_nothing_behind_it_
         "{outcome:?}"
     );
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+}
+
+#[test]
+fn a_ten_thousand_level_tree_is_refused_past_the_depth_cap_and_the_scan_survives() {
+    let directory = tempfile::tempdir().unwrap();
+    let admitted = directory.path().join("admitted");
+    fs::create_dir(&admitted).unwrap();
+    let folder_flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC;
+    let mut folder = open(&admitted, folder_flags, Mode::empty()).unwrap();
+    for _ in 0..10_000 {
+        mkdirat(&folder, "d", Mode::from_raw_mode(0o700)).unwrap();
+        folder = openat(&folder, "d", folder_flags, Mode::empty()).unwrap();
+    }
+    let frame = openat(
+        &folder,
+        "frame.png",
+        OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o600),
+    )
+    .unwrap();
+    File::from(frame).write_all(&png(1, 1, 1)).unwrap();
+    drop(folder);
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let actor: Actor = "owner".parse().unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "generator".parse().unwrap(),
+        dry_run: false,
+    };
+    let report = bank.import(&admitted, &options, &actor).unwrap();
+    assert_eq!(report.added, 0);
+    assert!(
+        report
+            .failures
+            .iter()
+            .any(|failure| failure.reason.contains("levels deep"))
+    );
 }

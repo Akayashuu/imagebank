@@ -1,16 +1,20 @@
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
+use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
+use std::vec;
 
 use super::tree::Tree;
 use super::{ImportFailure, LINK_NOT_FOLLOWED, MANIFEST_FILE};
 use crate::Report;
-use crate::error::BankError;
+use crate::error::{BankError, InvalidInput};
 use crate::file::{Entry, Kind};
 use crate::image::ImageFormat;
 use crate::name::{EntryName, InvalidName, NameKind, Slug};
 
 const NOT_UTF8: &str = "the file name is not valid UTF-8";
+const MAX_DEPTH: usize = 64;
+const MAX_SCANNED_ENTRIES: usize = 200_000;
 
 pub(super) struct Batch {
     pub(super) directory: PathBuf,
@@ -32,11 +36,18 @@ pub(super) struct Discovery {
 struct Scan {
     links: Vec<PathBuf>,
     images: Vec<PathBuf>,
+    failures: Vec<ImportFailure>,
+}
+
+struct Level {
+    folder: OwnedFd,
+    relative: PathBuf,
+    entries: vec::IntoIter<Entry>,
 }
 
 pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     let mut scan = Scan::default();
-    walk(tree, Path::new(""), &mut scan)?;
+    walk(tree, &mut scan)?;
     let mut found = Discovery {
         batches: Vec::new(),
         failures: scan
@@ -46,6 +57,7 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
                 path,
                 reason: LINK_NOT_FOLLOWED.to_owned(),
             })
+            .chain(scan.failures)
             .collect(),
         images: scan.images,
     };
@@ -81,20 +93,57 @@ pub(super) fn discover(tree: &Tree<'_>) -> Result<Discovery, BankError> {
     Ok(found)
 }
 
-fn walk(tree: &Tree<'_>, relative: &Path, scan: &mut Scan) -> Result<(), BankError> {
-    for entry in tree.entries(relative)? {
-        let path = relative.join(&entry.name);
+fn walk(tree: &Tree<'_>, scan: &mut Scan) -> Result<(), BankError> {
+    let mut stack = vec![open_level(tree, tree.open_folder()?, PathBuf::new())?];
+    let mut seen: usize = 0;
+    loop {
+        let depth = stack.len();
+        let Some(top) = stack.last_mut() else {
+            return Ok(());
+        };
+        let Some(entry) = top.entries.next() else {
+            stack.pop();
+            continue;
+        };
+        seen = seen.saturating_add(1);
+        if seen > MAX_SCANNED_ENTRIES {
+            return Err(InvalidInput::ScanTooLarge {
+                limit: MAX_SCANNED_ENTRIES,
+            }
+            .into());
+        }
+        let path = top.relative.join(&entry.name);
         match entry.kind {
             Kind::Link => scan.links.push(path),
-            Kind::Folder => match walk(tree, &path, scan) {
-                Ok(()) | Err(BankError::Io { .. }) => {}
-                Err(error) => return Err(error),
-            },
+            Kind::Folder if depth > MAX_DEPTH => scan.failures.push(ImportFailure {
+                path,
+                reason: format!("folders nested more than {MAX_DEPTH} levels deep are not scanned"),
+            }),
+            Kind::Folder => {
+                let child = tree
+                    .open_child(&top.folder, &entry.name, &path)
+                    .and_then(|folder| open_level(tree, folder, path.clone()));
+                match child {
+                    Ok(level) => stack.push(level),
+                    Err(error) => scan.failures.push(ImportFailure {
+                        path,
+                        reason: Report(&error).to_string(),
+                    }),
+                }
+            }
             Kind::File if is_image(&entry) => scan.images.push(path),
             Kind::File | Kind::Other => {}
         }
     }
-    Ok(())
+}
+
+fn open_level(tree: &Tree<'_>, folder: OwnedFd, relative: PathBuf) -> Result<Level, BankError> {
+    let entries = tree.list(&folder, &relative)?;
+    Ok(Level {
+        folder,
+        relative,
+        entries: entries.into_iter(),
+    })
 }
 
 fn is_image(entry: &Entry) -> bool {

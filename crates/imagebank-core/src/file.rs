@@ -79,9 +79,18 @@ impl HeldRoot {
     }
 
     pub(crate) fn entries(&self, relative: &Path) -> Result<Vec<Entry>, BankError> {
+        let folder = self.folder_at(relative)?;
+        self.list_folder(&folder, relative)
+    }
+
+    pub(crate) fn folder_at(&self, relative: &Path) -> Result<OwnedFd, BankError> {
         let path = self.path.join(relative);
-        let folder = self.open_folder(relative, &path)?;
-        let mut listing = Dir::read_from(&folder).map_err(|errno| errno_error(&path, errno))?;
+        self.open_folder(relative, &path)
+    }
+
+    pub(crate) fn list_folder(&self, folder: &OwnedFd, relative: &Path) -> Result<Vec<Entry>, BankError> {
+        let path = self.path.join(relative);
+        let mut listing = Dir::read_from(folder).map_err(|errno| errno_error(&path, errno))?;
         let mut entries = Vec::new();
         for item in &mut listing {
             let item = item.map_err(|errno| errno_error(&path, errno))?;
@@ -89,7 +98,7 @@ impl HeldRoot {
             if matches!(name.to_bytes(), b"." | b"..") {
                 continue;
             }
-            let kind = match statat(&folder, name, AtFlags::SYMLINK_NOFOLLOW) {
+            let kind = match statat(folder, name, AtFlags::SYMLINK_NOFOLLOW) {
                 Ok(stat) => kind_of(stat.st_mode),
                 Err(Errno::NOENT) => continue,
                 Err(errno) => return Err(errno_error(&path, errno)),
@@ -101,6 +110,17 @@ impl HeldRoot {
         }
         entries.sort_by(|left, right| left.name.cmp(&right.name));
         Ok(entries)
+    }
+
+    pub(crate) fn open_child_folder(
+        &self,
+        folder: &OwnedFd,
+        name: &OsStr,
+        relative: &Path,
+    ) -> Result<OwnedFd, BankError> {
+        let path = self.path.join(relative);
+        refuse_link(folder, name, &path)?;
+        openat(folder, name, FOLDER_FLAGS, Mode::empty()).map_err(|errno| errno_error(&path, errno))
     }
 
     pub(crate) fn kind(&self, relative: &Path) -> Result<Option<Kind>, BankError> {
