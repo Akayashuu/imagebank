@@ -43,6 +43,8 @@ impl Exit {
             BankError::Busy(_) | BankError::Held { .. } => Self::Unavailable,
             BankError::Conflict { .. } | BankError::Confusable { .. } => Self::CannotCreate,
             BankError::Io { .. }
+            | BankError::Refused { .. }
+            | BankError::Integrity { .. }
             | BankError::Database { .. }
             | BankError::Migration { .. }
             | BankError::Corrupt { .. } => Self::IoError,

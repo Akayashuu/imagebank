@@ -43,11 +43,12 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn collection_entries(
-        &self,
+    pub(crate) fn for_each_collection_entry(
+        connection: &Connection,
         project: &Slug,
         collection: &Slug,
-    ) -> Result<Vec<Entry>, BankError> {
+        mut visit: impl FnMut(Entry) -> Result<(), BankError>,
+    ) -> Result<(), BankError> {
         let filter = Filter::from_query(
             &SearchQuery {
                 project: Some(project.clone()),
@@ -57,9 +58,12 @@ impl Catalog {
             ENTRY_JOINS,
             None,
         );
-        self.read(IndexAction::Read, |connection| {
-            read_entries(connection, &filter.ordered_entries_sql(), &filter.values)
-        })
+        let mut statement = connection.prepare(&filter.ordered_entries_sql())?;
+        let rows = statement.query_map(params_from_iter(&filter.values), RawEntry::from_row)?;
+        for raw in rows {
+            visit(raw.map_err(BankError::from).and_then(RawEntry::into_entry)?)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn require_project(&self, project: &Slug) -> Result<(), BankError> {
@@ -121,36 +125,43 @@ impl Catalog {
 
     pub(crate) fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
         self.read(IndexAction::Read, |connection| {
-            project_id(connection, project)?
-                .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
-            let mut statement = connection.prepare(
-                "SELECT c.name, c.purpose, c.metadata, c.created_at, \
+            Self::collections_in(connection, project)
+        })
+    }
+
+    pub(crate) fn collections_in(
+        connection: &Connection,
+        project: &Slug,
+    ) -> Result<Vec<CollectionSummary>, BankError> {
+        project_id(connection, project)?
+            .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
+        let mut statement = connection.prepare(
+            "SELECT c.name, c.purpose, c.metadata, c.created_at, \
                  (SELECT count(*) FROM entry e WHERE e.collection_id = c.id) \
                  FROM collection c JOIN project p ON p.id = c.project_id \
                  WHERE p.name = ? ORDER BY c.name DESC",
-            )?;
-            let rows = statement.query_map([project.as_str()], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            })?;
-            rows.map(|row| {
-                let (name, purpose, metadata, created_at, entries) = row?;
-                Ok(CollectionSummary {
-                    project: project.clone(),
-                    name: name.parse()?,
-                    purpose,
-                    metadata: parse_object(&metadata)?,
-                    created_at: from_millis(created_at)?,
-                    entries: count(entries)?,
-                })
+        )?;
+        let rows = statement.query_map([project.as_str()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)?,
+                row.get::<_, i64>(4)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (name, purpose, metadata, created_at, entries) = row?;
+            Ok(CollectionSummary {
+                project: project.clone(),
+                name: name.parse()?,
+                purpose,
+                metadata: parse_object(&metadata)?,
+                created_at: from_millis(created_at)?,
+                entries: count(entries)?,
             })
-            .collect()
         })
+        .collect()
     }
 
     pub(crate) fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {
@@ -199,13 +210,20 @@ impl Catalog {
         })
     }
 
-    pub(crate) fn image_hashes(&self) -> Result<HashSet<String>, BankError> {
+    pub(crate) fn stored_among(&self, hashes: &[&ImageHash]) -> Result<HashSet<String>, BankError> {
+        if hashes.is_empty() {
+            return Ok(HashSet::new());
+        }
+        let placeholders = vec!["?"; hashes.len()].join(", ");
+        let sql = format!("SELECT hash FROM image WHERE hash IN ({placeholders})");
         self.read(IndexAction::Read, |connection| {
-            let mut statement = connection.prepare("SELECT hash FROM image")?;
-            let hashes = statement
-                .query_map([], |row| row.get(0))?
+            let mut statement = connection.prepare(&sql)?;
+            let stored = statement
+                .query_map(params_from_iter(hashes.iter().map(|hash| hash.as_str())), |row| {
+                    row.get(0)
+                })?
                 .collect::<Result<_, _>>()?;
-            Ok(hashes)
+            Ok(stored)
         })
     }
 
@@ -399,10 +417,12 @@ mod tests {
     use super::{Catalog, Filter};
     use crate::error::IndexAction;
     use crate::listing::SearchQuery;
+    use crate::root::PinnedDir;
 
     fn listing_plan(query: &SearchQuery) -> String {
         let directory = TempDir::new().expect("temp dir");
-        let catalog = Catalog::open(&directory.path().join("imagebank.db")).expect("catalog");
+        let root = PinnedDir::open_root(directory.path()).expect("root");
+        let catalog = Catalog::open(&root, "imagebank.db").expect("catalog");
         catalog
             .read(IndexAction::Read, |connection| {
                 let choice = plan_for(connection, query)?;

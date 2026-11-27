@@ -90,7 +90,7 @@ fn collection_metadata(bank: &Bank) -> String {
 #[cfg(test)]
 fn failure_paths(report: &ImportReport) -> Vec<PathBuf> {
     report
-        .failures
+        .failures()
         .iter()
         .map(|failure| failure.path.clone())
         .collect()
@@ -466,9 +466,9 @@ fn a_manifest_symlinked_to_dev_zero_is_refused() {
     assert_eq!(report.added, 0);
     assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
     assert!(
-        report.failures[0].reason.contains("a link is not followed"),
+        report.failures()[0].reason.contains("not imported"),
         "{:?}",
-        report.failures
+        report.failures()
     );
 }
 
@@ -484,8 +484,8 @@ fn a_manifest_fifo_is_refused_and_its_batch_is_skipped() {
     assert_eq!(report.added, 0);
     assert_eq!(failure_paths(&report), [PathBuf::from("batch/manifest.json")]);
     assert!(
-        report.failures[0].reason.contains("not a regular file"),
+        report.failures()[0].reason.contains("not a regular file"),
         "{:?}",
-        report.failures
+        report.failures()
     );
 }

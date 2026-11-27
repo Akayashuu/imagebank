@@ -17,6 +17,7 @@
 //! # }
 //! ```
 
+mod added;
 mod annotation;
 mod bank;
 mod blob;
@@ -30,19 +31,23 @@ mod file;
 mod image;
 mod import;
 mod listing;
+mod lock;
 mod name;
 mod private_file;
+mod refusal;
 mod report;
+mod root;
 mod text;
 
 pub use annotation::{
     Annotation, AnnotationChange, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Rating, Status,
 };
-pub use bank::{Added, Bank, SHARED_LOCK_WAIT};
+pub use bank::{Added, Bank, EXCLUSIVE_LOCK_WAIT, SHARED_LOCK_WAIT, SWEEP_DRAIN_DEADLINE};
 pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin, source_label};
-pub use error::{BankError, FileAction, InvalidInput, Missing};
+pub use error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 pub use export::ExportReport;
+pub use file::HeldRoot;
 pub use image::{
     ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     StructureFault, UnsupportedImage,

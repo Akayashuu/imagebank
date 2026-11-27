@@ -1,6 +1,9 @@
 mod status;
 
+use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE;
 use rusqlite::{Connection, params};
@@ -11,10 +14,11 @@ use super::write::{CLASHING_SKELETON, TAKEN_NAME};
 use crate::annotation::AnnotationChange;
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
-use crate::error::{BankError, IndexAction};
+use crate::error::{BankError, IndexAction, Refusal};
 use crate::image::ImageInfo;
 use crate::listing::SearchQuery;
 use crate::name::{Actor, Slug};
+use crate::root::PinnedDir;
 
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 
@@ -34,9 +38,14 @@ fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
     bytes
 }
 
+fn open_in(directory: &Path, name: &str) -> Catalog {
+    let root = PinnedDir::open_root(directory).unwrap();
+    Catalog::open(&root, name).unwrap()
+}
+
 fn catalog() -> (TempDir, Catalog) {
     let directory = tempfile::tempdir().unwrap();
-    let catalog = Catalog::open(&directory.path().join("catalog.sqlite")).unwrap();
+    let catalog = open_in(directory.path(), "catalog.sqlite");
     (directory, catalog)
 }
 
@@ -103,7 +112,7 @@ fn a_bank_with_a_clash_opens_keeps_it_and_refuses_a_new_one() {
     insert_legacy_entry(&connection, 2, "сор");
     drop(connection);
 
-    let catalog = Catalog::open(&path).unwrap();
+    let catalog = open_in(directory.path(), "catalog.sqlite");
     assert_eq!(names_in(&catalog, "cats"), 2);
     let refusal = add(&catalog, "cats", "Cop").unwrap_err();
     assert!(
@@ -131,7 +140,7 @@ fn a_migrated_bank_keeps_the_rows_hanging_off_its_entries() {
         .unwrap();
     drop(connection);
 
-    let catalog = Catalog::open(&path).unwrap();
+    let catalog = open_in(directory.path(), "catalog.sqlite");
     assert_eq!(names_in(&catalog, "cats"), 1);
     let reader = Connection::open(&path).unwrap();
     let tags: i64 = reader
@@ -151,7 +160,7 @@ fn a_migrated_bank_keeps_the_rows_hanging_off_its_entries() {
 fn an_entry_without_a_name_skeleton_is_refused_by_the_database() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("catalog.sqlite");
-    drop(Catalog::open(&path).unwrap());
+    drop(open_in(directory.path(), "catalog.sqlite"));
     let connection = Connection::open(&path).unwrap();
     connection
         .execute("INSERT INTO project (name, created_at) VALUES ('pets', 0)", [])
@@ -241,7 +250,7 @@ fn a_final_sigma_has_one_key_on_every_path() {
 fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("catalog.sqlite");
-    let first = Catalog::open(&path).unwrap();
+    let first = open_in(directory.path(), "catalog.sqlite");
     add(&first, "cats", "ΟΔΟΣ").unwrap();
     drop(first);
     let connection = Connection::open(&path).unwrap();
@@ -259,7 +268,7 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
         .unwrap();
     connection.pragma_update(None, "user_version", 3).unwrap();
     drop(connection);
-    let reopened = Catalog::open(&path).unwrap();
+    let reopened = open_in(directory.path(), "catalog.sqlite");
     assert!(matches!(
         add(&reopened, "cats", "οδος"),
         Err(BankError::Confusable { .. })
@@ -385,4 +394,73 @@ fn plan_of(connection: &Connection, sql: &str) -> String {
         .map(Result::unwrap)
         .collect();
     details.join("\n")
+}
+
+#[test]
+fn a_database_swapped_for_a_link_after_the_check_is_refused_and_nothing_is_written_behind_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.sqlite");
+    let outside = directory.path().join("outside.sqlite");
+    fs::write(&outside, b"victim").unwrap();
+    let past = SystemTime::now().checked_sub(Duration::from_secs(7200)).unwrap();
+    fs::File::open(&outside).unwrap().set_modified(past).unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
+    let catalog = open_in(directory.path(), "catalog.sqlite");
+    let outcome = catalog.connect_between(|| {
+        fs::remove_file(&path).unwrap();
+        symlink(&outside, &path).unwrap();
+    });
+    assert!(
+        matches!(
+            outcome.as_ref().err(),
+            Some(BankError::Refused {
+                refusal: Refusal::Link,
+                ..
+            })
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
+    assert_eq!(fs::read_link(&path).unwrap(), outside);
+}
+
+#[test]
+fn a_wal_hard_linked_to_a_file_outside_the_bank_is_refused_and_that_file_is_not_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside.bin");
+    fs::write(&outside, b"victim").unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
+    fs::hard_link(&outside, directory.path().join("catalog.sqlite-wal")).unwrap();
+    let root = PinnedDir::open_root(directory.path()).unwrap();
+    let outcome = Catalog::open(&root, "catalog.sqlite");
+    assert!(matches!(
+        outcome,
+        Err(BankError::Refused {
+            refusal: Refusal::Linked,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
+}
+
+#[test]
+fn a_wal_planted_as_a_link_to_a_file_outside_the_bank_is_refused_and_that_file_is_not_written() {
+    let directory = tempfile::tempdir().unwrap();
+    let outside = directory.path().join("outside.bin");
+    fs::write(&outside, b"victim").unwrap();
+    let modified = fs::metadata(&outside).unwrap().modified().unwrap();
+    symlink(&outside, directory.path().join("catalog.sqlite-wal")).unwrap();
+    let root = PinnedDir::open_root(directory.path()).unwrap();
+    let outcome = Catalog::open(&root, "catalog.sqlite");
+    assert!(matches!(
+        outcome,
+        Err(BankError::Refused {
+            refusal: Refusal::Link,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&outside).unwrap(), b"victim");
+    assert_eq!(fs::metadata(&outside).unwrap().modified().unwrap(), modified);
 }

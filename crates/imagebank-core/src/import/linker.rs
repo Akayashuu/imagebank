@@ -12,9 +12,9 @@ use serde_json::{Map, Value};
 use thiserror::Error;
 
 use super::secrets::{self, Redaction};
+use super::tree::Tree;
 use crate::entry::Generation;
 use crate::error::BankError;
-use crate::file::read_regular_file;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
@@ -50,8 +50,8 @@ impl ManifestError {
 }
 
 impl Manifest {
-    pub(super) fn load(path: &Path) -> Result<Option<Self>, ManifestError> {
-        let bytes = match read_regular_file(path, MAX_MANIFEST_BYTES) {
+    pub(super) fn load(tree: &Tree<'_>, path: &Path) -> Result<Option<Self>, ManifestError> {
+        let bytes = match tree.read(path, MAX_MANIFEST_BYTES) {
             Ok(bytes) => bytes,
             Err(BankError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(None);
@@ -210,6 +210,9 @@ fn scrubbed(text: Option<String>, findings: &mut Redaction) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::os::unix::fs::symlink;
+
     use super::*;
 
     fn manifest(text: &str) -> Manifest {
@@ -218,6 +221,20 @@ mod tests {
 
     fn pixellab() -> Slug {
         "pixellab".parse().unwrap()
+    }
+
+    #[test]
+    fn a_manifest_reached_through_a_linked_folder_is_refused() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("root");
+        let outside = directory.path().join("outside");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("manifest.json"), "{}").unwrap();
+        symlink(&outside, root.join("batch")).unwrap();
+        let held = crate::HeldRoot::open(&root).unwrap();
+        let outcome = Manifest::load(&Tree::new(&held, Path::new("")), Path::new("batch/manifest.json"));
+        assert!(matches!(outcome, Err(ManifestError::File(_))));
     }
 
     #[test]

@@ -10,6 +10,7 @@ use crate::entry::EntryId;
 use crate::error_path::ErrorPath;
 use crate::image::{ImageHash, InvalidHash, UnsupportedImage};
 use crate::name::{EntryName, InvalidName, Slug};
+pub use crate::refusal::Refusal;
 
 /// Everything a bank operation can fail with.
 #[derive(Debug, Error)]
@@ -69,6 +70,20 @@ pub enum BankError {
         path: ErrorPath,
         /// What the system reported.
         source: io::Error,
+    },
+    /// A stored image whose bytes do not hash to the name it is stored under.
+    #[error("{} does not hold the bytes its name gives, it is refused", path.display())]
+    Integrity {
+        /// The stored file.
+        path: PathBuf,
+    },
+    /// A path in the data directory the bank refuses to use.
+    #[error("refusing {}: it {refusal}", path.display())]
+    Refused {
+        /// The path refused.
+        path: PathBuf,
+        /// Why the path is refused.
+        refusal: Refusal,
     },
     /// The index refused a statement.
     #[error("the index failed to {action}")]
@@ -205,7 +220,9 @@ impl BankError {
             | Self::Held { .. }
             | Self::Database { .. }
             | Self::Migration { .. }
-            | Self::Corrupt { .. }) => other,
+            | Self::Corrupt { .. }
+            | Self::Integrity { .. }
+            | Self::Refused { .. }) => other,
         }
     }
 
@@ -391,6 +408,12 @@ pub enum InvalidInput {
         /// The most a note may hold.
         max: usize,
     },
+    /// A folder to import that holds more entries than the scan admits.
+    #[error("more than {limit} entries under the folder, the import is refused")]
+    ScanTooLarge {
+        /// The admitted number of entries.
+        limit: usize,
+    },
     /// A directory to import that holds no image.
     #[error("{path} holds no image to import")]
     NothingToImport {
@@ -429,6 +452,7 @@ impl InvalidInput {
 
     pub(crate) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
+            Self::ScanTooLarge { limit } => Self::ScanTooLarge { limit },
             Self::ExportTarget { path } => Self::ExportTarget {
                 path: path.rebased(base, root),
             },

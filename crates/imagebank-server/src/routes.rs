@@ -381,7 +381,8 @@ async fn image(
 ) -> Result<Response, ApiError> {
     let hash: ImageHash = parsed_path(&hash?.0)?;
     let etag = etag_of(&hash);
-    let (format, path) = blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&hash)).await?;
+    let lookup = hash.clone();
+    let (format, path) = blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&lookup)).await?;
     if not_modified(&headers, &etag) {
         return Ok((
             StatusCode::NOT_MODIFIED,
@@ -389,7 +390,8 @@ async fn image(
         )
             .into_response());
     }
-    let mut file = File::open(&path).await.map_err(unreadable(&path))?;
+    let (_, opened) = blocking(Arc::clone(&state.bank), move |bank| bank.open_image(&hash)).await?;
+    let mut file = File::from_std(opened);
     let length = file.metadata().await.map_err(unreadable(&path))?.len();
     match delivery(&headers, length) {
         Delivery::Whole => {

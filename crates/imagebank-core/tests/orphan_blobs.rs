@@ -63,7 +63,7 @@ fn a_refused_batch_import_leaves_no_blob_behind() {
 
     let report = bank.import(&incoming, &options, &owner()).unwrap();
 
-    assert_eq!((report.added, report.failures.len()), (0, 1));
+    assert_eq!((report.added, report.failures().len()), (0, 1));
     assert_eq!(blob_count(&data).unwrap(), before);
     assert_eq!(stored(&bank).unwrap(), 1);
 }

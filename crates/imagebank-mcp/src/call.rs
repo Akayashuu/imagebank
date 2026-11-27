@@ -159,9 +159,9 @@ fn call_json(
         }
         "bank_add" => {
             let args: AddArgs = parse(arguments)?;
-            let resolved = roots.admit(&args.path)?;
-            let bytes = Bank::read_image_file(&resolved)?;
-            let entry = new_entry(args, &roots.relative(&resolved))?;
+            let admitted = roots.admit(&args.path)?;
+            let bytes = admitted.read_image()?;
+            let entry = new_entry(args, admitted.relative())?;
             Ok(vec![text(&bank.add_reporting(&bytes, &entry, actor)?)])
         }
         "bank_annotate" => {
@@ -189,10 +189,13 @@ fn call_json(
                     .map_err(BankError::from)?,
                 dry_run: args.dry_run,
             };
-            let resolved = roots.admit(&args.path)?;
-            Ok(vec![text(
-                &bank.import_named(&resolved, &args.path, &options, actor)?,
-            )])
+            let admitted = roots.admit(&args.path)?;
+            Ok(vec![text(&bank.import_held(
+                admitted.root(),
+                admitted.relative(),
+                &options,
+                actor,
+            )?)])
         }
         _unknown => Err(ToolError::Unknown),
     }

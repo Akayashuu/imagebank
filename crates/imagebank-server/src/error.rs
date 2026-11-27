@@ -88,6 +88,8 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Conflict { .. } | BankError::Confusable { .. } => (StatusCode::CONFLICT, "conflict"),
         BankError::Busy(_) | BankError::Held { .. } => (StatusCode::SERVICE_UNAVAILABLE, "busy"),
         BankError::Io { .. }
+        | BankError::Refused { .. }
+        | BankError::Integrity { .. }
         | BankError::Database { .. }
         | BankError::Migration { .. }
         | BankError::Corrupt { .. } => (StatusCode::INTERNAL_SERVER_ERROR, "internal"),
