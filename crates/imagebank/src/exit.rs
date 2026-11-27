@@ -56,6 +56,7 @@ impl From<&Failure> for Exit {
                 Self::Config
             }
             Failure::Write(_)
+            | Failure::OptionsFile(_)
             | Failure::Encode(_)
             | Failure::Runtime(_)
             | Failure::Serve(_)

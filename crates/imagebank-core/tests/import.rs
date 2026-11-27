@@ -4,7 +4,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 
-use imagebank_core::{ImportOptions, ImportReport, SearchQuery};
+use imagebank_core::{ImportOptions, ImportReport, MAX_PROMPT_BYTES, SearchQuery};
 
 #[path = "support/imports.rs"]
 mod imports;
@@ -82,6 +82,33 @@ fn a_file_name_too_long_is_a_failure_and_the_import_goes_on() {
             .ends_with(format!("{}.png", "a".repeat(201)))
     );
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
+}
+
+#[test]
+fn a_prompt_over_the_cap_is_one_failure_and_the_batch_goes_on() {
+    let (directory, bank) = bank();
+    let incoming = directory.path().join("incoming");
+    let batch = incoming.join("pets");
+    fs::create_dir_all(&batch).unwrap();
+    fs::write(batch.join("one.png"), png(8, 8, 30)).unwrap();
+    fs::write(batch.join("two.png"), png(8, 8, 31)).unwrap();
+    fs::write(batch.join("three.png"), png(8, 8, 32)).unwrap();
+    let prompt = "word ".repeat(MAX_PROMPT_BYTES / 5 + 1);
+    fs::write(
+        batch.join("manifest.json"),
+        format!(r#"{{"jobs":[{{"name":"two","prompt":"{prompt}","seed":1}}]}}"#),
+    )
+    .unwrap();
+    let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
+    assert_eq!((report.added, report.failures.len()), (2, 2));
+    assert!(report.failures[1].path.ends_with("two.png"));
+    assert!(
+        report
+            .failures
+            .iter()
+            .all(|failure| failure.reason.contains("above the limit of 16384 bytes"))
+    );
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 2);
 }
 
 #[test]

@@ -52,14 +52,14 @@ const UNKNOWN_KEYS: &[&str] = &[
     "\u{ff50}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}",
 ];
 
-fn stripped(value: &Value) -> (Value, Findings) {
+fn stripped(value: &Value) -> (Value, Redaction) {
     let mut object = value.as_object().cloned().unwrap_or_default();
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     strip_object(&mut object, &mut findings);
     (Value::Object(object), findings)
 }
 
-fn scrubbed(text: &str) -> (String, Findings) {
+fn scrubbed(text: &str) -> (String, Redaction) {
     let (clean, findings) = stripped(&json!({ "description": text }));
     (
         clean["description"].as_str().unwrap_or_default().to_owned(),
@@ -99,7 +99,7 @@ fn allowed_keys_are_kept_in_any_spelling() {
         clean,
         json!({"Seed": 7, "image_size": "512x512", "modelName": "v3"})
     );
-    assert_eq!(findings, Findings::default());
+    assert_eq!(findings, Redaction::default());
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn plain_prose_and_counts_are_not_redacted() {
 
 #[test]
 fn scrub_text_redacts_a_prompt_and_records_its_key() {
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     let clean = scrub_text("Authorization: Bearer ghp_VALUELEAK", &mut findings);
     assert!(!clean.contains("VALUELEAK"));
     assert_eq!(findings.dropped + findings.redacted, 1);

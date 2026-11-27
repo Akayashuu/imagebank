@@ -1,7 +1,7 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use super::{Findings, scrub_text};
+use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
 const KIB: usize = 1024;
@@ -9,7 +9,7 @@ const MIB: usize = 1024 * KIB;
 
 fn scrub_duration(text: &str) -> Duration {
     let start = Instant::now();
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     black_box(scrub_text(black_box(text), &mut findings));
     start.elapsed()
 }
@@ -77,7 +77,7 @@ fn sixteen_mib_of_each_shape_finishes_within_budget() {
 #[test]
 fn a_secret_word_after_a_key_longer_than_any_window_is_redacted() {
     let text = format!("{}password: {MARKER}", "x".repeat(600));
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     assert!(!scrub_text(&text, &mut findings).contains(MARKER));
 }
 
@@ -85,7 +85,7 @@ fn a_secret_word_after_a_key_longer_than_any_window_is_redacted() {
 fn a_secret_word_after_many_ignorables_inside_its_key_is_redacted() {
     let filler = "\u{200b}".repeat(300);
     let text = format!("pa{filler}ss{filler}word: {MARKER}");
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     assert!(!scrub_text(&text, &mut findings).contains(MARKER));
 }
 
@@ -95,7 +95,7 @@ fn each_long_secret_word_after_a_key_longer_than_any_window_is_redacted() {
         .into_iter()
         .filter(|word| {
             let text = format!("{}{word}: {MARKER}", "x".repeat(600));
-            let mut findings = Findings::default();
+            let mut findings = Redaction::default();
             scrub_text(&text, &mut findings).contains(MARKER)
         })
         .collect();

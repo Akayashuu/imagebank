@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use serde_json::{Map, Value};
 
-pub(super) const MAX_JOB_OPTIONS_BYTES: usize = 64 * 1024;
+use crate::text::MAX_OPTIONS_BYTES;
+
+pub(super) const MAX_JOB_OPTIONS_BYTES: usize = MAX_OPTIONS_BYTES;
 
 #[derive(Debug)]
 pub(super) enum JobOptions {

@@ -16,7 +16,7 @@ use self::options::{JobOptions, MAX_JOB_OPTIONS_BYTES};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use super::secrets::{self, Findings};
+use super::secrets::{self, Redaction};
 use crate::entry::Generation;
 use crate::error::BankError;
 use crate::file::read_regular_file;
@@ -64,7 +64,21 @@ struct ScrubbedJob {
     seed: Option<i64>,
     size: Option<u32>,
     options: JobOptions,
-    scrub: Findings,
+    scrub: Redaction,
+}
+
+impl ManifestError {
+    pub(super) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::File(error) => Self::File(error.rebased(base, root)),
+            other @ (Self::Encoding(_)
+            | Self::Json(_)
+            | Self::NotAnObject
+            | Self::Index(_)
+            | Self::Budget(_)
+            | Self::TooLarge) => other,
+        }
+    }
 }
 
 impl Manifest {
@@ -106,7 +120,7 @@ impl Manifest {
         self.document.as_object()
     }
 
-    pub(super) fn purpose(&self, findings: &mut Findings) -> String {
+    pub(super) fn purpose(&self, findings: &mut Redaction) -> String {
         let purpose = self
             .root()
             .and_then(|root| first_text(root, &["purpose", "subject"]))
@@ -114,7 +128,7 @@ impl Manifest {
         secrets::scrub_text(&purpose, findings)
     }
 
-    pub(super) fn metadata(&self, findings: &mut Findings) -> Map<String, Value> {
+    pub(super) fn metadata(&self, findings: &mut Redaction) -> Map<String, Value> {
         let mut metadata: Map<String, Value> = self
             .root()
             .into_iter()
@@ -130,7 +144,7 @@ impl Manifest {
         &self,
         relative_path: &str,
         generator: &Slug,
-        findings: &mut Findings,
+        findings: &mut Redaction,
     ) -> Result<Linking, IndexOverflow> {
         let Some(position) = self.position_for(relative_path)? else {
             return Ok(Linking::Unlinked);
@@ -189,7 +203,7 @@ impl Manifest {
 
     fn scrub(&self, position: usize) -> Option<ScrubbedJob> {
         let job = self.job(position)?;
-        let mut scrub = Findings::default();
+        let mut scrub = Redaction::default();
         let mut options = job.clone();
         secrets::strip_object(&mut options, &mut scrub);
         let model = scrubbed(first_text(job, &["model", "model_name"]), &mut scrub)
@@ -209,7 +223,7 @@ impl Manifest {
         })
     }
 
-    fn batch_model(&self, findings: &mut Findings) -> Option<String> {
+    fn batch_model(&self, findings: &mut Redaction) -> Option<String> {
         let root = self.root()?;
         scrubbed(
             root.get("api")
@@ -284,7 +298,7 @@ fn pixel_size(value: &Value) -> Option<u32> {
     }
 }
 
-fn scrubbed(text: Option<String>, findings: &mut Findings) -> Option<String> {
+fn scrubbed(text: Option<String>, findings: &mut Redaction) -> Option<String> {
     text.map(|text| secrets::scrub_text(&text, findings))
 }
 

@@ -1,13 +1,13 @@
 use serde_json::{Map, json};
 
-use super::{Findings, strip_object};
+use super::{Redaction, strip_object};
 
 const MARKER: &str = "Zq7LeakMark";
 
 fn scrubbed(text: &str) -> String {
     let mut object = Map::new();
     object.insert("description".to_owned(), json!(text));
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     strip_object(&mut object, &mut findings);
     object["description"].as_str().unwrap_or_default().to_owned()
 }

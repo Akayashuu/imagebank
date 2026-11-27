@@ -34,7 +34,7 @@ fn an_exact_path_wins_over_a_name_match() {
         .generation(
             "sources/concepts/casino_a.png",
             &pixellab(),
-            &mut Findings::default(),
+            &mut Redaction::default(),
         )
         .unwrap()
         .linked()
@@ -56,7 +56,7 @@ fn frames_link_to_the_job_owning_their_folder() {
         .generation(
             "sources/anim/north/frame_0.png",
             &pixellab(),
-            &mut Findings::default(),
+            &mut Redaction::default(),
         )
         .unwrap()
         .linked()
@@ -70,7 +70,7 @@ fn a_folder_reference_must_be_an_ancestor_of_the_image() {
         manifest(r#"{"jobs":[{"name":"walk","description":"wrong folder","output":"x/sources/anim"}]}"#);
     assert!(
         wrong
-            .generation("sources/anim/f.png", &pixellab(), &mut Findings::default(),)
+            .generation("sources/anim/f.png", &pixellab(), &mut Redaction::default(),)
             .unwrap()
             .linked()
             .is_none()
@@ -78,7 +78,7 @@ fn a_folder_reference_must_be_an_ancestor_of_the_image() {
     let right =
         manifest(r#"{"jobs":[{"name":"walk","description":"right folder","output":"./sources/anim/"}]}"#);
     let generation = right
-        .generation("sources/anim/north/f.png", &pixellab(), &mut Findings::default())
+        .generation("sources/anim/north/f.png", &pixellab(), &mut Redaction::default())
         .unwrap()
         .linked()
         .unwrap();
@@ -109,7 +109,7 @@ fn an_animation_job_gives_its_action_as_prompt() {
         .generation(
             "sources/animations/eating/f000.png",
             &pixellab(),
-            &mut Findings::default(),
+            &mut Redaction::default(),
         )
         .unwrap()
         .linked()
@@ -121,14 +121,14 @@ fn an_animation_job_gives_its_action_as_prompt() {
 fn a_job_named_after_the_stem_is_the_last_resort() {
     let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
     let generation = batch
-        .generation("out/hero.png", &pixellab(), &mut Findings::default())
+        .generation("out/hero.png", &pixellab(), &mut Redaction::default())
         .unwrap()
         .linked()
         .unwrap();
     assert_eq!(generation.prompt.as_deref(), Some("a knight"));
     assert!(
         batch
-            .generation("out/villain.png", &pixellab(), &mut Findings::default())
+            .generation("out/villain.png", &pixellab(), &mut Redaction::default())
             .unwrap()
             .linked()
             .is_none()
@@ -141,7 +141,7 @@ fn secrets_never_reach_options_or_metadata() {
         r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
             "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
     );
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     let generation = batch
         .generation("hero.png", &pixellab(), &mut findings)
         .unwrap()
@@ -175,7 +175,7 @@ fn notes_job(count: usize) -> String {
 fn five_hundred_images_of_one_large_job_resolve_within_an_absolute_120_ms_bound() {
     let batch = manifest(&notes_job(100_000));
     let started = Instant::now();
-    let mut findings = Findings::default();
+    let mut findings = Redaction::default();
     for index in 0..500 {
         let generation = batch
             .generation(

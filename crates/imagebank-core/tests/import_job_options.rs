@@ -1,15 +1,21 @@
-//! A job whose options are too large is refused as a whole, and a job within the cap imports all its images.
+//! A job whose options are over the cap is refused whole, and the failure budget bounds every refusal kind.
+
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use imagebank_core::{Actor, Bank, ImportFailure, ImportOptions, ImportReport, SearchQuery, Slug};
+use imagebank_core::{Actor, Bank, ImportOptions, ImportReport, MAX_OPTIONS_BYTES, SearchQuery, Slug};
 
 #[path = "support/png.rs"]
 mod png;
 
 use png::png;
+
+const MAX_LISTED: usize = 1000;
+const CANONICAL_OVERHEAD: usize = 74;
+const NOTES_AT_CAP: usize = MAX_OPTIONS_BYTES - CANONICAL_OVERHEAD;
 
 #[cfg(test)]
 struct Fixture {
@@ -57,28 +63,60 @@ fn one_job_with_notes(notes_bytes: usize, images: usize) -> Fixture {
         let salt = u8::try_from(index % 256).unwrap();
         fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
     }
-    let notes = "n".repeat(notes_bytes);
-    let manifest = format!(
-        r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#
-    );
-    fs::write(batch.join("manifest.json"), manifest).unwrap();
+    fs::write(batch.join("manifest.json"), manifest_with_notes(notes_bytes)).unwrap();
     fixture
+}
+
+#[cfg(test)]
+fn manifest_with_notes(notes_bytes: usize) -> String {
+    let notes = "n".repeat(notes_bytes);
+    format!(
+        r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#
+    )
+}
+
+#[cfg(test)]
+fn refused_batches(batches: usize, images: usize) -> Fixture {
+    let fixture = fixture();
+    let manifest = manifest_with_notes(MAX_OPTIONS_BYTES - CANONICAL_OVERHEAD + 1);
+    for batch_index in 0..batches {
+        let batch = fixture.import.join(format!("batch_{batch_index:05}"));
+        let images_dir = batch.join("images");
+        fs::create_dir_all(&images_dir).unwrap();
+        for index in 0..images {
+            let salt = u8::try_from(index % 256).unwrap();
+            fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
+        }
+        fs::write(batch.join("manifest.json"), &manifest).unwrap();
+    }
+    fixture
+}
+
+#[cfg(test)]
+fn assert_capped(report: &ImportReport, total: usize) {
+    assert_eq!(
+        report.failures.len(),
+        MAX_LISTED.min(total),
+        "{:?}",
+        report.failures.len()
+    );
+    assert_eq!(
+        report.failures_omitted,
+        u64::try_from(total.saturating_sub(MAX_LISTED)).unwrap()
+    );
+    assert_ne!(report.failures.len(), 0);
 }
 
 #[test]
 fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named() {
-    let fixture = one_job_with_notes(64 * 1024 + 1, 3);
+    let fixture = one_job_with_notes(NOTES_AT_CAP + 1, 3);
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
     assert_eq!(report.added, 0);
-    let refusals: Vec<_> = report
+    let mut named: Vec<String> = report
         .failures
         .iter()
-        .filter(|failure| failure.reason.contains("the job at "))
-        .collect();
-    let mut named: Vec<String> = refusals
-        .iter()
-        .filter(|failure| is_named_image(failure))
+        .filter(|failure| failure.path.to_string_lossy().contains("photo_"))
         .map(|failure| failure.path.file_name().unwrap().to_string_lossy().into_owned())
         .collect();
     named.sort();
@@ -89,15 +127,17 @@ fn a_job_just_over_the_options_cap_is_refused_and_every_skipped_image_is_named()
         report.failures
     );
     assert!(
-        refusals[0].reason.contains("above the limit of 65536 bytes"),
+        report.failures[0]
+            .reason
+            .contains(&format!("above the limit of {MAX_OPTIONS_BYTES} bytes")),
         "{:?}",
-        refusals[0]
+        report.failures[0]
     );
 }
 
 #[test]
 fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
-    let fixture = one_job_with_notes(60 * 1024, 1000);
+    let fixture = one_job_with_notes(NOTES_AT_CAP - 4 * 1024, 1000);
     let started = Instant::now();
     let report = import(&fixture);
     let elapsed = started.elapsed();
@@ -107,7 +147,7 @@ fn a_job_at_the_options_cap_imports_all_its_images_within_the_time_bound() {
 
 #[test]
 fn a_job_whose_canonical_options_are_exactly_at_the_cap_is_accepted() {
-    let fixture = one_job_with_notes(65_462, 3);
+    let fixture = one_job_with_notes(NOTES_AT_CAP, 3);
     let report = import(&fixture);
     assert_eq!(report.added, 3, "{:?}", report.failures);
     assert_eq!(stored_count(&fixture.bank), 3);
@@ -123,79 +163,27 @@ fn a_job_whose_canonical_options_are_exactly_at_the_cap_is_accepted() {
 
 #[test]
 fn a_job_whose_canonical_options_are_one_byte_over_the_cap_is_refused() {
-    let fixture = one_job_with_notes(65_463, 3);
+    let fixture = one_job_with_notes(NOTES_AT_CAP + 1, 3);
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
     assert_eq!(report.added, 0);
+    let over = MAX_OPTIONS_BYTES + 1;
     assert!(
         report
             .failures
             .iter()
-            .any(|failure| failure.reason.contains("options of 65537 bytes")),
+            .any(|failure| failure.reason.contains(&format!("options of {over} bytes"))),
         "{:?}",
         report.failures
     );
 }
 
-#[cfg(test)]
-fn is_summary(failure: &ImportFailure) -> bool {
-    failure.reason.starts_with(char::is_numeric)
-}
-
-#[cfg(test)]
-fn is_named_image(failure: &ImportFailure) -> bool {
-    failure.path.to_string_lossy().contains("photo_") && !is_summary(failure)
-}
-
-#[cfg(test)]
-fn named_lines(report: &ImportReport) -> usize {
-    report
-        .failures
-        .iter()
-        .filter(|failure| !is_summary(failure))
-        .count()
-}
-
-#[cfg(test)]
-fn summaries(report: &ImportReport) -> Vec<&str> {
-    report
-        .failures
-        .iter()
-        .filter(|failure| is_summary(failure))
-        .map(|failure| failure.reason.as_str())
-        .collect()
-}
-
-#[cfg(test)]
-fn refused_batches(batches: usize, images: usize) -> Fixture {
-    let fixture = fixture();
-    let notes = "n".repeat(64 * 1024 + 1);
-    let manifest = format!(
-        r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#
-    );
-    for batch_index in 0..batches {
-        let batch = fixture.import.join(format!("batch_{batch_index:04}"));
-        let images_dir = batch.join("images");
-        fs::create_dir_all(&images_dir).unwrap();
-        for index in 0..images {
-            let salt = u8::try_from(index % 256).unwrap();
-            fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
-        }
-        fs::write(batch.join("manifest.json"), &manifest).unwrap();
-    }
-    fixture
-}
-
 #[test]
-fn a_refused_job_names_at_most_one_hundred_failures_per_import_and_one_summary_per_kind() {
-    let fixture = one_job_with_notes(64 * 1024 + 1, 105);
+fn a_refused_job_past_the_budget_lists_one_thousand_lines_and_counts_the_rest() {
+    let fixture = one_job_with_notes(MAX_OPTIONS_BYTES, 1100);
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0, "{report:?}");
-    assert_eq!(named_lines(&report), 100, "{:?}", report.failures.len());
-    assert_eq!(
-        summaries(&report),
-        vec!["6 more failures of kind \"image refused by its job\" are not named one by one in this import"]
-    );
+    assert_capped(&report, 1101);
 }
 
 #[test]
@@ -203,23 +191,7 @@ fn two_hundred_refused_jobs_of_a_hundred_images_stay_within_one_budget_per_impor
     let fixture = refused_batches(200, 100);
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0);
-    assert_eq!(named_lines(&report), 100, "{:?}", report.failures.len());
-    assert_eq!(
-        summaries(&report),
-        vec![
-            "199 more failures of kind \"job refused\" are not named one by one in this import",
-            "19901 more failures of kind \"image refused by its job\" are not named one by one in this import",
-        ]
-    );
-    assert_eq!(report.failures.len(), 102);
-    assert_eq!(
-        report
-            .failures
-            .iter()
-            .filter(|failure| is_named_image(failure))
-            .count(),
-        99
-    );
+    assert_capped(&report, 200 * 101);
 }
 
 #[test]
@@ -240,21 +212,46 @@ fn ten_thousand_symlinks_and_ten_thousand_invalid_manifests_give_a_bounded_repor
     }
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0);
-    assert_eq!(named_lines(&report), 100, "{:?}", report.failures.len());
-    assert_eq!(
-        summaries(&report),
-        vec![
-            "9900 more failures of kind \"link not followed\" are not named one by one in this import",
-            "10000 more failures of kind \"invalid manifest\" are not named one by one in this import",
-        ]
-    );
-    assert_eq!(report.failures.len(), 102);
+    assert_capped(&report, 20_000);
+}
+
+#[test]
+fn a_thousand_distinct_reasons_give_one_thousand_lines_and_no_more() {
+    let fixture = fixture();
+    for index in 0..1_100 {
+        let batch = fixture.import.join(format!("batch_{index:05}"));
+        fs::create_dir_all(&batch).unwrap();
+        fs::write(batch.join("photo_0000.png"), png(4, 4, 0)).unwrap();
+        fs::write(batch.join("manifest.json"), format!("{}{{x", " ".repeat(index))).unwrap();
+    }
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0);
+    let reasons: HashSet<&str> = report
+        .failures
+        .iter()
+        .map(|failure| failure.reason.as_str())
+        .collect();
+    assert_eq!(reasons.len(), MAX_LISTED, "{:?}", report.failures.len());
+    assert_capped(&report, 1_100);
+}
+
+#[test]
+fn ten_thousand_corrupt_pngs_give_one_thousand_lines_and_count_the_rest() {
+    let fixture = fixture();
+    let batch = fixture.import.join("corrupt");
+    fs::create_dir_all(&batch).unwrap();
+    for index in 0..10_000 {
+        fs::write(batch.join(format!("photo_{index:05}.png")), b"not a png").unwrap();
+    }
+    let report = import(&fixture);
+    assert_eq!(stored_count(&fixture.bank), 0);
+    assert_capped(&report, 10_000);
 }
 
 #[test]
 fn every_kind_of_failure_at_once_stays_within_one_budget_per_import() {
     let fixture = fixture();
-    for index in 0..150 {
+    for index in 0..700 {
         symlink(
             format!("missing_{index:04}"),
             fixture.import.join(format!("link_{index:04}")),
@@ -262,7 +259,7 @@ fn every_kind_of_failure_at_once_stays_within_one_budget_per_import() {
         .unwrap();
     }
     fs::write(fixture.import.join("stray.png"), png(4, 4, 1)).unwrap();
-    for index in 0..150 {
+    for index in 0..300 {
         let batch = fixture.import.join(format!("broken_manifest_{index:04}"));
         fs::create_dir_all(&batch).unwrap();
         fs::write(batch.join("photo_0000.png"), png(4, 4, 2)).unwrap();
@@ -274,31 +271,12 @@ fn every_kind_of_failure_at_once_stays_within_one_budget_per_import() {
     let refused = fixture.import.join("refused");
     fs::create_dir_all(refused.join("images")).unwrap();
     fs::write(refused.join("images").join("photo_0000.png"), png(4, 4, 3)).unwrap();
-    let notes = "n".repeat(64 * 1024 + 1);
     fs::write(
         refused.join("manifest.json"),
-        format!(r#"{{"purpose":"pets","jobs":[{{"name":"photo","description":"a cat","candidates":["{notes}"],"output":"images"}}]}}"#),
+        manifest_with_notes(MAX_OPTIONS_BYTES),
     )
     .unwrap();
     let report = import(&fixture);
     assert_eq!(stored_count(&fixture.bank), 0);
-    assert_eq!(named_lines(&report), 100, "{:?}", report.failures.len());
-    let found = summaries(&report);
-    for kind in [
-        "link not followed",
-        "image outside a batch folder",
-        "invalid manifest",
-        "unreadable image",
-        "job refused",
-        "image refused by its job",
-    ] {
-        assert!(
-            found
-                .iter()
-                .any(|summary| summary.contains(&format!("\"{kind}\""))),
-            "no summary for {kind}: {found:?}"
-        );
-    }
-    assert_eq!(found.len(), 6, "{found:?}");
-    assert_eq!(report.failures.len(), 106, "{:?}", report.failures.len());
+    assert_capped(&report, 700 + 1 + 300 + 1 + 2);
 }
