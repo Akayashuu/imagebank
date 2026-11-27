@@ -1,10 +1,13 @@
+use std::path::Path;
 use std::str::from_utf8;
 use std::time::Duration;
 
 use axum::body::Bytes;
 use axum::extract::Multipart;
 use axum::extract::multipart::Field;
-use imagebank_core::{AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug};
+use imagebank_core::{
+    AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug, source_label,
+};
 use serde::Deserialize;
 use tokio::time::timeout;
 
@@ -99,7 +102,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             collection: form.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: form.source_path,
+            source_path: form.source_path.and_then(|path| source_label(Path::new(&path))),
             generation: form.generation,
             annotation: form.annotation,
         },

@@ -38,7 +38,7 @@ erDiagram
         text image_hash FK
         text name "unique in its collection, defaults to the file stem"
         text origin "captured, uploaded, imported"
-        text source_path "relative to the imported folder, if known"
+        text source_path "file name or relative path, never absolute"
         int created_at
     }
     GENERATION {
@@ -66,7 +66,7 @@ erDiagram
         int id PK
         int entry_id FK
         int at "unix ms"
-        text actor "owner, agent:claude, herrscher, …"
+        text actor "owner, agent:declared:name, herrscher, …"
         text field "added, status, rating, note, tag"
         text before
         text after
@@ -80,6 +80,32 @@ An **image** is bytes: the same PNG is one image wherever it appears. An
 can be the kept candidate of one batch and the source of an edit in another;
 each placement has its own generation record and its own verdict. Deleting
 an entry never deletes the image while another entry points to it.
+
+## Source path
+
+`source_path` records where an entry's file came from, and it is never an
+absolute path of the machine. Each door writes its own form:
+
+- CLI `add`: the path as typed when it is relative and plain, otherwise the
+  file name.
+- MCP `bank_add`: the path relative to the allowed folder that admits it, so
+  `sub/casino_a.png` for a file under `sub/` of the root. A file outside
+  every root is refused before it is read.
+- HTTP upload: the `source_path` the client sends, kept when it is relative and
+  plain, reduced to its file name otherwise.
+- Import: the path relative to the imported folder.
+
+A path is plain when every part is a name: a path with a `..` or `.` part, or
+an absolute one, is reduced to its file name. Where a door drops the folder (an
+absolute path, or a path with a `..` part, given to the CLI or to the HTTP
+upload), only the file name is kept, so two different files can show the same
+`source_path`. The MCP door never drops the folder: it refuses a path outside
+its roots.
+
+A trailing slash is dropped. A label with nothing left to name (`.`, `..`, `/`,
+or an empty path) is not stored: the entry has no `source_path`, never an empty
+one. A name that is not UTF-8 is converted lossily, each invalid byte becoming
+U+FFFD.
 
 ## Names
 
@@ -117,5 +143,11 @@ annotation stays as it was and no journal row is added.
 Every add and every annotation change writes one journal row per field that
 moved, with the actor and the value before and after
 ([ADR 0006](adr/0006-every-change-is-journaled.md)). The actor is a short
-free label: `owner` from the CLI by default, `agent:<client name>` from MCP,
-the `X-Imagebank-Actor` header over HTTP.
+free label: `owner` from the CLI by default, `agent:declared:<name>` from MCP
+(`<name>` is the client's self-declared name, a label and not a verified
+identity, `agent:unknown` when it has none usable), the `X-Imagebank-Actor`
+header over HTTP.
+Rows written before the `agent:declared:` prefix keep `agent:<name>`, so a
+filter on the actor must match both forms.
+An actor is at most 79 characters: the 15-character `agent:declared:` prefix
+and a 64-character slug.

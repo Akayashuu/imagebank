@@ -1,4 +1,6 @@
+use std::ffi::OsStr;
 use std::fmt;
+use std::path::{Component, Path};
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -230,6 +232,23 @@ impl NewEntry {
     }
 }
 
+/// A stored entry's source: its path if every part is a name, else its file name, or `None`.
+#[must_use]
+pub fn source_label(path: &Path) -> Option<String> {
+    let plain = path.components().all(|part| matches!(part, Component::Normal(_)));
+    let label = if plain {
+        path.iter()
+            .map(OsStr::to_string_lossy)
+            .collect::<Vec<_>>()
+            .join("/")
+    } else {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    };
+    (!label.is_empty()).then_some(label)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,5 +280,28 @@ mod tests {
         assert_eq!("42".parse::<EntryId>().unwrap().get(), 42);
         "0".parse::<EntryId>().unwrap_err();
         "abc".parse::<EntryId>().unwrap_err();
+    }
+
+    #[test]
+    fn a_label_with_nothing_left_to_name_is_not_stored() {
+        for path in ["", ".", "..", "/", "x/.."] {
+            assert_eq!(source_label(Path::new(path)), None, "{path:?}");
+        }
+    }
+
+    #[test]
+    fn a_trailing_slash_is_dropped_from_a_label() {
+        assert_eq!(source_label(Path::new("photo/")), Some("photo".to_owned()));
+        assert_eq!(
+            source_label(Path::new("sub/photo/")),
+            Some("sub/photo".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_non_utf8_name_is_reduced_lossily() {
+        use std::os::unix::ffi::OsStrExt;
+        let path = Path::new(OsStr::from_bytes(b"ph\xffoto.png"));
+        assert_eq!(source_label(path), Some("ph\u{fffd}oto.png".to_owned()));
     }
 }

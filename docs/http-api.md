@@ -254,6 +254,9 @@ answers 404 `not_found`, not an empty page.
 `generation` and `annotation` are optional. The project and the collection
 are created when missing. `name` defaults to the `image` part's file stem.
 
+`source_path` is optional. A missing, empty or nameless one (see
+[data-model.md](data-model.md#source-path)) is stored and answered as `null`.
+
 ## Shapes
 
 ```json

@@ -1,4 +1,6 @@
 use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 
 use super::*;
 use crate::SearchQuery;
@@ -152,4 +154,96 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let page = bank.search(&SearchQuery::default()).unwrap();
     assert_eq!(page.total, 2);
     assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
+}
+
+#[test]
+fn an_oversize_manifest_is_reported_by_its_path_relative_to_the_import_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("batch");
+    fs::create_dir(&root).unwrap();
+    fs::File::create(root.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
+    assert_eq!(
+        report.failures[0].reason,
+        "manifest.json is larger than the 16777216 byte limit"
+    );
+    assert!(
+        !report.failures[0]
+            .reason
+            .contains(&*directory.path().to_string_lossy())
+    );
+}
+
+#[test]
+fn a_flood_of_refused_files_lists_the_first_1000_and_counts_the_rest() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let root = directory.path().join("import");
+    let batch = root.join("batch");
+    fs::create_dir_all(&batch).unwrap();
+    for index in 0..1100 {
+        fs::write(batch.join(format!("bad{index}.png")), b"not an image").unwrap();
+    }
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import(&root, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1000);
+    assert_eq!(report.failures_omitted, 100);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_root_that_is_a_link_is_named_as_typed_not_by_its_target() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let target = directory.path().join("hostname.txt");
+    fs::write(&target, b"x").unwrap();
+    let link = directory.path().join("host");
+    symlink(&target, &link).unwrap();
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let error = bank.import(&link, &options, &actor).unwrap_err();
+    assert_eq!(error.to_string(), "cannot list host");
+}
+
+#[test]
+fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
+    let directory = tempfile::tempdir().unwrap();
+    let bank = Bank::open(directory.path().join("data")).unwrap();
+    let resolved = directory.path().join("batch");
+    fs::create_dir(&resolved).unwrap();
+    fs::File::create(resolved.join(MANIFEST_FILE))
+        .unwrap()
+        .set_len(16 * 1024 * 1024 + 1)
+        .unwrap();
+    let typed = directory.path().join("typed-name");
+    let options = ImportOptions {
+        project: "pets".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: true,
+    };
+    let actor: Actor = "owner".parse().unwrap();
+    let report = bank.import_named(&resolved, &typed, &options, &actor).unwrap();
+    assert_eq!(report.failures.len(), 1);
+    assert_eq!(report.failures[0].path, PathBuf::from("manifest.json"));
 }

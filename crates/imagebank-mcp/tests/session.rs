@@ -113,8 +113,26 @@ fn an_agent_adds_looks_at_and_reviews_an_image() {
         .iter()
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
-    assert_eq!(actors, ["agent:claude-code"; 3]);
+    assert_eq!(actors, ["agent:declared:claude-code"; 3]);
     assert_eq!(text_of(projects)[0]["collections"][0]["entries"], 1);
+}
+
+#[test]
+fn a_bank_add_names_the_image_relative_to_its_root() {
+    let directory = tempfile::tempdir().unwrap();
+    let folder = directory.path().join("sub");
+    fs::create_dir_all(&folder).unwrap();
+    let image = folder.join("casino_a.png");
+    fs::write(&image, png(2)).unwrap();
+    let replies = session(
+        &directory,
+        &[call(
+            1,
+            "bank_add",
+            &json!({"path": image, "project": "enderbot", "collection": "pets"}),
+        )],
+    );
+    assert_eq!(text_of(&replies[0])["source_path"], "sub/casino_a.png");
 }
 
 #[test]

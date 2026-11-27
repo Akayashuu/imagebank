@@ -13,6 +13,7 @@ use tempfile::TempDir;
 use crate::annotation::Annotation;
 use crate::bank::{Bank, PRIVATE_DIR_MODE};
 use crate::entry::{Entry, Generation};
+use crate::error::ErrorPath;
 use crate::error::{BankError, FileAction, InvalidInput, Missing};
 use crate::image::ImageInfo;
 use crate::name::Slug;
@@ -133,7 +134,7 @@ fn ensure_names_a_folder(target: &Path) -> Result<(), BankError> {
     let last = text.trim_end_matches('/').rsplit('/').next().unwrap_or_default();
     if matches!(last, "" | "." | "..") {
         return Err(InvalidInput::ExportTargetUnnamed {
-            path: target.to_owned(),
+            path: ErrorPath::as_typed(target.to_owned()),
         }
         .into());
     }
@@ -147,7 +148,7 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
     let mut listing = fs::read_dir(target).map_err(BankError::io(FileAction::List, target))?;
     if listing.next().is_some() {
         return Err(InvalidInput::ExportTarget {
-            path: target.to_owned(),
+            path: target.to_owned().into(),
         }
         .into());
     }

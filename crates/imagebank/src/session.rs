@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Generation, ImportOptions, InvalidInput, NewEntry, Origin,
-    SearchQuery,
+    SearchQuery, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -88,7 +88,7 @@ impl<Sink: Write> Session<Sink> {
             collection: args.collection,
             name,
             origin: Origin::Uploaded,
-            source_path: Some(args.file.display().to_string()),
+            source_path: source_label(&args.file),
             generation: generation(args.generation)?,
             annotation: annotation_change(args.annotation),
         };

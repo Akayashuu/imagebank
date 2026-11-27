@@ -39,7 +39,7 @@ pub use annotation::{
 };
 pub use bank::{Added, Bank, SHARED_LOCK_WAIT};
 pub use blob::GcReport;
-pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin};
+pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin, source_label};
 pub use error::{BankError, FileAction, InvalidInput, Missing};
 pub use export::ExportReport;
 pub use image::{

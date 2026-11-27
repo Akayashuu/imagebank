@@ -367,7 +367,7 @@ fn unreadable(path: &FsPath) -> impl FnOnce(io::Error) -> ApiError + '_ {
     move |source| {
         BankError::Io {
             action: FileAction::Read,
-            path: path.to_path_buf(),
+            path: path.to_path_buf().into(),
             source,
         }
         .into()

@@ -10,6 +10,23 @@ use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 #[cfg(test)]
+fn png() -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
+    bytes
+}
+
+#[cfg(test)]
+fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
+    bytes.extend_from_slice(&kind);
+    bytes.extend_from_slice(data);
+    bytes.extend_from_slice(&[0; 4]);
+    bytes
+}
+
+#[cfg(test)]
 fn imagebank(data: &TempDir, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_imagebank"))
         .arg("--data")
@@ -84,23 +101,6 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     let missing = data.path().join("absent");
     let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(78));
-}
-
-#[cfg(test)]
-fn png() -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes
 }
 
 #[cfg(test)]
@@ -204,20 +204,11 @@ fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
 #[cfg(test)]
 fn png_file(data: &TempDir) -> String {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(png_chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(png_chunk(*b"IEND", &[]));
+    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IEND", &[]));
     let path = data.path().join("pet.png");
     fs::write(&path, bytes).unwrap();
     path.to_str().unwrap().to_owned()
-}
-
-#[cfg(test)]
-fn png_chunk(kind: [u8; 4], body: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(body.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(body);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes
 }
 
 #[cfg(test)]
@@ -318,4 +309,53 @@ fn a_search_page_over_the_maximum_exits_65() {
         imagebank(&data, &["search", "--limit", "501"]).status.code(),
         Some(65)
     );
+}
+
+#[test]
+fn an_added_absolute_path_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let output = imagebank(
+        &data,
+        &[
+            "--json",
+            "add",
+            image.to_str().unwrap(),
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ],
+    );
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
+}
+
+#[test]
+fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("photo.png");
+    fs::write(&image, png()).unwrap();
+    let sub = data.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_imagebank"))
+        .current_dir(&sub)
+        .arg("--data")
+        .arg(data.path())
+        .args([
+            "--json",
+            "add",
+            "../photo.png",
+            "--project",
+            "enderbot",
+            "--collection",
+            "pets",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let added: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(added["source_path"], "photo.png");
 }

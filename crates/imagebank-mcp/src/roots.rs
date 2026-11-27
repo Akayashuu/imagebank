@@ -45,6 +45,16 @@ impl AllowedRoots {
         Ok(Self { roots })
     }
 
+    pub(crate) fn relative(&self, resolved: &Path) -> PathBuf {
+        self.roots
+            .iter()
+            .find_map(|root| resolved.strip_prefix(root).ok())
+            .map_or_else(
+                || resolved.file_name().map(PathBuf::from).unwrap_or_default(),
+                Path::to_path_buf,
+            )
+    }
+
     pub(crate) fn admit(&self, path: &Path) -> Result<PathBuf, ToolError> {
         if path.components().any(|part| part == Component::ParentDir) {
             return Err(ToolError::Outside);

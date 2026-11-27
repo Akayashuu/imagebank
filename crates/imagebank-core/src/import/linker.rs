@@ -40,6 +40,15 @@ pub(super) struct Manifest {
     index: Index,
 }
 
+impl ManifestError {
+    pub(super) fn rebased(self, base: &Path, root: &Path) -> Self {
+        match self {
+            Self::File(error) => Self::File(error.rebased(base, root)),
+            other @ (Self::Encoding(_) | Self::Json(_) | Self::NotAnObject | Self::Index(_)) => other,
+        }
+    }
+}
+
 impl Manifest {
     pub(super) fn load(path: &Path) -> Result<Option<Self>, ManifestError> {
         let bytes = match read_regular_file(path, MAX_MANIFEST_BYTES) {

@@ -75,7 +75,7 @@ fn lock_shared_within(root: &Path, wait: Duration) -> Result<fs::File, BankError
             Err(TryLockError::Error(source)) => {
                 return Err(BankError::Io {
                     action: FileAction::Lock,
-                    path: root.join(GC_LOCK_FILE),
+                    path: root.join(GC_LOCK_FILE).into(),
                     source,
                 });
             }

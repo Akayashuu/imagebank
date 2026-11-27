@@ -320,6 +320,17 @@ answers, so a secret-named key cannot leak through the output. The CLI prints on
 `dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
 separated.
 
+Each of the three lists (`failures`, `cleanup_failures`, `dropped_keys`) holds
+at most 1000 entries. Past that, the extra entries are not listed but counted
+exactly in `failures_omitted`, `cleanup_failures_omitted` and
+`dropped_keys_omitted`, so a large import with a flood of refused files
+returns a bounded answer. The CLI adds a `refused`, `cleanup` or
+`dropped keys` line reading `N more not listed` after a list that was cut.
+
+Paths in the report are relative to the imported folder. The client message
+never shows a machine's absolute path: a file error names the file, and the
+full path goes only to the server's log and to the MCP server's stderr log.
+
 ## Idempotence
 
 An image already present under the same name in the same collection is

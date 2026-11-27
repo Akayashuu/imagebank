@@ -101,7 +101,7 @@ impl IntoResponse for ApiError {
         let (status, code) = self.status();
         let retry = matches!(self, Self::Saturated | Self::BodyBudget);
         let message = if status.is_server_error() && !retry {
-            tracing::error!(error = %Report(&self), "request failed");
+            tracing::error!(error = %Report(&self), detail = ?self, "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
             Report(&self).to_string()
