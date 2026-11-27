@@ -82,6 +82,7 @@ impl HeldDatabase {
             let sidecar = format!("{}{suffix}", self.name);
             let path = sidecar_of(&self.path, suffix);
             match statat(&self.directory, sidecar.as_str(), AtFlags::SYMLINK_NOFOLLOW) {
+                Ok(stat) if is_unlinked(&stat) => {}
                 Ok(stat) => ensure_private_sidecar(&path, &stat)?,
                 Err(Errno::NOENT) => {}
                 Err(errno) => return Err(write_error(&path, errno)),
@@ -89,6 +90,10 @@ impl HeldDatabase {
         }
         Ok(())
     }
+}
+
+fn is_unlinked(stat: &Stat) -> bool {
+    stat.st_nlink == 0
 }
 
 fn ensure_private_sidecar(path: &Path, stat: &Stat) -> Result<(), BankError> {
