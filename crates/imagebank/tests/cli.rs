@@ -13,6 +13,7 @@ use tempfile::TempDir;
 fn png() -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IDAT", &[1]));
     bytes.extend(chunk(*b"IEND", &[]));
     bytes
 }
@@ -22,7 +23,7 @@ fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
     let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
     bytes.extend_from_slice(&kind);
     bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
+    bytes.extend_from_slice(&crc32(&kind, data).to_be_bytes());
     bytes
 }
 
@@ -205,6 +206,7 @@ fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
 fn png_file(data: &TempDir) -> String {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
+    bytes.extend(chunk(*b"IDAT", &[1]));
     bytes.extend(chunk(*b"IEND", &[]));
     let path = data.path().join("pet.png");
     fs::write(&path, bytes).unwrap();
@@ -360,10 +362,27 @@ fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
     assert_eq!(added["source_path"], "photo.png");
 }
 
+fn crc32(kind: &[u8], data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in kind.iter().chain(data) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
+}
+
+#[cfg(test)]
 fn png_salted(salt: u8) -> Vec<u8> {
     let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
     bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
     bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+    bytes.extend(chunk(*b"IDAT", &[1]));
     bytes.extend(chunk(*b"IEND", &[]));
     bytes
 }

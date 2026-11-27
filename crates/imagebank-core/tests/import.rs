@@ -100,12 +100,13 @@ fn a_prompt_over_the_cap_is_one_failure_and_the_batch_goes_on() {
     )
     .unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
-    assert_eq!((report.added, report.failures().len()), (2, 1));
-    assert!(report.failures()[0].path.ends_with("two.png"));
+    assert_eq!((report.added, report.failures().len()), (2, 2));
+    assert!(report.failures()[1].path.ends_with("two.png"));
     assert!(
-        report.failures()[0]
-            .reason
-            .contains("prompt holds at most 65536 bytes")
+        report
+            .failures()
+            .iter()
+            .all(|failure| failure.reason.contains("above the limit of 16384 bytes"))
     );
     assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 2);
 }

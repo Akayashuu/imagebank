@@ -1,4 +1,6 @@
+use std::array;
 use std::cmp::Ordering;
+use std::sync::LazyLock;
 
 use thiserror::Error;
 
@@ -7,12 +9,43 @@ use super::{ImageFormat, PNG_MAGIC};
 #[cfg(test)]
 mod tests;
 
+const PNG_HEADER_LENGTH: usize = 13;
+
+static CRC_TABLE: LazyLock<[u32; 256]> = LazyLock::new(|| {
+    array::from_fn(|index| {
+        let seed = u32::try_from(index).unwrap_or(0);
+        (0..8).fold(seed, |value, _| {
+            if value & 1 == 1 {
+                0xedb8_8320 ^ (value >> 1)
+            } else {
+                value >> 1
+            }
+        })
+    })
+});
+
+pub(super) fn crc32(parts: &[&[u8]]) -> u32 {
+    let table = &*CRC_TABLE;
+    let crc = parts
+        .iter()
+        .flat_map(|part| part.iter())
+        .fold(u32::MAX, |crc, &byte| {
+            let [low, ..] = (crc ^ u32::from(byte)).to_le_bytes();
+            let entry = table.get(usize::from(low)).copied().unwrap_or(0);
+            (crc >> 8) ^ entry
+        });
+    !crc
+}
+
 /// What is wrong with the layout of a file whose header is recognised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum StructureFault {
     /// A block does not follow the format.
     #[error("a block does not follow the format")]
     Malformed,
+    /// A block's CRC-32 does not match its contents.
+    #[error("a block's checksum does not match its contents")]
+    Checksum,
     /// The file ends before its last block.
     #[error("it ends before the image does")]
     Truncated,
@@ -94,15 +127,27 @@ impl<'bytes> Walk<'bytes> {
 
     fn png(&mut self) -> Result<(), StructureFault> {
         self.take(PNG_MAGIC.len())?;
+        let mut header = true;
+        let mut has_data = false;
         loop {
             let length = usize::try_from(self.u32_be()?)
                 .ok()
                 .ok_or(StructureFault::Malformed)?;
             let kind = self.array::<4>()?;
-            self.take(length)?;
-            self.take(4)?;
-            if kind == *b"IEND" {
-                return self.finish();
+            if header && (kind != *b"IHDR" || length != PNG_HEADER_LENGTH) {
+                return Err(StructureFault::Malformed);
+            }
+            header = false;
+            let data = self.take(length)?;
+            let stored = self.u32_be()?;
+            if crc32(&[&kind, data]) != stored {
+                return Err(StructureFault::Checksum);
+            }
+            match &kind {
+                b"IDAT" => has_data = true,
+                b"IEND" if length != 0 || !has_data => return Err(StructureFault::Malformed),
+                b"IEND" => return self.finish(),
+                _ => {}
             }
         }
     }

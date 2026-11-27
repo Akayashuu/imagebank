@@ -23,7 +23,9 @@ batch. The collection name is the folder name normalized to a slug.
 Symbolic links are never followed, anywhere in the tree. A symlinked batch
 folder, a symlinked image, a symlinked `manifest.json` and a symlink inside a
 batch are each listed in `failures` with their path relative to `<dir>` and
-the reason, and nothing behind them is read. The manifest is opened without
+the reason, and nothing behind them is read. A batch whose `manifest.json` is
+a link is skipped and not counted in `collections`, since nothing is imported
+from it. The manifest is opened without
 following a link, and only a regular file is read, so a named pipe or a
 device cannot block the import. The root folder itself is canonicalized
 because it is the path the operator typed; nothing inside it is resolved.
@@ -114,8 +116,11 @@ inside the manifest and keeps the best match, the highest rank first:
    arrays) is that relative path, or ends with `/<relative path>`;
 2. **file name**: a string field is the file name, or a path ending the
    relative path, such as `north/frame_0.png`;
-3. **folder**: a string field is a folder that contains the image, the
-   longest such folder winning (animation frames under one job);
+3. **folder**: a string field is the path of a folder that contains the
+   image, relative to the batch, so `sources/anim` for
+   `sources/anim/north/frame_0.png`; a longer prefix such as `x/sources/anim`
+   is not that path. The longest such folder wins (animation frames under one
+   job);
 4. **name**: the object's `name` equals the file stem, and only when no
    string field of the object matches the image.
 
@@ -129,9 +134,17 @@ matched fall back to step 3.
 Jobs are read at most 16 levels deep, counting objects and arrays from the
 top of the manifest. An object nested deeper is not a job and is never matched;
 it is listed in `failures` with its JSON pointer, and the images it would have
-matched fall back to the other objects. Each job keeps only its own key or
-position and a link to its parent, so the memory held for the jobs grows with
-the manifest, not with its depth times its key lengths.
+matched fall back to the other objects. A key outside the allowlist is written
+as `?` in such a pointer, so no key name that is not allowed reaches the report.
+Each job keeps only its own key or position and a link to its parent, so the
+memory held for the jobs grows with the manifest, not with its depth times its
+key lengths. The locations are budgeted: a manifest may hold at most 1048576
+objects and arrays and at most 4194304 values in all, scalars included. The
+budget is counted while the manifest is read, so the importer never builds
+more of the document than the budget allows. A manifest past either count, or
+a text of more than 16 MiB (16777216 bytes) given to the parser, is refused
+whole, with its path and the reason, and the images of the batch are still
+imported without its jobs.
 
 From the matched job it fills the generation columns with the first field
 present among:
@@ -149,6 +162,24 @@ manifest's top-level keys, minus each top-level array that holds a JSON
 object (the job lists). An object that contains a job list, such as
 `api: {jobs: [...]}`, stays in `metadata`. `purpose` or `subject` becomes its
 `purpose`. The generator is `--generator`, default `pixellab`.
+
+The options of one job may not exceed 16384 bytes (16 KiB), counted as the
+canonical JSON text of the object once the secret filter below has run. The
+check runs once per job, when the manifest is linked. A job over the cap is
+refused as a whole: none of its images is imported, and `failures` gets one
+entry for the manifest that names the job's pointer and its size. A job at or
+under the cap keeps one shared copy of its options in memory, so its images do
+not each hold a copy while they are linked. Each imported image still stores
+its options in its own catalog row.
+
+Scrubbing has a cost that grows with the jobs. Each job is scrubbed once when the
+batch is described, to find its options size and its refusal, and a linked job keeps
+that scrubbed copy for its images. The 16 MB manifest bomb limit was measured
+before the separator and ignorable rules and has not been measured since. The
+extra time is the one scrub per job, not a cost per image. The import does not
+scrub the generation again when it stores it: the store step takes only a
+generation the linker scrubbed, and that rule is held by the type, not by a
+second pass.
 
 An image with no match is imported without a generation record.
 
@@ -228,18 +259,32 @@ is redacted and the key is recorded as holding a credential:
   value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept;
-- a `NAME=value` or `name: value` pair whose name holds a secret word and
-  whose value is a single token of at least 16 characters with no space
-  (`OPENAI_API_KEY=sk-...`) keeps the name and loses the value. A shorter
-  value after a secret word is redacted by the next bullet, whatever its
-  length; prose such as "a token: a gold coin" is left alone;
+- a `NAME=value` or `name: value` pair whose name holds a secret word keeps
+  the name and loses the value. The name is folded before it is matched:
+  literal `\uXXXX` escapes decoded once, before the name is split into words
+  or at a `$` or `@`, then NFKD applied, then every code point
+  that is Default_Ignorable_Code_Point, a variation selector, or a Format,
+  Nonspacing Mark or Enclosing Mark dropped, then every Unicode whitespace,
+  `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
+  (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
+  and `api key:` all name a secret. A separator is any other code point that
+  is not alphanumeric, or whose NFKD form holds no alphanumeric, so `:`, `=`,
+  `：`, `＝`, `∶`, a spacing mark, and a currency or letterlike symbol such as
+  `₨` and `℀` all separate a key from its value. Whitespace is not a
+  separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
-  `credential`, `authorization`, `api_key`, `private_key`, `access_key`)
-  followed by `:` or `=` and one token with no space, which ends the value or
-  is followed by `,`, `;`, a newline or a quote, loses that token whatever its
-  length: `password: hunter2` and `db password: LEAK-HUNTER` keep their word
-  and lose the value. A token followed by more words is prose, so
-  "a token: a gold coin on a table" is left intact;
+  `credential`, `authorization`, `api_key`, `private_key`, `access_key`, and
+  `pwd` or `pass` as whole words, so `db_pass` matches and `compass` does not)
+  may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
+  space before its value. The rest of the line after its separator is
+  replaced, whatever its words, so `password: correct horse battery staple`
+  loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
+  `"ab\"c"`, or a value holding a newline) is replaced through its closing
+  unescaped quote and the rest of that line; without one, the rest of the
+  text is replaced. A secret
+  word inside a replaced value is still read, and when its own value reaches
+  further, the replacement grows to cover it, so in `pass: abc token:` with
+  the token on the next line, both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
@@ -249,8 +294,61 @@ is redacted and the key is recorded as holding a credential:
 - a `Cookie:` header keeps its word and loses its `name=value` pairs.
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
-`a red fox`, "my db password is hunter2" and "a token: a gold coin" stay as
-they are. Only structured shapes are redacted, never a word in a sentence.
+`a red fox`, and sentences with no secret word before a separator stay as they
+are. A secret word followed by a separator (`a token: a gold coin`) loses the
+rest of its line, because the importer cannot tell a secret from prose there.
+Punctuation directly after a secret word counts as that separator too, so
+`the token.`, `token,` and `token-based` also lose the rest of their line. The
+cost is deliberate: a secret written with an unusual separator is redacted.
+
+Some ordinary lines lose a value too, because the value after a secret word
+and its separator is replaced whatever it looks like. These are accepted
+over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,
+`let token = get_token();` becomes `let token = [redacted]`, `pwd = /home/shan/dev`
+becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
+`Token: [redacted]`, and `name: pass-through mode` becomes `name: pass-[redacted]`.
+An address or handle whose local part, an `@` read as `e` and its domain label
+spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
+`mail privat@key.[redacted]`.
+Narrowing them, for example by requiring a value that looks like a secret, is a
+product decision.
+
+A key is read five ways, and it is secret if any reading ends in a secret word
+or equals a pass word. The readings are: each decimal digit as its ASCII digit
+value, from any script; each character as its look-alike letter, so `١` and `٥`
+read as `l` and `o`; each digit as a leetspeak letter, `0` as `o`, `1` as `l`,
+`3` as `e`, `4` as `a`, `5` as `s` and `7` as `t`; and the same leetspeak
+reading with `1` as `i`, once with `@` as `a` and once with `@` as `e`. In the
+three leetspeak readings only, `$` reads as `s`; `@` reads as `e` in addition
+to `a`, never instead of it. So `pa55word`, `t0ken`, `tok3n`, `p4ssword`,
+`pass w0rd`, `credentia1s`, `passw٥rd`, `pr1vatekey`, `pa$$word`, `p@ssword`,
+`p@$$w0rd`, `$ecret`, `tok@n`, `t0k@n`, `s@cr@t`, `cr@dential` and `privat@key`
+are redacted. In the other readings `$` and `@` start
+a new name, and the part after the last one is read on its own, so `$pass`,
+`@pwd`, `my$pass`, `user@pwd` and `$token` are redacted while `US$5` and
+`user@host` are not over-redacted. An escaped symbol counts as the symbol, so
+`\u0024pass`, `\u0040pwd` and `my\u0024pass` are redacted too. The part
+after each run of symbols is also matched against the pass words, keeping the
+later symbols as look-alike letters, so `@p@ss`, `$pa$$`, `$p@$$`, `@pa$$` and
+`my@a$pa$s` are redacted while `user@passage` and `$passable` are kept. A pass
+word folds to at most four letters, each symbol run inside it holds at least
+one, so only the parts after the last four runs are kept, each until it grows
+longer than a pass word. An escaped `_`, `-`,
+`.` or space ends a word like a raw one (`x\u005fpass`). A word
+ends only when another character follows its separator, so `pwd_` and
+`pwd\u0020` still read as `pwd`.
+A character whose NFKD form is `$`, `@`, `_`, `-` or `.`, such as the
+fullwidth `＄`, `＠` and `＿` or the small `﹩` and `﹫`, reads as that
+character everywhere in a key, so `p＠ssword`, `pa＄＄word`, `＄ecret`, `p﹫ss`
+and `api＿key` are redacted exactly as their ASCII forms are. So does a
+hyphen or full-stop look-alike from the Unicode confusables list that is not a
+compatibility form: the hyphens U+2010, U+2011, U+2012, U+2013 and U+2043, the
+minus signs U+2212, U+02D7 and U+2796, U+FE58, U+06D4, U+1BF3 and U+10191 read
+as `-`, and the full stops U+3002, U+FF61, U+0701, U+0702, U+A60E, U+ABEC,
+U+10A50 and U+1D16D read as `.`, so `api‐key`, `access−key` and `private。key`
+are redacted like `api-key`, `access-key` and `private.key`.
+A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
+value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
 The same rules apply to the job object that fills `options`, to the prompt,
 the negative prompt, the model and the purpose. A prompt that held a
@@ -285,7 +383,7 @@ to a file or to a folder, is never followed. Each one is listed in `failures`
 with the reason "a link is not followed", and the rest of the import goes on. A batch folder that is a
 link is listed and not imported, even when it points inside the root or
 outside it. A batch whose `manifest.json` is a link is left out, and the link
-is listed. Dry run lists them too.
+is listed with the reason "the manifest is a link". Dry run lists them too.
 
 ## Chunks
 
@@ -320,12 +418,22 @@ answers, so a secret-named key cannot leak through the output. The CLI prints on
 `dropped keys`, the path, `dropped`, `redacted values`, `redacted`, tab
 separated.
 
-Each of the three lists (`failures`, `cleanup_failures`, `dropped_keys`) holds
-at most 1000 entries. Past that, the extra entries are not listed but counted
-exactly in `failures_omitted`, `cleanup_failures_omitted` and
-`dropped_keys_omitted`, so a large import with a flood of refused files
-returns a bounded answer. The CLI adds a `refused`, `cleanup` or
-`dropped keys` line reading `N more not listed` after a list that was cut.
+The three lists (`failures`, `cleanup_failures`, `dropped_keys`) share one
+budget of 1000 named lines in total, whatever the kind. Past that, the extra
+entries are not listed but counted exactly in `failures_omitted`,
+`cleanup_failures_omitted` and `dropped_keys_omitted`, so a large import
+returns a bounded answer.
+
+Refusals and cleanup come first. When the budget is full, a new refusal or
+cleanup message takes the place of the last listed dropped-key record, which
+moves to `dropped_keys_omitted`. A dropped-key record never displaces anything:
+past the budget it is only counted. So a batch with many dropped keys still
+names its refusals, up to the 1000 lines.
+
+The CLI prints the named lines, then, when any count is above zero, one tab
+separated `omitted` line with a count per kind:
+`omitted`, then `refused R, cleanup C, dropped keys D not listed`, where R, C
+and D are the three counts.
 
 Paths in the report are relative to the imported folder. A client reply follows
 the rule in [mcp.md](mcp.md#paths-in-replies). The full path goes only to the

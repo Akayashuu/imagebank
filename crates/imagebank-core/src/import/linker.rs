@@ -1,13 +1,20 @@
+#[cfg(test)]
+use std::cell::Cell;
+use std::cell::OnceCell;
 use std::io;
 use std::path::Path;
 use std::string::FromUtf8Error;
+use std::sync::Arc;
 
 mod index;
 mod locations;
+mod options;
+mod parse;
 
 pub(super) use self::index::IndexOverflow;
 use self::index::{Index, MAX_REFERENCE_SEPARATORS};
-use self::locations::{Locations, MAX_JOB_DEPTH};
+use self::locations::{LocationBudget, Locations, MAX_JOB_DEPTH};
+use self::options::{JobOptions, MAX_JOB_OPTIONS_BYTES};
 use serde_json::{Map, Value};
 use thiserror::Error;
 
@@ -18,6 +25,11 @@ use crate::error::BankError;
 use crate::name::Slug;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+
+#[cfg(test)]
+thread_local! {
+    static JOB_SCRUBS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[derive(Debug, Error)]
 pub(super) enum ManifestError {
@@ -31,6 +43,10 @@ pub(super) enum ManifestError {
     NotAnObject,
     #[error(transparent)]
     Index(#[from] IndexOverflow),
+    #[error(transparent)]
+    Budget(#[from] LocationBudget),
+    #[error("the manifest is larger than {MAX_MANIFEST_BYTES} bytes, the most the importer reads")]
+    TooLarge,
 }
 
 #[derive(Debug)]
@@ -38,13 +54,45 @@ pub(super) struct Manifest {
     document: Value,
     locations: Locations,
     index: Index,
+    scrubbed: Vec<OnceCell<Option<Box<ScrubbedJob>>>>,
+}
+
+pub(super) enum Linking {
+    Unlinked,
+    Linked(ScrubbedGeneration),
+    Refused(String),
+}
+
+#[derive(Debug)]
+pub(crate) struct ScrubbedGeneration(Generation);
+
+impl ScrubbedGeneration {
+    pub(crate) fn into_generation(self) -> Generation {
+        self.0
+    }
+}
+
+#[derive(Debug)]
+struct ScrubbedJob {
+    model: Option<String>,
+    prompt: Option<String>,
+    negative: Option<String>,
+    seed: Option<i64>,
+    size: Option<u32>,
+    options: JobOptions,
+    scrub: Redaction,
 }
 
 impl ManifestError {
     pub(super) fn rebased(self, base: &Path, root: &Path) -> Self {
         match self {
             Self::File(error) => Self::File(error.rebased(base, root)),
-            other @ (Self::Encoding(_) | Self::Json(_) | Self::NotAnObject | Self::Index(_)) => other,
+            other @ (Self::Encoding(_)
+            | Self::Json(_)
+            | Self::NotAnObject
+            | Self::Index(_)
+            | Self::Budget(_)
+            | Self::TooLarge) => other,
         }
     }
 }
@@ -63,19 +111,24 @@ impl Manifest {
     }
 
     pub(super) fn parse(text: &str) -> Result<Self, ManifestError> {
-        let document: Value = serde_json::from_str(text).map_err(ManifestError::Json)?;
+        if u64::try_from(text.len()).unwrap_or(u64::MAX) > MAX_MANIFEST_BYTES {
+            return Err(ManifestError::TooLarge);
+        }
+        let document = parse::read(text)?;
         if !document.is_object() {
             return Err(ManifestError::NotAnObject);
         }
-        let locations = Locations::collect(&document);
+        let locations = Locations::collect(&document)?;
         let index = Index::build(locations.jobs.iter().enumerate().filter_map(|(position, &node)| {
             let job = locations.value_at(&document, node)?.as_object()?;
             Some((position, job))
         }))?;
+        let scrubbed = (0..locations.jobs.len()).map(|_| OnceCell::new()).collect();
         Ok(Self {
             document,
             locations,
             index,
+            scrubbed,
         })
     }
 
@@ -108,24 +161,84 @@ impl Manifest {
         relative_path: &str,
         generator: &Slug,
         findings: &mut Redaction,
-    ) -> Result<Option<Generation>, IndexOverflow> {
-        let Some(job) = self.job_for(relative_path)? else {
-            return Ok(None);
+    ) -> Result<Linking, IndexOverflow> {
+        let Some(position) = self.position_for(relative_path)? else {
+            return Ok(Linking::Unlinked);
         };
-        let mut options = job.clone();
-        secrets::strip_object(&mut options, findings);
-        Ok(Some(Generation {
+        let Some(job) = self.scrubbed_job(position) else {
+            return Ok(Linking::Unlinked);
+        };
+        let options = match &job.options {
+            JobOptions::Kept(options) => options,
+            JobOptions::TooLarge { bytes } => {
+                return Ok(Linking::Refused(self.refusal_reason(position, *bytes)));
+            }
+        };
+        findings.dropped = findings.dropped.saturating_add(job.scrub.dropped);
+        findings.redacted = findings.redacted.saturating_add(job.scrub.redacted);
+        Ok(Linking::Linked(ScrubbedGeneration(Generation {
             generator: generator.clone(),
-            model: scrubbed(first_text(job, &["model", "model_name"]), findings)
-                .or_else(|| self.batch_model(findings)),
-            prompt: scrubbed(first_text(job, &["description", "prompt", "action"]), findings),
-            negative: scrubbed(first_text(job, &["negative", "negative_description"]), findings),
+            model: job.model.clone(),
+            prompt: job.prompt.clone(),
+            negative: job.negative.clone(),
+            seed: job.seed,
+            size: job.size,
+            options: Arc::clone(options),
+        })))
+    }
+
+    pub(super) fn refused_jobs(&self) -> Vec<String> {
+        (0..self.locations.jobs.len())
+            .filter_map(|position| {
+                let job = self.scrubbed_job(position)?;
+                let JobOptions::TooLarge { bytes } = job.options else {
+                    return None;
+                };
+                Some(self.refusal_reason(position, bytes))
+            })
+            .collect()
+    }
+
+    fn refusal_reason(&self, position: usize, bytes: usize) -> String {
+        let pointer = self
+            .locations
+            .jobs
+            .get(position)
+            .map_or_else(String::new, |&node| self.locations.pointer(node));
+        format!(
+            "the job at {pointer} has options of {bytes} bytes, above the limit of {MAX_JOB_OPTIONS_BYTES} bytes, so the job is refused and none of its images is imported"
+        )
+    }
+
+    fn scrubbed_job(&self, position: usize) -> Option<&ScrubbedJob> {
+        self.scrubbed
+            .get(position)?
+            .get_or_init(|| self.scrub(position).map(Box::new))
+            .as_deref()
+    }
+
+    fn scrub(&self, position: usize) -> Option<ScrubbedJob> {
+        #[cfg(test)]
+        JOB_SCRUBS.with(|count| count.set(count.get().saturating_add(1)));
+        let job = self.job(position)?;
+        let mut scrub = Redaction::default();
+        let mut options = job.clone();
+        secrets::strip_object(&mut options, &mut scrub);
+        let model = scrubbed(first_text(job, &["model", "model_name"]), &mut scrub)
+            .or_else(|| self.batch_model(&mut scrub));
+        let prompt = scrubbed(first_text(job, &["description", "prompt", "action"]), &mut scrub);
+        let negative = scrubbed(first_text(job, &["negative", "negative_description"]), &mut scrub);
+        Some(ScrubbedJob {
+            model,
+            prompt,
+            negative,
             seed: job.get("seed").and_then(Value::as_i64),
             size: ["size", "image_size", "output_size"]
                 .iter()
                 .find_map(|key| job.get(*key).and_then(pixel_size)),
-            options,
-        }))
+            options: JobOptions::check(options),
+            scrub,
+        })
     }
 
     fn batch_model(&self, findings: &mut Redaction) -> Option<String> {
@@ -160,12 +273,11 @@ impl Manifest {
         references.chain(nested).collect()
     }
 
-    fn job_for(&self, relative_path: &str) -> Result<Option<&Map<String, Value>>, IndexOverflow> {
-        let position = match self.index.best_reference(relative_path)? {
-            Some(position) => Some(position),
-            None => self.index.named(file_stem(relative_path))?,
-        };
-        Ok(position.and_then(|position| self.job(position)))
+    fn position_for(&self, relative_path: &str) -> Result<Option<usize>, IndexOverflow> {
+        match self.index.best_reference(relative_path)? {
+            Some(position) => Ok(Some(position)),
+            None => self.index.named(file_stem(relative_path)),
+        }
     }
 
     fn job(&self, position: usize) -> Option<&Map<String, Value>> {
@@ -209,124 +321,7 @@ fn scrubbed(text: Option<String>, findings: &mut Redaction) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::fs;
-    use std::os::unix::fs::symlink;
-
-    use super::*;
-
-    fn manifest(text: &str) -> Manifest {
-        Manifest::parse(text).unwrap()
-    }
-
-    fn pixellab() -> Slug {
-        "pixellab".parse().unwrap()
-    }
-
-    #[test]
-    fn a_manifest_reached_through_a_linked_folder_is_refused() {
-        let directory = tempfile::tempdir().unwrap();
-        let root = directory.path().join("root");
-        let outside = directory.path().join("outside");
-        fs::create_dir_all(&root).unwrap();
-        fs::create_dir_all(&outside).unwrap();
-        fs::write(outside.join("manifest.json"), "{}").unwrap();
-        symlink(&outside, root.join("batch")).unwrap();
-        let held = crate::HeldRoot::open(&root).unwrap();
-        let outcome = Manifest::load(&Tree::new(&held, Path::new("")), Path::new("batch/manifest.json"));
-        assert!(matches!(outcome, Err(ManifestError::File(_))));
-    }
-
-    #[test]
-    fn an_exact_path_wins_over_a_name_match() {
-        let batch = manifest(
-            r#"{"api":{"model_name":"generate_image_new"},"jobs":[
-                {"name":"casino_a","description":"wrong one","seed":1},
-                {"name":"other","description":"purple dice pet","seed":11,"size":256,
-                 "output":"sources/concepts/casino_a.png"}]}"#,
-        );
-        let generation = batch
-            .generation(
-                "sources/concepts/casino_a.png",
-                &pixellab(),
-                &mut Redaction::default(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(generation.prompt.as_deref(), Some("purple dice pet"));
-        assert_eq!(generation.seed, Some(11));
-        assert_eq!(generation.size, Some(256));
-        assert_eq!(generation.model.as_deref(), Some("generate_image_new"));
-    }
-
-    #[test]
-    fn frames_link_to_the_job_owning_their_folder() {
-        let batch = manifest(
-            r#"{"steps":[{"jobs":[
-                {"name":"walk","description":"walk cycle","output":"sources/anim"},
-                {"name":"walk_north","description":"north walk","output":"sources/anim/north"}]}]}"#,
-        );
-        let generation = batch
-            .generation(
-                "sources/anim/north/frame_0.png",
-                &pixellab(),
-                &mut Redaction::default(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(generation.prompt.as_deref(), Some("north walk"));
-    }
-
-    #[test]
-    fn an_animation_job_gives_its_action_as_prompt() {
-        let batch = manifest(
-            r#"{"jobs":[{"name":"eating","action":"munches a fish","source":"sources/animations/eating/"}]}"#,
-        );
-        let generation = batch
-            .generation(
-                "sources/animations/eating/f000.png",
-                &pixellab(),
-                &mut Redaction::default(),
-            )
-            .unwrap()
-            .unwrap();
-        assert_eq!(generation.prompt.as_deref(), Some("munches a fish"));
-    }
-
-    #[test]
-    fn a_job_named_after_the_stem_is_the_last_resort() {
-        let batch = manifest(r#"{"jobs":[{"name":"hero","prompt":"a knight"}]}"#);
-        let generation = batch
-            .generation("out/hero.png", &pixellab(), &mut Redaction::default())
-            .unwrap()
-            .unwrap();
-        assert_eq!(generation.prompt.as_deref(), Some("a knight"));
-        assert!(
-            batch
-                .generation("out/villain.png", &pixellab(), &mut Redaction::default())
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn secrets_never_reach_options_or_metadata() {
-        let batch = manifest(
-            r#"{"purpose":"pets","api_key":"k","api":{"token":"t"},
-                "jobs":[{"name":"hero","prompt":"x","auth":{"password":"p"}}]}"#,
-        );
-        let mut findings = Redaction::default();
-        let generation = batch
-            .generation("hero.png", &pixellab(), &mut findings)
-            .unwrap()
-            .unwrap();
-        let metadata = batch.metadata(&mut findings);
-        assert!(!Value::Object(generation.options).to_string().contains("password"));
-        assert!(!Value::Object(metadata).to_string().contains("api_key"));
-        assert_eq!(batch.purpose(&mut findings), "pets");
-        assert!(findings.dropped > 0);
-    }
-}
+mod tests;
 
 #[cfg(test)]
 mod index_tests;

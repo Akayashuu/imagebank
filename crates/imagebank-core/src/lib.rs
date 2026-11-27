@@ -37,6 +37,7 @@ mod private_file;
 mod refusal;
 mod report;
 mod root;
+mod staged;
 mod text;
 
 pub use annotation::{

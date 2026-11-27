@@ -10,12 +10,13 @@ use std::mem;
 use std::path::{Path, PathBuf};
 
 use self::discover::{Batch, ImageName, discover, image_names};
-use self::linker::{IndexOverflow, Manifest};
+pub(crate) use self::linker::ScrubbedGeneration;
+use self::linker::{IndexOverflow, Linking, Manifest};
 pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
 use self::secrets::Redaction;
 use self::tree::Tree;
 use crate::annotation::AnnotationChange;
-use crate::bank::{Bank, StagedImage};
+use crate::bank::{Bank, ScrubbedEntry, StagedImage};
 use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
@@ -143,8 +144,11 @@ impl Bank {
         let mut report = discovery.report;
         report.dry_run = options.dry_run;
         for batch in discovery.batches {
+            let added_before = report.added;
             self.import_batch(&tree, &batch, options, actor, &mut report)?;
-            report.collections = report.collections.saturating_add(1);
+            if report.added > added_before {
+                report.collections = report.collections.saturating_add(1);
+            }
         }
         Ok(report)
     }
@@ -183,7 +187,7 @@ impl Bank {
         };
         let mut chunk = Chunk::default();
         for (path, named) in image_names(batch) {
-            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report)?;
+            Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
             if chunk.is_full() {
                 self.flush_chunk(&mut chunk, actor, report)?;
             }
@@ -200,6 +204,12 @@ impl Bank {
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         for reason in manifest.unlinkable() {
+            report.refuse(ImportFailure {
+                path: manifest_path.to_path_buf(),
+                reason,
+            });
+        }
+        for reason in manifest.refused_jobs() {
             report.refuse(ImportFailure {
                 path: manifest_path.to_path_buf(),
                 reason,
@@ -223,17 +233,17 @@ impl Bank {
         named: ImageName,
         chunk: &mut Chunk,
         report: &mut ImportReport,
-    ) -> Result<(), BankError> {
+    ) {
         let (relative_path, name) = match named {
             ImageName::Named { relative, name } => (relative, name),
             ImageName::Refused(reason) => {
                 report.refuse(ImportFailure { path, reason });
-                return Ok(());
+                return;
             }
         };
         if taken.is_taken(name.as_str()) {
             report.skipped = report.skipped.saturating_add(1);
-            return Ok(());
+            return;
         }
         if let Some(other) = taken.confusable_with(name.as_str()) {
             let refusal = BankError::Confusable {
@@ -246,35 +256,44 @@ impl Bank {
                 path,
                 reason: refusal.to_string(),
             });
-            return Ok(());
+            return;
         }
         let mut findings = Redaction::default();
-        let linked = intake.manifest.map_or(Ok(None), |manifest| {
+        let linked = intake.manifest.map_or(Ok(Linking::Unlinked), |manifest| {
             manifest.generation(&relative_path, &intake.options.generator, &mut findings)
         });
         record_findings(report, path.clone(), &findings);
         let generation = match linked {
-            Ok(generation) => generation,
+            Ok(Linking::Linked(generation)) => Some(generation),
+            Ok(Linking::Unlinked) => None,
+            Ok(Linking::Refused(reason)) => {
+                report.refuse(ImportFailure { path, reason });
+                return;
+            }
             Err(error) => {
                 report.refuse(link_failure(path, &error));
-                return Ok(());
+                return;
             }
         };
-        let entry = NewEntry {
-            project: intake.options.project.clone(),
-            collection: intake.batch.collection.clone(),
-            name,
-            origin: Origin::Imported,
-            source_path: source_label(&path),
+        let staged_entry = ScrubbedEntry::with_generation(
+            NewEntry {
+                project: intake.options.project.clone(),
+                collection: intake.batch.collection.clone(),
+                name,
+                origin: Origin::Imported,
+                source_path: source_label(&path),
+                generation: None,
+                annotation: AnnotationChange::default(),
+            },
             generation,
-            annotation: AnnotationChange::default(),
-        };
-        if let Err(refused) = entry.scrubbed().0.check_text_limits() {
+        );
+        let entry = staged_entry.entry();
+        if let Err(refused) = entry.check_text_limits() {
             report.refuse(ImportFailure {
                 path,
                 reason: refused.to_string(),
             });
-            return Ok(());
+            return;
         }
         let reserved = entry.name.as_str().to_owned();
         if intake.options.dry_run {
@@ -286,17 +305,12 @@ impl Bank {
                         .linked
                         .saturating_add(u64::from(entry.generation.is_some()));
                 }
-                Err(BankError::Image(refused)) => report.refuse(ImportFailure {
+                Err(error) => report.refuse(ImportFailure {
                     path,
-                    reason: refused.to_string(),
+                    reason: image_refusal(&error),
                 }),
-                Err(BankError::Io { .. }) => report.refuse(ImportFailure {
-                    path,
-                    reason: UNREADABLE_FILE.to_owned(),
-                }),
-                Err(error) => return Err(error),
             }
-            return Ok(());
+            return;
         }
         let staged = read_image(intake.tree, &path).and_then(|bytes| {
             let image = ImageInfo::read(&bytes)?;
@@ -307,22 +321,16 @@ impl Bank {
                 taken.reserve(&reserved);
                 chunk.push(StagedImage {
                     path,
-                    entry,
+                    entry: staged_entry,
                     image,
                     bytes,
                 });
             }
-            Err(BankError::Image(refused)) => report.refuse(ImportFailure {
+            Err(error) => report.refuse(ImportFailure {
                 path,
-                reason: refused.to_string(),
+                reason: image_refusal(&error),
             }),
-            Err(BankError::Io { .. }) => report.refuse(ImportFailure {
-                path,
-                reason: UNREADABLE_FILE.to_owned(),
-            }),
-            Err(error) => return Err(error),
         }
-        Ok(())
     }
 
     fn flush_chunk(
@@ -343,7 +351,7 @@ impl Bank {
             match outcome {
                 Ok(Some(_)) => {
                     report.added = report.added.saturating_add(1);
-                    if item.entry.generation.is_some() {
+                    if item.entry.entry().generation.is_some() {
                         report.linked = report.linked.saturating_add(1);
                     }
                 }
@@ -388,6 +396,13 @@ fn link_failure(path: PathBuf, error: &IndexOverflow) -> ImportFailure {
     }
 }
 
+fn image_refusal(error: &BankError) -> String {
+    if let BankError::Io { .. } = error {
+        return UNREADABLE_FILE.to_owned();
+    }
+    error.import_reason()
+}
+
 fn read_image(tree: &Tree<'_>, path: &Path) -> Result<Vec<u8>, BankError> {
     tree.read(path, u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX))
 }
@@ -404,3 +419,5 @@ fn record_findings(report: &mut ImportReport, path: PathBuf, findings: &Redactio
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod walk_tests;

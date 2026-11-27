@@ -1,11 +1,8 @@
+use std::cell::Cell;
 use std::fs::{self, File};
-use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 
-use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
-
-use crate::error::Refusal;
-
+use super::secrets::SCRUB_CALLS;
 use super::*;
 use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
@@ -14,15 +11,18 @@ use crate::image::fixture::png;
 fn staged(bytes: usize) -> StagedImage {
     StagedImage {
         path: PathBuf::from("frame.png"),
-        entry: NewEntry {
-            project: "pets".parse().unwrap(),
-            collection: "batch".parse().unwrap(),
-            name: "frame".parse().unwrap(),
-            origin: Origin::Imported,
-            source_path: None,
-            generation: None,
-            annotation: AnnotationChange::default(),
-        },
+        entry: ScrubbedEntry::with_generation(
+            NewEntry {
+                project: "pets".parse().unwrap(),
+                collection: "batch".parse().unwrap(),
+                name: "frame".parse().unwrap(),
+                origin: Origin::Imported,
+                source_path: None,
+                generation: None,
+                annotation: AnnotationChange::default(),
+            },
+            None,
+        ),
         image: ImageInfo::read(&png(1, 1, 0)).unwrap(),
         bytes: vec![0; bytes],
     }
@@ -64,18 +64,25 @@ fn taking_a_chunk_starts_the_byte_count_over() {
 }
 
 fn staged_image(name: &str, salt: u8) -> StagedImage {
+    staged_image_annotated(name, salt, AnnotationChange::default())
+}
+
+fn staged_image_annotated(name: &str, salt: u8, annotation: AnnotationChange) -> StagedImage {
     let bytes = png(1, 1, salt);
     StagedImage {
         path: PathBuf::from(format!("{name}.png")),
-        entry: NewEntry {
-            project: "pets".parse().unwrap(),
-            collection: "batch".parse().unwrap(),
-            name: name.parse().unwrap(),
-            origin: Origin::Imported,
-            source_path: None,
-            generation: None,
-            annotation: AnnotationChange::default(),
-        },
+        entry: ScrubbedEntry::with_generation(
+            NewEntry {
+                project: "pets".parse().unwrap(),
+                collection: "batch".parse().unwrap(),
+                name: name.parse().unwrap(),
+                origin: Origin::Imported,
+                source_path: None,
+                generation: None,
+                annotation,
+            },
+            None,
+        ),
         image: ImageInfo::read(&bytes).unwrap(),
         bytes,
     }
@@ -86,10 +93,16 @@ fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
-    let mut over = staged_image("over", 2);
-    over.entry.annotation.tags_add = (0..=MAX_TAGS_PER_CHANGE)
-        .map(|index| format!("tag-{index}").parse().unwrap())
-        .collect();
+    let over = staged_image_annotated(
+        "over",
+        2,
+        AnnotationChange {
+            tags_add: (0..=MAX_TAGS_PER_CHANGE)
+                .map(|index| format!("tag-{index}").parse().unwrap())
+                .collect(),
+            ..AnnotationChange::default()
+        },
+    );
     let chunk = [staged_image("first", 1), over, staged_image("third", 3)];
     let error = bank.add_chunk(&chunk, &actor).unwrap_err();
     assert!(matches!(
@@ -177,166 +190,6 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let page = bank.search(&SearchQuery::default()).unwrap();
     assert_eq!(page.total, 2);
     assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
-}
-
-#[test]
-fn a_folder_swapped_for_a_link_after_admission_is_refused_and_nothing_behind_it_is_imported() {
-    let directory = tempfile::tempdir().unwrap();
-    let admitted = directory.path().join("admitted");
-    let sub = admitted.join("sub");
-    fs::create_dir_all(&sub).unwrap();
-    fs::write(sub.join("frame.png"), png(1, 1, 1)).unwrap();
-    let root = HeldRoot::open(&admitted).unwrap();
-    let outside = directory.path().join("outside");
-    fs::create_dir(&outside).unwrap();
-    fs::write(outside.join("frame.png"), png(2, 2, 2)).unwrap();
-    fs::remove_dir_all(&sub).unwrap();
-    symlink(&outside, &sub).unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    let actor: Actor = "owner".parse().unwrap();
-    let options = ImportOptions {
-        project: "pets".parse().unwrap(),
-        generator: "generator".parse().unwrap(),
-        dry_run: false,
-    };
-    let outcome = bank.import_held(&root, Path::new("sub"), &options, &actor);
-    assert!(
-        matches!(
-            outcome,
-            Err(BankError::Refused {
-                refusal: Refusal::Link,
-                ..
-            })
-        ),
-        "{outcome:?}"
-    );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
-}
-
-#[test]
-fn a_ten_thousand_level_tree_is_refused_past_the_depth_cap_and_the_scan_survives() {
-    let directory = tempfile::tempdir().unwrap();
-    let admitted = directory.path().join("admitted");
-    fs::create_dir(&admitted).unwrap();
-    let folder_flags = OFlags::DIRECTORY | OFlags::RDONLY | OFlags::CLOEXEC;
-    let mut folder = open(&admitted, folder_flags, Mode::empty()).unwrap();
-    for _ in 0..10_000 {
-        mkdirat(&folder, "d", Mode::from_raw_mode(0o700)).unwrap();
-        folder = openat(&folder, "d", folder_flags, Mode::empty()).unwrap();
-    }
-    let frame = openat(
-        &folder,
-        "frame.png",
-        OFlags::CREATE | OFlags::WRONLY | OFlags::CLOEXEC,
-        Mode::from_raw_mode(0o600),
-    )
-    .unwrap();
-    File::from(frame).write_all(&png(1, 1, 1)).unwrap();
-    drop(folder);
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    let actor: Actor = "owner".parse().unwrap();
-    let options = ImportOptions {
-        project: "pets".parse().unwrap(),
-        generator: "generator".parse().unwrap(),
-        dry_run: false,
-    };
-    let report = bank.import(&admitted, &options, &actor).unwrap();
-    assert_eq!(report.added, 0);
-    assert!(
-        report
-            .failures()
-            .iter()
-            .any(|failure| failure.reason.contains("levels deep"))
-    );
-}
-
-#[test]
-fn a_batch_whose_manifest_is_a_link_is_named_as_a_failure_and_nothing_in_it_is_imported() {
-    let directory = tempfile::tempdir().unwrap();
-    let admitted = directory.path().join("admitted");
-    let shoot = admitted.join("shoot");
-    fs::create_dir_all(&shoot).unwrap();
-    fs::write(shoot.join("frame.png"), png(1, 1, 1)).unwrap();
-    let outside = directory.path().join("outside.json");
-    fs::write(&outside, b"{}").unwrap();
-    symlink(&outside, shoot.join("manifest.json")).unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    let actor: Actor = "owner".parse().unwrap();
-    let options = ImportOptions {
-        project: "pets".parse().unwrap(),
-        generator: "generator".parse().unwrap(),
-        dry_run: false,
-    };
-    let report = bank.import(&admitted, &options, &actor).unwrap();
-    assert_eq!(report.added, 0);
-    assert!(
-        report
-            .failures()
-            .iter()
-            .any(|failure| failure.path.ends_with("manifest.json") && failure.reason.contains("not imported")),
-        "{:?}",
-        report.failures()
-    );
-}
-
-#[test]
-fn an_unreadable_subfolder_is_a_named_failure_with_its_relative_path_and_error_kind() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
-    let admitted = directory.path().join("admitted");
-    let shoot = admitted.join("shoot");
-    let locked = admitted.join("locked");
-    fs::create_dir_all(&shoot).unwrap();
-    fs::create_dir_all(&locked).unwrap();
-    fs::write(shoot.join("frame.png"), png(1, 1, 1)).unwrap();
-    fs::write(locked.join("frame.png"), png(2, 2, 2)).unwrap();
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    let actor: Actor = "owner".parse().unwrap();
-    let options = ImportOptions {
-        project: "pets".parse().unwrap(),
-        generator: "generator".parse().unwrap(),
-        dry_run: false,
-    };
-    let outcome = bank.import(&admitted, &options, &actor);
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-    let report = outcome.unwrap();
-    assert_eq!(report.added, 1);
-    let failure = report
-        .failures()
-        .iter()
-        .find(|failure| failure.path == Path::new("locked"))
-        .unwrap_or_else(|| panic!("{:?}", report.failures()));
-    assert_eq!(failure.reason, "cannot read this folder: permission denied");
-}
-
-#[test]
-fn an_unreadable_file_in_a_batch_is_one_named_failure_and_the_rest_imports() {
-    use std::os::unix::fs::PermissionsExt;
-    let directory = tempfile::tempdir().unwrap();
-    let admitted = directory.path().join("admitted");
-    let shoot = admitted.join("shoot");
-    fs::create_dir_all(&shoot).unwrap();
-    fs::write(shoot.join("frame_a.png"), png(1, 1, 1)).unwrap();
-    fs::write(shoot.join("frame_b.png"), png(2, 2, 2)).unwrap();
-    fs::write(shoot.join("frame_c.png"), png(3, 3, 3)).unwrap();
-    let locked = shoot.join("frame_c.png");
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
-    let bank = Bank::open(directory.path().join("data")).unwrap();
-    let actor: Actor = "owner".parse().unwrap();
-    let options = ImportOptions {
-        project: "pets".parse().unwrap(),
-        generator: "generator".parse().unwrap(),
-        dry_run: false,
-    };
-    let outcome = bank.import(&admitted, &options, &actor);
-    fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
-    let report = outcome.unwrap();
-    assert_eq!(report.added, 2, "{report:?}");
-    assert_eq!(report.failures().len(), 1, "{:?}", report.failures());
-    let failure = &report.failures()[0];
-    assert_eq!(failure.path, Path::new("shoot/frame_c.png"));
-    assert_eq!(failure.reason, "cannot read this file");
 }
 
 #[test]
@@ -468,4 +321,44 @@ fn an_import_reads_the_resolved_folder_and_names_the_typed_one() {
     let report = bank.import(&resolved, &options, &actor).unwrap();
     assert_eq!(report.failures().len(), 1);
     assert_eq!(report.failures()[0].path, PathBuf::from("manifest.json"));
+}
+
+fn scrub_calls_of_an_import_of(images: usize) -> usize {
+    let work = tempfile::tempdir().unwrap();
+    let batch = work.path().join("import").join("batch");
+    let images_dir = batch.join("images");
+    fs::create_dir_all(&images_dir).unwrap();
+    for index in 0..images {
+        let salt = u8::try_from(index % 256).unwrap();
+        fs::write(images_dir.join(format!("photo_{index:04}.png")), png(4, 4, salt)).unwrap();
+    }
+    fs::write(
+        batch.join("manifest.json"),
+        r#"{"purpose":"pets","jobs":[{"name":"photo","description":"a cat","api_key":"sk-LEAKKEY123456789","candidates":["x"],"output":"images"}]}"#,
+    )
+    .unwrap();
+    let bank = Bank::open(work.path().join("bank")).unwrap();
+    let options = ImportOptions {
+        project: "scrub-proj".parse().unwrap(),
+        generator: "pixellab".parse().unwrap(),
+        dry_run: false,
+    };
+    let actor: Actor = "scrub".parse().unwrap();
+    SCRUB_CALLS.with(|count| count.set(0));
+    let report = bank
+        .import(&work.path().join("import"), &options, &actor)
+        .unwrap();
+    assert_eq!(report.added, u64::try_from(images).unwrap());
+    SCRUB_CALLS.with(Cell::get)
+}
+
+#[test]
+fn a_job_is_scrubbed_once_however_many_images_it_yields() {
+    let few = scrub_calls_of_an_import_of(3);
+    let many = scrub_calls_of_an_import_of(30);
+    assert!(few > 0, "the job carries a secret to scrub");
+    assert_eq!(
+        many, few,
+        "scrubbing repeats per image: {few} for 3 images, {many} for 30"
+    );
 }

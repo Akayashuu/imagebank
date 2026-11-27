@@ -1,6 +1,8 @@
 //! An add keeps no generation secret: a secret-named key and a token-shaped value leave no trace.
 
 use imagebank_core::{AnnotationChange, Generation, NewEntry, Origin};
+use std::sync::Arc;
+
 use serde_json::{Map, json};
 
 mod support;
@@ -24,7 +26,7 @@ fn leaky_entry(name: &str) -> NewEntry {
         source_path: None,
         generation: Some(Generation {
             prompt: Some(format!("a fox, token {TOKEN_VALUE}")),
-            options,
+            options: Arc::new(options),
             ..Generation::by(slug("pixellab"))
         }),
         annotation: AnnotationChange::default(),
@@ -52,4 +54,20 @@ fn the_add_report_counts_the_drops_and_redactions_without_their_values() {
     let reported = serde_json::to_string(&added).unwrap();
     assert!(!reported.contains("LEAK"), "{reported}");
     assert!(!reported.contains("api_key"), "{reported}");
+}
+
+#[test]
+fn the_store_scrubs_the_generation_prompt_it_is_given() {
+    let (_directory, bank) = bank();
+    let mut entry = leaky_entry("fox");
+    entry.generation = Some(Generation {
+        prompt: Some(format!("a fox {TOKEN_VALUE} at dusk")),
+        ..Generation::by(slug("pixellab"))
+    });
+    let added = bank.add(png(8, 8, 3), &entry, &owner()).unwrap();
+    let stored = serde_json::to_value(bank.get(added.id).unwrap()).unwrap();
+    assert_eq!(
+        stored["generation"]["prompt"], "a fox [redacted] at dusk",
+        "{stored}"
+    );
 }

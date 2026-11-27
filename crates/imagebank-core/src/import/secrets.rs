@@ -1,10 +1,22 @@
+#[cfg(test)]
+use std::cell::Cell;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+mod keyed;
+mod keyed_fold;
+
 const REDACTED: &str = "[redacted]";
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SCRUB_CALLS: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SETTLE_PASSES: Cell<usize> = const { Cell::new(0) };
+    pub(crate) static SETTLE_CAP_HITS: Cell<usize> = const { Cell::new(0) };
+}
 
 const ALLOWED_KEYS: &[&str] = &[
     "action",
@@ -81,16 +93,8 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     ),
     (r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@", "$1"),
     (
-        r"(?i)([a-z0-9_.-]*(?:secret|token|password|passwd|authorization|api[_-]?key|private[_-]?key|access[_-]?key))\s*[=:]\s*[A-Za-z0-9._~+/=-]{16,}",
-        "$1=[redacted]",
-    ),
-    (
         r"(?i)(\bauthorization[ \t]*:[ \t]*)[A-Za-z][A-Za-z0-9-]*[ \t]+[A-Za-z0-9._~+/=-]{8,}[^\n]*",
         "$1[redacted]",
-    ),
-    (
-        r"(?i)((?:secret|token|password|passwd|passphrase|credentials?|authorization|api[_-]?key|private[_-]?key|access[_-]?key)[ \t]*[=:][ \t]*)[^\s,;\x22'\n]+([,;\x22'\n]|$)",
-        "$1[redacted]$2",
     ),
     (
         r"\b(?:gh[pousr]_|github_pat_|glpat-|xox[abposr]-|hf_|sk-|AKIA)[A-Za-z0-9_-]{8,}",
@@ -170,13 +174,35 @@ fn strip_fields(object: &mut Map<String, Value>, parent: Option<&str>, findings:
     }
 }
 
+const MAX_REDACTION_PASSES: usize = 8;
+
 pub(crate) fn scrub_text(text: &str, findings: &mut Redaction) -> String {
-    match redact(text) {
-        Some(clean) => {
-            findings.redacted = findings.redacted.saturating_add(1);
-            clean
-        }
-        None => text.to_owned(),
+    #[cfg(test)]
+    SCRUB_CALLS.with(|count| count.set(count.get().saturating_add(1)));
+    let Some(mut clean) = redact(text) else {
+        return text.to_owned();
+    };
+    findings.redacted = findings.redacted.saturating_add(1);
+    let mut passes = 1;
+    while passes < MAX_REDACTION_PASSES {
+        passes = passes.saturating_add(1);
+        let Some(next) = redact(&clean) else {
+            #[cfg(test)]
+            record_settling(passes, false);
+            return clean;
+        };
+        clean = next;
+    }
+    #[cfg(test)]
+    record_settling(passes, true);
+    clean
+}
+
+#[cfg(test)]
+fn record_settling(passes: usize, capped: bool) {
+    SETTLE_PASSES.with(|max| max.set(max.get().max(passes)));
+    if capped {
+        SETTLE_CAP_HITS.with(|hits| hits.set(hits.get().saturating_add(1)));
     }
 }
 
@@ -216,6 +242,9 @@ fn redact(text: &str) -> Option<String> {
     for (pattern, replacement) in CREDENTIAL_PATTERNS.iter() {
         clean = pattern.replace_all(&clean, *replacement).into_owned();
     }
+    if let Some(keyed) = keyed::redact_keyed_values(&clean) {
+        clean = keyed;
+    }
     (clean != text).then_some(clean)
 }
 
@@ -239,5 +268,21 @@ fn is_base64_blob(text: &str) -> bool {
         && text.bytes().any(|byte| byte.is_ascii_digit())
 }
 
+#[cfg(test)]
+mod compatibility_symbol_tests;
+#[cfg(test)]
+mod digit_look_alike_tests;
+#[cfg(test)]
+mod idempotence_tests;
+#[cfg(test)]
+mod keyed_reference_tests;
+#[cfg(test)]
+mod keyed_scale_tests;
+#[cfg(test)]
+mod nested_key_tests;
+#[cfg(test)]
+mod over_redaction_tests;
+#[cfg(test)]
+mod separator_tests;
 #[cfg(test)]
 mod tests;

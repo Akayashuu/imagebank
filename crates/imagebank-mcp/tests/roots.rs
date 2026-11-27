@@ -9,23 +9,10 @@ use imagebank_mcp::{AllowedRoots, McpServer, RootError};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-#[cfg(test)]
-fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
+#[path = "support/png.rs"]
+mod png;
 
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes
-}
+use png::png;
 
 #[cfg(test)]
 fn tool_call(base: &Path, roots: AllowedRoots, name: &str, arguments: &Value) -> Value {
@@ -211,6 +198,38 @@ fn a_linked_batch_folder_pointing_outside_is_not_imported_under_an_allowed_root(
             && failure["reason"].as_str().unwrap().contains("not followed")
     });
     assert!(listed, "the link should be listed as not followed: {report}");
+}
+
+#[test]
+fn a_linked_manifest_in_an_allowed_batch_is_one_failure_and_its_batch_is_not_counted() {
+    let (base, allowed, outside) = layout();
+    let batch = allowed.join("pets");
+    fs::create_dir(&batch).unwrap();
+    fs::write(batch.join("casino_a.png"), png(2)).unwrap();
+    let creds = outside.join("creds.json");
+    fs::write(&creds, r#"{"purpose":"pets"}"#).unwrap();
+    symlink(&creds, batch.join("manifest.json")).unwrap();
+    let result = tool_call(
+        base.path(),
+        roots_of(&allowed),
+        "bank_import",
+        &json!({"path": allowed, "project": "enderbot", "dry_run": true}),
+    );
+    assert_admitted(&result);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    let report: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(report["added"], json!(0), "{report}");
+    assert_eq!(report["collections"], json!(0), "{report}");
+    let failures = report["failures"].as_array().unwrap();
+    assert_eq!(failures.len(), 1, "{report}");
+    assert_eq!(failures[0]["path"], json!("pets/manifest.json"), "{report}");
+    assert!(
+        failures[0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("the manifest is a link"),
+        "{report}"
+    );
 }
 
 #[test]

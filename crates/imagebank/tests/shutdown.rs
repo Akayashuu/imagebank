@@ -26,10 +26,14 @@ fn upload_request() -> Vec<u8> {
     image.extend_from_slice(&[0, 0, 0, 13]);
     image.extend_from_slice(b"IHDR");
     image.extend_from_slice(&[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]);
-    image.extend_from_slice(&[0; 4]);
+    image.extend_from_slice(&crc32(b"IHDR", &[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]).to_be_bytes());
+    image.extend_from_slice(&[0, 0, 0, 1]);
+    image.extend_from_slice(b"IDAT");
+    image.extend_from_slice(&[1]);
+    image.extend_from_slice(&crc32(b"IDAT", &[1]).to_be_bytes());
     image.extend_from_slice(&[0, 0, 0, 0]);
     image.extend_from_slice(b"IEND");
-    image.extend_from_slice(&[0; 4]);
+    image.extend_from_slice(&crc32(b"IEND", &[]).to_be_bytes());
     let mut body = format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"stop.png\"\r\nContent-Type: image/png\r\n\r\n"
     )
@@ -97,4 +101,19 @@ fn sigterm_stops_the_server_while_an_upload_waits_behind_a_collection() {
         "the server did not exit within {EXIT_BOUND:?} of SIGTERM"
     );
     assert!(answer.starts_with("HTTP/1.1 503"), "unexpected answer: {answer}");
+}
+
+fn crc32(kind: &[u8], data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in kind.iter().chain(data) {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xedb8_8320
+            } else {
+                crc >> 1
+            };
+        }
+    }
+    !crc
 }

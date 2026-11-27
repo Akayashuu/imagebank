@@ -15,7 +15,7 @@ use crate::annotation::AnnotationChange;
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{NewEntry, Origin};
 use crate::error::{BankError, IndexAction, Refusal};
-use crate::image::ImageInfo;
+use crate::image::{ImageInfo, fixture};
 use crate::listing::SearchQuery;
 use crate::name::{Actor, Slug};
 use crate::root::PinnedDir;
@@ -23,19 +23,7 @@ use crate::root::PinnedDir;
 const INIT: &str = include_str!("../../migrations/0001_init.sql");
 
 fn png(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 8, 0, 0, 0, 8, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
-
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&[0; 4]);
-    bytes
+    fixture::png(8, 8, salt)
 }
 
 fn open_in(directory: &Path, name: &str) -> Catalog {

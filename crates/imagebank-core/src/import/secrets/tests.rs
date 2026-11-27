@@ -211,7 +211,6 @@ fn jwts_provider_keys_and_cookie_headers_are_redacted_in_values() {
 #[test]
 fn english_prose_with_secret_words_is_left_intact() {
     for text in [
-        "a token: a gold coin on a table",
         "a bearer carrying a sword across the hall",
         "my db password is hunter2",
         "the cookie: a chocolate chip on a plate",
@@ -249,15 +248,92 @@ fn a_secret_word_before_a_single_token_redacts_it_whatever_its_length() {
 }
 
 #[test]
-fn a_secret_word_followed_by_prose_is_left_intact_at_any_length() {
-    for text in [
-        "a token: a gold coin on a table",
-        "password: the gold key is here",
+fn a_secret_word_followed_by_prose_redacts_the_rest_of_the_line() {
+    for (text, leaked) in [
+        ("a token: a gold coin on a table", "gold coin"),
+        ("password: the gold key is here", "gold key"),
+        ("password: correct horse battery staple", "horse battery"),
     ] {
         let (clean, findings) = scrubbed(text);
-        assert_eq!(clean, text);
-        assert_eq!(findings.dropped + findings.redacted, 0);
+        assert!(!clean.contains(leaked), "{text:?} leaked {leaked}: {clean:?}");
+        assert_eq!(findings.dropped + findings.redacted, 1, "{text:?}");
     }
+}
+
+fn assert_keyed_secret_redacted(text: &str, leaked: &str) {
+    let (clean, findings) = scrubbed(text);
+    assert!(!clean.contains(leaked), "{text:?} leaked {leaked}: {clean:?}");
+    assert_eq!(findings.dropped.saturating_add(findings.redacted), 1, "{text:?}");
+}
+
+#[test]
+fn combining_marks_in_a_secret_key_are_ignored() {
+    assert_keyed_secret_redacted("p\u{e1}ssword=LEAKG2A", "LEAKG2A");
+    assert_keyed_secret_redacted("pa\u{301}ssword=LEAKG2B", "LEAKG2B");
+}
+
+#[test]
+fn a_newline_inside_a_secret_key_is_ignored() {
+    assert_keyed_secret_redacted("pass\nword=LEAKG2C", "LEAKG2C");
+}
+
+#[test]
+fn an_escaped_quote_inside_a_quoted_value_does_not_end_it() {
+    assert_keyed_secret_redacted(r#"password="ab\"LEAKG2D""#, "LEAKG2D");
+}
+
+#[test]
+fn a_newline_inside_a_quoted_secret_value_does_not_end_it() {
+    assert_keyed_secret_redacted("password: \"ab\nLEAKG2E\"", "LEAKG2E");
+}
+
+#[test]
+fn a_fullwidth_colon_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password\u{ff1a}LEAKG2F", "LEAKG2F");
+}
+
+#[test]
+fn a_fullwidth_equals_sign_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password \u{ff1d} LEAKG2G", "LEAKG2G");
+}
+
+#[test]
+fn a_ratio_sign_separates_a_secret_key() {
+    assert_keyed_secret_redacted("password\u{2236}LEAKG4A", "LEAKG4A");
+    assert_keyed_secret_redacted("apikey\u{2236}LEAKG4B", "LEAKG4B");
+    assert_keyed_secret_redacted("\"api_key\"\u{2236}\"LEAKG4C\"", "LEAKG4C");
+}
+
+#[test]
+fn colon_and_equals_look_alikes_separate_a_secret_key() {
+    for separator in ['\u{2237}', '\u{a789}', '\u{2f8}', '\u{fe55}'] {
+        let text = format!("password{separator}LEAKG4D");
+        assert_keyed_secret_redacted(&text, "LEAKG4D");
+    }
+}
+
+#[test]
+fn tag_characters_inside_a_secret_key_are_ignored() {
+    assert_keyed_secret_redacted("api\u{e0001}key = LEAKG5A", "LEAKG5A");
+    assert_keyed_secret_redacted("\"api\u{e0020}key\"\t:'LEAKG5B'", "LEAKG5B");
+    assert_keyed_secret_redacted("api\u{fe0f}key=LEAKG5C", "LEAKG5C");
+}
+
+#[test]
+fn a_spacing_mark_after_a_secret_key_is_a_separator() {
+    assert_keyed_secret_redacted("apikey\u{1d280}LEAKG5D", "LEAKG5D");
+    assert_keyed_secret_redacted("password\u{1ce1}LEAKG5E", "LEAKG5E");
+    assert_keyed_secret_redacted("apikey\u{11838}LEAKG5F", "LEAKG5F");
+}
+
+#[test]
+fn a_no_break_space_before_the_separator_is_ignored() {
+    assert_keyed_secret_redacted("password\u{a0}=LEAKG2H", "LEAKG2H");
+}
+
+#[test]
+fn a_literal_unicode_escape_in_a_secret_key_is_decoded() {
+    assert_keyed_secret_redacted("\\u0070assword=LEAKG2I", "LEAKG2I");
 }
 
 #[test]
@@ -347,4 +423,76 @@ fn an_object_emptied_by_filtering_is_dropped_not_stored() {
         json!({"style": {"palette": true}, "candidates": ["a.png"]})
     );
     assert_eq!(findings.dropped, 7);
+}
+
+#[test]
+fn a_quoted_secret_name_with_a_quoted_value_is_redacted() {
+    let (clean, _) = scrubbed(r#""password": "hunter2 VALUELEAK""#);
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
+
+#[test]
+fn spaces_around_the_separator_and_a_single_quoted_value_are_redacted() {
+    let (clean, _) = scrubbed("token   =   'two words VALUELEAK'");
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
+
+#[test]
+fn a_quoted_secret_name_with_an_unquoted_short_value_is_redacted() {
+    let (clean, _) = scrubbed(r"'api_key' = VALUELEAK");
+    assert!(!clean.contains("VALUELEAK"), "{clean}");
+}
+
+#[test]
+fn pwd_and_pass_are_secret_words_when_they_are_whole_words() {
+    for (text, leaked) in [
+        ("pwd: LEAKPWD", "LEAKPWD"),
+        ("db_pass=LEAKPASS", "LEAKPASS"),
+        ("pass: LEAKPASS2, next", "LEAKPASS2"),
+    ] {
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text} leaked {leaked}");
+        assert_eq!(findings.dropped + findings.redacted, 1);
+    }
+}
+
+#[test]
+fn words_that_only_contain_pass_are_left_intact() {
+    for text in ["passage: the gold key", "compass: north", "compass=north"] {
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert_eq!(findings.dropped + findings.redacted, 0);
+    }
+}
+
+#[test]
+fn secret_words_are_matched_through_folded_key_names() {
+    for (text, leaked) in [
+        ("p\u{0430}ssword=LEAKHUNTER2", "LEAKHUNTER2"),
+        (
+            "\u{ff50}\u{ff41}\u{ff53}\u{ff53}\u{ff57}\u{ff4f}\u{ff52}\u{ff44}=LEAKHUNTER2",
+            "LEAKHUNTER2",
+        ),
+        ("password\u{200b}=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("password:\nleakhunter", "leakhunter"),
+        ("pass_word: LEAKHUNTER2", "LEAKHUNTER2"),
+        ("pass-word=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("p.a.s.s=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("api key: LEAKHUNTER2", "LEAKHUNTER2"),
+        ("api.key=LEAKHUNTER2", "LEAKHUNTER2"),
+        ("password:LEAKHUNTER2 trailing words", "LEAKHUNTER2"),
+    ] {
+        let (clean, findings) = scrubbed(text);
+        assert!(!clean.contains(leaked), "{text:?} leaked {leaked}");
+        assert_eq!(findings.dropped + findings.redacted, 1, "{text:?}");
+    }
+}
+
+#[test]
+fn a_word_that_only_ends_in_pass_is_not_a_secret_key() {
+    for text in ["my mypass note, nothing to hide", "bypass: the lock is open"] {
+        let (clean, findings) = scrubbed(text);
+        assert_eq!(clean, text);
+        assert_eq!(findings.dropped + findings.redacted, 0);
+    }
 }

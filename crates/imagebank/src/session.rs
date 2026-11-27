@@ -1,6 +1,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Cursor, Generation, ImportOptions, InvalidInput, NewEntry,
@@ -115,7 +116,7 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
         negative: args.negative,
         seed: args.seed,
         size: args.size,
-        options,
+        options: Arc::new(options),
         ..Generation::by(generator)
     }))
 }

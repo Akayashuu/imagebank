@@ -291,19 +291,22 @@ pub enum UnsupportedImage {
 
 #[cfg(test)]
 pub(crate) mod fixture {
+    use super::structure;
+
     pub(crate) fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         bytes.extend(chunk(*b"IHDR", &[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0]));
         bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
+        bytes.extend(chunk(*b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]));
         bytes.extend(chunk(*b"IEND", &[]));
         bytes
     }
 
-    fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
+    pub(crate) fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
         let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
         bytes.extend_from_slice(&kind);
         bytes.extend_from_slice(data);
-        bytes.extend_from_slice(&[0; 4]);
+        bytes.extend_from_slice(&structure::crc32(&[&kind, data]).to_be_bytes());
         bytes
     }
 
@@ -384,11 +387,13 @@ mod tests {
     }
 
     fn png_header(width: u32, height: u32) -> Vec<u8> {
-        let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-        bytes.extend_from_slice(&width.to_be_bytes());
-        bytes.extend_from_slice(&height.to_be_bytes());
-        bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-        bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
+        let mut header = width.to_be_bytes().to_vec();
+        header.extend_from_slice(&height.to_be_bytes());
+        header.extend_from_slice(&[8, 6, 0, 0, 0]);
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.extend(fixture::chunk(*b"IHDR", &header));
+        bytes.extend(fixture::chunk(*b"IDAT", &[1]));
+        bytes.extend(fixture::chunk(*b"IEND", &[]));
         bytes
     }
 

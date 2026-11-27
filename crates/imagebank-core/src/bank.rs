@@ -21,6 +21,7 @@ use crate::root::PinnedDir;
 use crate::text::{MAX_SEARCH_TEXT_BYTES, check_text};
 
 pub use crate::added::Added;
+pub(crate) use crate::staged::{ScrubbedEntry, StagedImage};
 
 #[derive(Debug)]
 pub(crate) struct ChunkOutcome {
@@ -63,13 +64,6 @@ pub struct Bank {
     pub(crate) before_export_row: Option<fn(usize)>,
     #[cfg(test)]
     pub(crate) after_export_write: Option<fn()>,
-}
-
-pub(crate) struct StagedImage {
-    pub(crate) path: PathBuf,
-    pub(crate) entry: NewEntry,
-    pub(crate) image: ImageInfo,
-    pub(crate) bytes: Vec<u8>,
 }
 
 fn data_base(xdg: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
@@ -201,7 +195,7 @@ impl Bank {
         let writing = lock_shared_within(&self.anchor, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
-            .map(|staged| (&staged.entry, &staged.image))
+            .map(|staged| (staged.entry.entry(), &staged.image))
             .collect();
         let mut written = Vec::new();
         let outcomes = self

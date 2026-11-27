@@ -170,6 +170,12 @@ impl BankError {
         if let Self::Input(input) = self {
             return input.import_reason();
         }
+        if let Self::Refused { refusal, .. } = self {
+            return format!("the file {refusal}, so it is not read");
+        }
+        if let Self::Integrity { .. } = self {
+            return "the file does not hold the bytes its name gives, it is refused".to_owned();
+        }
         self.to_string()
     }
 

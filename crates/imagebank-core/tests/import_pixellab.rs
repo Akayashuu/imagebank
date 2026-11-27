@@ -121,7 +121,7 @@ fn a_pixellab_manifest_keeps_its_structured_fields_and_no_secret() {
     assert!(!metadata.contains_key("tool"), "an emptied tool was stored");
     let everything = format!(
         "{}{}",
-        serde_json::Value::Object(generation.options),
+        serde_json::Value::Object((*generation.options).clone()),
         serde_json::Value::Object(metadata)
     );
     for dropped in ["wss://", "hunter2", "LEAK"] {

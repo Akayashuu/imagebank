@@ -9,6 +9,8 @@ use imagebank_core::{
     BankError, InvalidInput, MAX_DESCRIPTION_BYTES, MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH, MAX_PROMPT_BYTES,
     MAX_SEARCH_TEXT_BYTES, MAX_SOURCE_PATH_BYTES, NewEntry, SearchQuery,
 };
+use std::sync::Arc;
+
 use serde_json::{Map, Value};
 use support::{bank, owner, png, slug};
 
@@ -97,7 +99,7 @@ fn a_project_description_at_the_cap_is_kept_and_one_byte_more_is_refused() {
 fn with_options(name: &str, options: Map<String, Value>) -> NewEntry {
     let mut entry = new_entry(name);
     if let Some(generation) = entry.generation.as_mut() {
-        generation.options = options;
+        generation.options = Arc::new(options);
     }
     entry
 }

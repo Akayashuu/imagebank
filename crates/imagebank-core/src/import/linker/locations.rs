@@ -1,8 +1,22 @@
 use serde_json::{Map, Value};
+use thiserror::Error;
 
 use super::holds_objects;
+use crate::import::secrets::is_allowed_key;
 
 pub(super) const MAX_JOB_DEPTH: usize = 16;
+pub(super) const MAX_LOCATION_NODES: usize = 1 << 20;
+pub(super) const MAX_MANIFEST_VALUES: usize = 1 << 22;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub(in crate::import) enum LocationBudget {
+    #[error(
+        "the manifest has more than {MAX_LOCATION_NODES} objects and arrays, the most the importer keeps locations for"
+    )]
+    Nodes,
+    #[error("the manifest has more than {MAX_MANIFEST_VALUES} values, the most the importer reads")]
+    Values,
+}
 
 #[derive(Debug)]
 pub(super) enum Step {
@@ -24,50 +38,64 @@ pub(super) struct Locations {
 }
 
 impl Locations {
-    pub(super) fn collect(document: &Value) -> Self {
+    pub(super) fn collect(document: &Value) -> Result<Self, LocationBudget> {
         let mut locations = Self::default();
         if let Value::Object(root) = document {
             for (key, value) in root {
-                locations.visit(value, None, Step::Key(key.clone()), 1);
+                locations.visit(value, None, Step::Key(key.clone()), 1)?;
             }
         }
-        locations
+        Ok(locations)
     }
 
-    fn visit(&mut self, value: &Value, parent: Option<usize>, step: Step, level: usize) {
+    fn visit(
+        &mut self,
+        value: &Value,
+        parent: Option<usize>,
+        step: Step,
+        level: usize,
+    ) -> Result<(), LocationBudget> {
         match value {
             Value::Object(_) | Value::Array(_) if level > MAX_JOB_DEPTH => {
                 if matches!(value, Value::Object(_)) || holds_objects(value) {
-                    let node = self.push(parent, step);
+                    let node = self.push(parent, step)?;
                     self.cuts.push(node);
                 }
             }
             Value::Object(object) => {
-                let node = self.push(parent, step);
+                let node = self.push(parent, step)?;
                 self.jobs.push(node);
                 for (key, nested) in object {
-                    let key_step = Step::Key(key.clone());
-                    self.visit(nested, Some(node), key_step, level.saturating_add(1));
+                    self.visit(
+                        nested,
+                        Some(node),
+                        Step::Key(key.clone()),
+                        level.saturating_add(1),
+                    )?;
                 }
             }
             Value::Array(items) => {
-                let node = self.push(parent, step);
+                let node = self.push(parent, step)?;
                 for (position, item) in items.iter().enumerate() {
                     self.visit(
                         item,
                         Some(node),
                         Step::Position(position),
                         level.saturating_add(1),
-                    );
+                    )?;
                 }
             }
             Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
         }
+        Ok(())
     }
 
-    fn push(&mut self, parent: Option<usize>, step: Step) -> usize {
+    fn push(&mut self, parent: Option<usize>, step: Step) -> Result<usize, LocationBudget> {
+        if self.nodes.len() >= MAX_LOCATION_NODES {
+            return Err(LocationBudget::Nodes);
+        }
         self.nodes.push(Node { parent, step });
-        self.nodes.len().saturating_sub(1)
+        Ok(self.nodes.len().saturating_sub(1))
     }
 
     fn chain(&self, node: usize) -> Vec<&Step> {
@@ -85,7 +113,8 @@ impl Locations {
         self.chain(node)
             .into_iter()
             .map(|step| match step {
-                Step::Key(key) => format!("/{}", escape_key(key)),
+                Step::Key(key) if is_allowed_key(key) => format!("/{}", escape_key(key)),
+                Step::Key(_) => "/?".to_owned(),
                 Step::Position(position) => format!("/{position}"),
             })
             .collect()

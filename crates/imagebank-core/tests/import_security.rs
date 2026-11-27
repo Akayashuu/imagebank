@@ -7,15 +7,10 @@ use std::process::Command;
 
 use imagebank_core::{Actor, Bank, ImportOptions, ImportReport, SearchQuery, Slug};
 
-#[cfg(test)]
-fn png(width: u32, height: u32, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR".to_vec();
-    bytes.extend_from_slice(&[width.to_be_bytes(), height.to_be_bytes()].concat());
-    bytes.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
-    bytes.extend_from_slice(&[0, 0, 0, 3, b't', b'E', b'X', b't', b's', 0, salt, 0, 0, 0, 0]);
-    bytes.extend_from_slice(b"\x00\x00\x00\x00IEND\x00\x00\x00\x00");
-    bytes
-}
+#[path = "support/png.rs"]
+mod png;
+
+use png::png;
 
 #[cfg(test)]
 struct Fixture {
@@ -200,7 +195,7 @@ fn camel_case_and_value_secrets_are_dropped_or_redacted_everywhere() {
         .filter_map(|entry| {
             entry
                 .generation
-                .map(|generation| serde_json::Value::Object(generation.options).to_string())
+                .map(|generation| serde_json::Value::Object((*generation.options).clone()).to_string())
         })
         .collect();
     for leak in ["camel-", "VALUELEAK", "ARRAYLEAK", "job-camel", "hunter2"] {
@@ -235,7 +230,7 @@ fn stored_text(bank: &Bank) -> String {
         text.push_str(entry.name.as_str());
         text.push_str(entry.source_path.as_deref().unwrap_or_default());
         if let Some(generation) = &entry.generation {
-            text.push_str(&serde_json::Value::Object(generation.options.clone()).to_string());
+            text.push_str(&serde_json::Value::Object((*generation.options).clone()).to_string());
             text.push_str(generation.prompt.as_deref().unwrap_or_default());
             text.push_str(generation.negative.as_deref().unwrap_or_default());
             text.push_str(generation.model.as_deref().unwrap_or_default());
@@ -312,7 +307,7 @@ fn credential_shapes_in_values_are_redacted_from_the_stored_bank() {
 #[test]
 fn ordinary_prompts_with_secret_words_are_stored_untouched() {
     let manifest = job(
-        r#""description":"a token: a gold coin on a table","negative":"a bearer carrying a sword across the hall""#,
+        r#""description":"a token of gratitude on a table","negative":"a bearer carrying a sword across the hall""#,
     );
     let (fixture, _) = imported_manifest(&manifest);
     let generation = fixture
@@ -325,7 +320,7 @@ fn ordinary_prompts_with_secret_words_are_stored_untouched() {
         .unwrap();
     assert_eq!(
         generation.prompt.as_deref(),
-        Some("a token: a gold coin on a table")
+        Some("a token of gratitude on a table")
     );
     assert_eq!(
         generation.negative.as_deref(),

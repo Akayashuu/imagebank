@@ -2,6 +2,7 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::path::{Component, Path};
 use std::str::FromStr;
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,7 @@ pub struct Generation {
     pub size: Option<u32>,
     /// Every other parameter, kept verbatim.
     #[serde(default)]
-    pub options: Map<String, Value>,
+    pub options: Arc<Map<String, Value>>,
 }
 
 impl Generation {
@@ -117,7 +118,7 @@ impl Generation {
             negative: None,
             seed: None,
             size: None,
-            options: Map::new(),
+            options: Arc::new(Map::new()),
         }
     }
 
@@ -126,7 +127,7 @@ impl Generation {
         clean.model = clean.model.map(|text| secrets::scrub_text(&text, redaction));
         clean.prompt = clean.prompt.map(|text| secrets::scrub_text(&text, redaction));
         clean.negative = clean.negative.map(|text| secrets::scrub_text(&text, redaction));
-        secrets::strip_object(&mut clean.options, redaction);
+        secrets::strip_object(Arc::make_mut(&mut clean.options), redaction);
         clean
     }
 }

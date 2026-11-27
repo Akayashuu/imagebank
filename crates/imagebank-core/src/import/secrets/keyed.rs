@@ -1,0 +1,229 @@
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
+use icu_properties::{CodePointMapData, CodePointSetData};
+use unicode_normalization::UnicodeNormalization;
+
+use super::keyed_fold::KeyScan;
+use crate::confusables::skeleton_of;
+
+pub(super) const REDACTED: &str = "[redacted]";
+
+pub(super) const SECRET_WORDS: &[&str] = &[
+    "secret",
+    "token",
+    "password",
+    "passwd",
+    "passphrase",
+    "authorization",
+    "credential",
+    "credentials",
+    "apikey",
+    "privatekey",
+    "accesskey",
+];
+
+pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
+
+pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
+    redact_spans(text, &keyed_spans(text))
+}
+
+pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut breaks = LineBreaks::default();
+    let mut scan = KeyScan::default();
+    for (separator, character) in text.char_indices() {
+        if is_separator(character)
+            && scan.names_a_secret()
+            && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
+        {
+            cover(&mut spans, span);
+        }
+        scan.advance(character);
+    }
+    spans
+}
+
+pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize)) {
+    match spans.last_mut() {
+        Some(last) if start < last.1 => last.1 = last.1.max(end),
+        _ => spans.push((start, end)),
+    }
+}
+
+fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
+    if spans.is_empty() {
+        return None;
+    }
+    let mut clean = String::with_capacity(text.len());
+    let mut copied = 0;
+    for &(start, end) in spans {
+        clean.push_str(text.get(copied..start).unwrap_or_default());
+        clean.push_str(REDACTED);
+        copied = end;
+    }
+    clean.push_str(text.get(copied..).unwrap_or_default());
+    Some(clean)
+}
+
+#[derive(Default)]
+pub(super) struct LineBreaks {
+    searched_from: usize,
+    next: usize,
+}
+
+impl LineBreaks {
+    fn next_at_or_after(&mut self, text: &str, position: usize) -> usize {
+        if !(self.searched_from..=self.next).contains(&position) {
+            let rest = text.get(position..).unwrap_or_default();
+            self.searched_from = position;
+            self.next = position.saturating_add(rest.find(['\n', '\r']).unwrap_or(rest.len()));
+        }
+        self.next
+    }
+}
+
+fn value_start_after(text: &str, separator: usize, character: char) -> usize {
+    if text
+        .get(separator..)
+        .is_some_and(|rest| rest.starts_with(REDACTED))
+    {
+        separator
+    } else {
+        separator.saturating_add(character.len_utf8())
+    }
+}
+
+pub(super) fn is_separator(character: char) -> bool {
+    if character.is_ascii() {
+        return !character.is_alphanumeric() && !character.is_whitespace();
+    }
+    if character.is_whitespace() || is_ignorable(character) {
+        return false;
+    }
+    if CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark {
+        return true;
+    }
+    !character.is_alphanumeric()
+        || !character.nfkd().any(char::is_alphanumeric)
+        || is_colon_or_equals_look_alike(character)
+}
+
+fn is_colon_or_equals_look_alike(character: char) -> bool {
+    let mut buffer = [0; 4];
+    matches!(
+        skeleton_of(character.encode_utf8(&mut buffer)).as_str(),
+        ":" | "="
+    )
+}
+
+pub(super) fn is_key_character(character: char) -> bool {
+    character.is_alphanumeric()
+        || is_ignorable(character)
+        || character.is_whitespace()
+        || matches!(as_key_symbol(character), '_' | '-' | '.' | '\\' | '$' | '@')
+}
+
+pub(super) fn as_key_symbol(character: char) -> char {
+    if character.is_ascii() {
+        return character;
+    }
+    let look_alike = look_alike_symbol(character);
+    if look_alike != character {
+        return look_alike;
+    }
+    let mut pieces = character
+        .nfkd()
+        .filter(|piece| !is_ignorable(*piece))
+        .map(look_alike_symbol);
+    match (pieces.next(), pieces.next()) {
+        (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
+        _ => character,
+    }
+}
+
+const LOOK_ALIKE_SYMBOLS: [(char, char); 20] = [
+    ('\u{02d7}', '-'),
+    ('\u{06d4}', '-'),
+    ('\u{1bf3}', '-'),
+    ('\u{2010}', '-'),
+    ('\u{2011}', '-'),
+    ('\u{2012}', '-'),
+    ('\u{2013}', '-'),
+    ('\u{2043}', '-'),
+    ('\u{2212}', '-'),
+    ('\u{2796}', '-'),
+    ('\u{fe58}', '-'),
+    ('\u{10191}', '-'),
+    ('\u{0701}', '.'),
+    ('\u{0702}', '.'),
+    ('\u{3002}', '.'),
+    ('\u{a60e}', '.'),
+    ('\u{abec}', '.'),
+    ('\u{ff61}', '.'),
+    ('\u{10a50}', '.'),
+    ('\u{1d16d}', '.'),
+];
+
+fn look_alike_symbol(character: char) -> char {
+    LOOK_ALIKE_SYMBOLS
+        .iter()
+        .find(|(look_alike, _)| *look_alike == character)
+        .map_or(character, |(_, symbol)| *symbol)
+}
+
+pub(super) fn is_ignorable(character: char) -> bool {
+    if character.is_ascii() {
+        return false;
+    }
+    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+        || matches!(
+            CodePointMapData::<GeneralCategory>::new().get(character),
+            GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark
+        )
+}
+
+pub(super) fn is_name_separator(character: char) -> bool {
+    character.is_whitespace() || matches!(character, '_' | '-' | '.')
+}
+
+pub(super) fn hex_character(hex: &str) -> Option<char> {
+    if hex.len() != 4 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+}
+
+pub(super) fn value_after(text: &str, start: usize, breaks: &mut LineBreaks) -> Option<(usize, usize)> {
+    let rest = text.get(start..)?;
+    let value = rest.trim_start_matches(char::is_whitespace);
+    let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
+    let first = value.chars().next()?;
+    let value_end = if matches!(first, '"' | '\'') {
+        quoted_value_end(value, value_start, first)
+    } else {
+        value_start
+    };
+    Some((value_start, breaks.next_at_or_after(text, value_end)))
+}
+
+fn quoted_value_end(value: &str, value_start: usize, quote: char) -> usize {
+    let quote_length = quote.len_utf8();
+    let inside = value.get(quote_length..).unwrap_or_default();
+    value_start
+        .saturating_add(quote_length)
+        .saturating_add(closing_quote_end(inside, quote))
+}
+
+fn closing_quote_end(inside: &str, quote: char) -> usize {
+    let mut escaped = false;
+    for (index, character) in inside.char_indices() {
+        if escaped {
+            escaped = false;
+        } else if character == '\\' {
+            escaped = true;
+        } else if character == quote {
+            return index.saturating_add(quote.len_utf8());
+        }
+    }
+    inside.len()
+}

@@ -48,6 +48,10 @@ run_machete() {
     capped cargo machete
 }
 
+run_secrets_budgets() {
+    capped cargo test --locked --release -p imagebank-core --lib secrets::keyed_scale_tests -- --include-ignored
+}
+
 grep_rule() {
     local label=$1
     shift
@@ -135,6 +139,7 @@ case "${1:-all}" in
     rules) run_rules ;;
     deny) run_deny ;;
     machete) run_machete ;;
+    secrets-budgets) run_secrets_budgets ;;
     all)
         run_fmt
         run_clippy
@@ -143,9 +148,10 @@ case "${1:-all}" in
         run_rules
         run_deny
         run_machete
+        run_secrets_budgets
         ;;
     *)
-        echo "usage: check.sh [fmt|clippy|test|doc|rules|deny|machete|all]" >&2
+        echo "usage: check.sh [fmt|clippy|test|doc|rules|deny|machete|secrets-budgets|all]" >&2
         exit 2
         ;;
 esac

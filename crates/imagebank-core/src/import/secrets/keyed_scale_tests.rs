@@ -1,0 +1,142 @@
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+use super::{Redaction, scrub_text};
+
+const MARKER: &str = "Zq7LeakMark";
+const KIB: usize = 1024;
+const MIB: usize = 1024 * KIB;
+
+fn scrub_duration(text: &str) -> Duration {
+    let start = Instant::now();
+    let mut findings = Redaction::default();
+    black_box(scrub_text(black_box(text), &mut findings));
+    start.elapsed()
+}
+
+fn hostile(unit: &str, bytes: usize) -> String {
+    unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
+}
+
+const FORKING_COST_RATIO: u32 = 10;
+
+const FORKING_UNITS: [&str; 10] = [
+    "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
+];
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn a_sixty_four_kib_separated_key_scrubs_within_one_second() {
+    for unit in ["a_", "a.", "a-", "_", ".", "-"] {
+        let text = hostile(unit, 64 * KIB);
+        let elapsed = scrub_duration(&text);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "64 KiB of {unit:?} took {elapsed:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn hostile_shapes_scale_linearly_and_stay_in_budget() {
+    let shapes = [
+        ("a_", hostile("a_", MIB)),
+        ("a.", hostile("a.", MIB)),
+        ("a-", hostile("a-", MIB)),
+        (
+            "long key then separators",
+            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
+        ),
+        (
+            "keys inside one value",
+            format!("pass:{}", hostile("token:x ", MIB)),
+        ),
+        (
+            "quoted keys inside one value",
+            format!("pass:{}", hostile("token:'x\\' secret:\"y ", MIB)),
+        ),
+    ]
+    .into_iter()
+    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))));
+    for (name, small) in shapes {
+        let doubled = format!("{small}{small}");
+        let first = scrub_duration(&small);
+        let second = scrub_duration(&doubled);
+        assert!(
+            second <= first * 3 + Duration::from_millis(50),
+            "{name}: 1 MiB {first:?}, 2 MiB {second:?}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn sixteen_mib_of_each_shape_finishes_within_budget() {
+    for (name, text) in [
+        ("a_", hostile("a_", 16 * MIB)),
+        ("a.", hostile("a.", 16 * MIB)),
+        ("a-", hostile("a-", 16 * MIB)),
+        (
+            "long key then separators",
+            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(16 * MIB)),
+        ),
+        (
+            "keys inside one value",
+            format!("pass:{}", hostile("token:x ", 16 * MIB)),
+        ),
+        (
+            "quoted keys inside one value",
+            format!("pass:{}", hostile("token:'x\\' secret:\"y ", 16 * MIB)),
+        ),
+    ]
+    .into_iter()
+    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, 16 * MIB))))
+    {
+        let elapsed = scrub_duration(&text);
+        assert!(elapsed < Duration::from_secs(5), "{name} 16 MiB took {elapsed:?}");
+    }
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn sixteen_mib_of_each_forking_shape_costs_at_most_a_few_separated_keys() {
+    let separated = scrub_duration(&hostile("a_", 16 * MIB));
+    let slow: Vec<(&str, Duration)> = FORKING_UNITS
+        .into_iter()
+        .map(|unit| (unit, scrub_duration(&hostile(unit, 16 * MIB))))
+        .filter(|(_, elapsed)| *elapsed > separated * FORKING_COST_RATIO)
+        .collect();
+    assert!(
+        slow.is_empty(),
+        "16 MiB of a_ took {separated:?}, these forking shapes took more than {FORKING_COST_RATIO} times that: {slow:?}"
+    );
+}
+
+#[test]
+fn a_secret_word_after_a_key_longer_than_any_window_is_redacted() {
+    let text = format!("{}password: {MARKER}", "x".repeat(600));
+    let mut findings = Redaction::default();
+    assert!(!scrub_text(&text, &mut findings).contains(MARKER));
+}
+
+#[test]
+fn a_secret_word_after_many_ignorables_inside_its_key_is_redacted() {
+    let filler = "\u{200b}".repeat(300);
+    let text = format!("pa{filler}ss{filler}word: {MARKER}");
+    let mut findings = Redaction::default();
+    assert!(!scrub_text(&text, &mut findings).contains(MARKER));
+}
+
+#[test]
+fn each_long_secret_word_after_a_key_longer_than_any_window_is_redacted() {
+    let leaking: Vec<&str> = ["credentials", "authorization", "privatekey", "passphrase"]
+        .into_iter()
+        .filter(|word| {
+            let text = format!("{}{word}: {MARKER}", "x".repeat(600));
+            let mut findings = Redaction::default();
+            scrub_text(&text, &mut findings).contains(MARKER)
+        })
+        .collect();
+    assert!(leaking.is_empty(), "leaked after a 600-char key: {leaking:?}");
+}
