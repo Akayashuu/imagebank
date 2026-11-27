@@ -105,7 +105,7 @@ pub(super) fn open_file(shard: BorrowedFd<'_>, name: &str, path: &Path) -> Resul
     let descriptor = openat(
         shard,
         name,
-        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(|errno| errno_error(path, errno))?;
