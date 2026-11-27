@@ -71,8 +71,12 @@ budget too, and a write whose body no longer fits answers the same 503.
 
 The budget bounds the bytes charged, not the memory the process holds. Measured
 on a release build on Linux (glibc), one burst of 256 connections each sending a
-0.8 MiB image at once (204.8 MiB sent) peaked at 240 to 307 MiB resident (VmHWM),
-against 324 to 331 MiB before the body was copied once into an exact-size buffer.
+valid 819200 byte PNG at once (about 200 MiB sent) peaked at 169 to 186 MiB resident
+(VmHWM) over three fresh-server runs. In each run 80 uploads were created (201) and
+176 were cut as stalled (408), so this burst does not serve all 256 at once. The
+earlier figures of 240 to 307 MiB and 324 to 331 MiB are withdrawn: the probe that
+produced them sent an invalid PNG, which was rejected before decoding, so it did
+not measure the decode path.
 Across 20 consecutive bursts of that workload (valid PNG, unique names each time),
 VmRSS rose from 84 MiB after the first burst to a plateau of about 228 to 238 MiB
 from burst 14 onwards, and the peak stayed near 292 MiB. The rise before the
@@ -110,8 +114,9 @@ every client is the same peer, and a cap per peer would count all of them as one
 Memory stays bounded in its structure: body bytes are capped by the 128 MiB
 budget, connections by 256 plus 8 reserved, and a drain holds one 64 KiB buffer,
 so no client input grows the process without limit. The resident figures above
-come from the burst workload, not from this residual, and the peak measured
-there (307 MiB) is the figure to plan with, not 128 MiB.
+come from the burst workload, not from this residual, and the peaks measured
+for that workload (169 to 186 MiB on the burst above, 292 MiB across the 20-burst
+run) are the figures to plan with, not 128 MiB.
 Every request except an add has a 60 second limit, and a request that runs past
 it answers 408 without a JSON body. The 60 second limit is the binding bound for
 a large body: the largest accepted body, 40 MiB, must arrive at an average of
