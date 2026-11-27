@@ -1,4 +1,4 @@
-use super::{KeyScan, Readings};
+use super::{KeyNames, KeyScan, Readings};
 
 fn scanned(text: &str) -> KeyScan {
     let mut scan = KeyScan::default();
@@ -6,6 +6,24 @@ fn scanned(text: &str) -> KeyScan {
         scan.advance(character);
     }
     scan
+}
+
+fn settled_names(scan: &KeyScan) -> &KeyNames {
+    match scan.state {
+        super::Head::Kept => &scan.head.names,
+        super::Head::Pending | super::Head::InRun { .. } => &scan.run.names,
+    }
+}
+
+fn tail_totals(readings: &Readings) -> Vec<usize> {
+    readings.live_forks().map_or_else(
+        || vec![readings.shared.total],
+        |forks| forks.iter().map(|tail| tail.total).collect(),
+    )
+}
+
+fn most_pushes(readings: &Readings) -> usize {
+    tail_totals(readings).into_iter().max().unwrap_or_default()
 }
 
 fn pushed_once_into_one_tail(readings: &Readings, length: usize) -> bool {
@@ -18,4 +36,36 @@ fn a_plain_name_character_is_pushed_once_per_stream() {
     assert!(pushed_once_into_one_tail(&scan.run.names.whole, 1000));
     assert!(pushed_once_into_one_tail(&scan.run.names.last_word, 1000));
     assert!(!scan.run.names.symbol_seen);
+}
+
+#[test]
+fn a_forking_name_pushes_each_character_once_into_each_reading() {
+    for (unit, folded_per_unit) in [("1 ", 1), ("a1_", 2), ("a$_", 2), ("a@_", 2), ("a1", 2)] {
+        let scan = scanned(&unit.repeat(1000));
+        let names = settled_names(&scan);
+        let expected = folded_per_unit * 1000;
+        assert!(names.whole.forked, "{unit:?} never forked");
+        assert!(
+            tail_totals(&names.whole).iter().all(|total| *total == expected),
+            "{unit:?}: whole tails {:?}, expected {expected} each",
+            tail_totals(&names.whole)
+        );
+        for (stream, readings) in [
+            ("last word", &names.last_word),
+            ("after the last symbol", &names.after_last_symbol),
+        ] {
+            assert!(
+                most_pushes(readings) <= expected,
+                "{unit:?}: {stream} holds {} pushes, more than the {expected} characters",
+                most_pushes(readings)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_quote_after_each_digit_keeps_one_character_in_the_settled_run() {
+    let scan = scanned(&"1\"".repeat(1000));
+    let names = settled_names(&scan);
+    assert_eq!(tail_totals(&names.whole), vec![1; 4]);
 }

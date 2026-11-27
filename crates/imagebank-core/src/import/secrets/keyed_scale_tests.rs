@@ -18,10 +18,6 @@ fn hostile(unit: &str, bytes: usize) -> String {
     unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
 }
 
-fn fastest_of_three(text: &str) -> Duration {
-    (0..3).map(|_| scrub_duration(text)).min().unwrap_or_default()
-}
-
 const FORKING_UNITS: [&str; 6] = ["1 ", "1\"", "a1_", "a$_", "a@_", "a1"];
 
 #[test]
@@ -79,19 +75,6 @@ fn sixteen_mib_of_each_shape_finishes_within_budget() {
     {
         let elapsed = scrub_duration(&text);
         assert!(elapsed < Duration::from_secs(5), "{name} 16 MiB took {elapsed:?}");
-    }
-}
-
-#[test]
-#[ignore = "release budget: run with --release --include-ignored"]
-fn a_name_that_forks_its_readings_costs_at_most_three_plain_names_of_its_length() {
-    let plain = fastest_of_three(&hostile("a_", 4 * MIB));
-    for unit in FORKING_UNITS {
-        let elapsed = fastest_of_three(&hostile(unit, 4 * MIB));
-        assert!(
-            elapsed <= plain * 3 + Duration::from_millis(20),
-            "4 MiB of {unit:?} took {elapsed:?}, 4 MiB of \"a_\" took {plain:?}"
-        );
     }
 }
 
