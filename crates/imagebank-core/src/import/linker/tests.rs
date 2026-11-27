@@ -225,3 +225,16 @@ fn a_manifest_text_past_the_byte_cap_is_refused_by_parse() {
     );
     assert!(matches!(Manifest::parse(&text), Err(ManifestError::TooLarge)));
 }
+
+#[test]
+fn a_linked_generation_carries_the_scrubbed_prompt() {
+    let batch = manifest(
+        r#"{"jobs":[{"name":"fox","description":"a fox sk-LEAKTOKEN123456789 at dusk","output":"sources/fox.png"}]}"#,
+    );
+    let generation = batch
+        .generation("sources/fox.png", &pixellab(), &mut Redaction::default())
+        .unwrap()
+        .linked()
+        .unwrap();
+    assert_eq!(generation.prompt.as_deref(), Some("a fox [redacted] at dusk"));
+}
