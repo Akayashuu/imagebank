@@ -299,57 +299,58 @@ is redacted and the key is recorded as holding a credential:
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a token with a distinctive provider shape is replaced when its tail has the
-  provider's charset and length: npm `npm_`, PyPI `pypi-AgE`, SendGrid
-  `SG.x.y`, Google `ya29.` and `GOCSPX-`, DigitalOcean `dop_v1_`, `doo_v1_`
-  and `dor_v1_`, Grafana `glsa_` and `glc_`, the other GitLab tokens (`glrt-`,
-  `gldt-`, `glptt-`, `glft-`, `glsoat-`, `glcbt-`, `glimt-`, `glagent-`), a
-  Discord bot token (three dotted base64url parts, the first starting with
-  `M`, `N` or `O` and decoding from base64 to a snowflake of 17 to 20 digits,
-  so a dotted file name is kept), Slack
-  `xapp-`, AWS `ASIA` with exactly 16 more characters, Shopify `shpat_`, `shpca_`,
-  `shppa_` and `shpss_`, Square `sq0atp-` and `sq0csp-`, Vault `hvs.` and
-  `hvb.`, Doppler `dp.pt.`, Postman `PMAK-`, Linear `lin_api_`, PlanetScale
-  `pscale_tkn_`, Docker `dckr_pat_`, Atlassian `ATATT3`, Stripe webhook
-  `whsec_`, Sentry `sntrys_` and `sntryu_`, New Relic `NRAK-`, age
-  `AGE-SECRET-KEY-1`, Databricks `dapi`, Mailgun `key-` with 32 hex, Twilio
+  provider's charset and length: npm `npm_`, PyPI `pypi-AgE`, SendGrid `SG.x.y`,
+  Google `ya29.` and `GOCSPX-`, DigitalOcean `dop_v1_`, `doo_v1_` and `dor_v1_`,
+  Grafana `glsa_` and `glc_`, the other GitLab tokens (`glrt-`, `gldt-`,
+  `glptt-`, `glft-`, `glsoat-`, `glcbt-`, `glimt-`, `glagent-`), a Discord bot
+  token (three dotted base64url parts, the first starting with `M`, `N` or `O`
+  and decoding from base64 to a snowflake of 17 to 20 digits, so a dotted file
+  name is kept), Slack `xapp-`, AWS `ASIA` with exactly 16 more characters,
+  Shopify `shpat_`, `shpca_`, `shppa_` and `shpss_`, Square `sq0atp-` and
+  `sq0csp-`, Vault `hvs.` and `hvb.`, Doppler `dp.pt.`, Postman `PMAK-`, Linear
+  `lin_api_`, PlanetScale `pscale_tkn_`, Docker `dckr_pat_`, Atlassian `ATATT3`,
+  Stripe webhook `whsec_`, Sentry `sntrys_` and `sntryu_`, New Relic `NRAK-`,
+  age `AGE-SECRET-KEY-1`, Databricks `dapi`, Mailgun `key-` with 32 hex, Twilio
   `SK` with 32 hex, Mapbox `sk.eyJ`, Pulumi `pul-`, Figma `figd_`, Notion
-  `ntn_`, Supabase `sbp_`, Replicate `r8_`, Groq `gsk_`, Perplexity `pplx-`,
-  xAI `xai-`, LangSmith `lsv2_`, RubyGems `rubygems_`, Heroku `HRKU-`, and a
+  `ntn_`, Supabase `sbp_`, Replicate `r8_`, Groq `gsk_`, Perplexity `pplx-`, xAI
+  `xai-`, LangSmith `lsv2_`, RubyGems `rubygems_`, Heroku `HRKU-`, and a
   Telegram bot token (`123456789:AA...`, also inside a URL path). Words that
-  only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG.
-  Singapore`, `ASIAPACIFICREGION2024`) are kept, because the tail is too
-  short, too long or has the wrong charset;
+  only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG. Singapore`,
+  `ASIAPACIFICREGION2024`) are kept, because the tail is too short, too long or
+  has the wrong charset;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
-  replaced up to the next `&`, `#`, whitespace, quote, angle bracket or
-  square or closing bracket, so the rest of the URL, its closing quote and a
-  second scrub of `sig=[redacted]` are left as they are. A bare `sig` label in prose (`sig: Monet style`) is not a secret;
+  replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
+  or closing bracket, so the rest of the URL, its closing quote and a second
+  scrub of `sig=[redacted]` are left as they are. A bare `sig` label in prose
+  (`sig: Monet style`) is not a secret;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,
   `rk_live_`, `rk_test_`) is replaced;
 - a `Cookie:` header keeps its word and loses its `name=value` pairs.
 - a private key block is replaced whole by one `[redacted]`, from its
-  `-----BEGIN ... PRIVATE KEY-----` line through its `-----END ... PRIVATE
-  KEY-----` line. This covers every kind (`PRIVATE KEY`, `RSA`, `EC`, `DSA`,
-  `OPENSSH`, `ENCRYPTED`, `SSH2 ENCRYPTED` and a `PGP PRIVATE KEY BLOCK` with
-  its armor headers), in any case, with two or more dashes, with LF or CRLF
-  line ends, indented, quoted, or written on one line with JSON-escaped `\n`.
-  The BEGIN line needs no closing dashes. A block whose END line is missing is
-  redacted to the end of the text: a key cut short is still a key, and the
-  importer cannot tell where its body stops. Text before the BEGIN line is
-  kept. The rest of the END line is redacted, as after any secret word, so a
-  key written on one line with `\n` takes the rest of that line with it. A
-  value after a secret word inside the block reaches as far as it would
-  without the block, so a quote opened inside it is redacted through its
-  closing quote. An END line that stops at its dashes takes the next line
-  with it, as a secret word with nothing after it on its line does. The
-  lines after that are kept. A certificate or a public key is not touched.
-  A block written without dashes (`BEGIN RSA PRIVATE KEY` on its own line,
-  with `BEGIN`, its labels and `PRIVATE KEY` in capitals) is redacted the same way when a body line of 40 or more base64 characters
-  follows it, after any armor headers such as `Proc-Type:`, through its
-  `END ... PRIVATE KEY` or to the end of the text. Without such a body line
-  it is prose and is kept, so `BEGIN PRIVATE KEY art, neon green` stays, and
-  so does `Begin by making a private key` whatever follows it;
+  `-----BEGIN ... PRIVATE KEY-----` line through its
+  `-----END ... PRIVATE KEY-----` line. This covers every kind (`PRIVATE KEY`,
+  `RSA`, `EC`, `DSA`, `OPENSSH`, `ENCRYPTED`, `SSH2 ENCRYPTED` and a
+  `PGP PRIVATE KEY BLOCK` with its armor headers), in any case, with two or more
+  dashes, with LF or CRLF line ends, indented, quoted, or written on one line
+  with JSON-escaped `\n`. The BEGIN line needs no closing dashes. A block whose
+  END line is missing is redacted to the end of the text: a key cut short is
+  still a key, and the importer cannot tell where its body stops. Text before
+  the BEGIN line is kept. The rest of the END line is redacted, as after any
+  secret word, so a key written on one line with `\n` takes the rest of that
+  line with it. A value after a secret word inside the block reaches as far as
+  it would without the block, so a quote opened inside it is redacted through
+  its closing quote. An END line that stops at its dashes takes the next line
+  with it, as a secret word with nothing after it on its line does. The lines
+  after that are kept. A certificate or a public key is not touched. A block
+  written without dashes (`BEGIN RSA PRIVATE KEY` on its own line, with `BEGIN`,
+  its labels and `PRIVATE KEY` in capitals) is redacted the same way when a body
+  line of 40 or more base64 characters follows it, after any armor headers such
+  as `Proc-Type:`, through its `END ... PRIVATE KEY` or to the end of the text.
+  Without such a body line it is prose and is kept, so
+  `BEGIN PRIVATE KEY art, neon green` stays, and so does
+  `Begin by making a private key` whatever follows it;
 - a PuTTY key file is replaced whole by one `[redacted]`, from
   `PuTTY-User-Key-File-` through the hex value of its `Private-MAC:` line, or
   to the end of the text when that line is missing. The line after it is
