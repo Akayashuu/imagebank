@@ -198,12 +198,23 @@ Every request is checked before its route runs
 
 | Method and path | Body or query | Answer |
 |---|---|---|
-| `GET /v1/entries` | query below | `{"entries": [Entry], "total": n}` |
+| `GET /v1/entries` | query below | `{"entries": [Entry], "total": n or null, "next": cursor or null}` |
 | `POST /v1/entries` | multipart, below | `Entry`, 201 |
 | `GET /v1/entries/{id}` | | `Entry` |
 | `PATCH /v1/entries/{id}/annotation` | `AnnotationChange` | `Annotation` |
 | `GET /v1/entries/{id}/history` | | `[JournalRow]`, oldest first |
 | `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; `Accept-Ranges: bytes` on every response. A single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers 206 with `Content-Range: bytes a-b/length` and only those bytes (`Content-Length` is the part length; `b` past the end is clamped). A start at or past the end, or a suffix of `-0`, answers 416 with `Content-Range: bytes */length` and no body. Several ranges, or a malformed `Range`, are ignored and the whole image answers 200 |
+
+Every image GET, a `Range` one included, hashes the whole blob and checks it
+against the requested hash before it sends the first byte, so `bytes=0-0` on
+a 31 MiB blob costs the same read as the whole image. This is on purpose:
+the hash is the image's name and its `ETag`, and a part cut from a blob that
+was corrupted on disk, or swapped for another file under the same name, would
+be served as a verified part of that image. A blob that fails the check
+answers an error and no bytes. No verified hash is cached, since a cache
+would let a blob changed after its first check be served unchecked. The
+cost is bounded by count: at most 128 image responses run at once, and a
+request past that answers 503 `busy`.
 
 ### Search query
 
@@ -226,7 +237,9 @@ All parameters are optional and combine with AND.
 Entries come newest first. A `project` or a `collection` that does not exist
 answers 404 `not_found`, not an empty page.
 
-The response is `{"entries", "total", "next"}`. `next` is the cursor of the last
+The response is `{"entries", "total", "next"}`. `total` counts every match on a
+page read without `after`, and is `null` on a page read from a cursor, so a walk
+counts once instead of on every page. `next` is the cursor of the last
 entry of a full page, and `null` when there is no following page. Send it back
 as `after` to read the page that follows. The cursor is opaque: a forged one
 reads from some position in the bank, and a malformed one answers 400 `invalid`.

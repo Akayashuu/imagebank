@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -179,6 +179,9 @@ fn ensure_empty(target: &Path) -> Result<(), BankError> {
 struct SourcePlan {
     files: HashSet<String>,
     dirs: HashSet<String>,
+    next_counters: HashMap<String, u64>,
+    #[cfg(test)]
+    probes: u64,
 }
 
 impl SourcePlan {
@@ -194,15 +197,24 @@ impl SourcePlan {
             folders.push_str(truncate_bytes(folder, FILE_NAME_MAX_BYTES));
             folders.push('/');
         }
-        let mut counter: u64 = 1;
+        let counter_key = collision_key(&format!("{folders}{}", file_name(stem, 1, extension)));
+        let mut counter = self.next_counters.get(&counter_key).copied().unwrap_or(1);
         loop {
+            #[cfg(test)]
+            self.count_probe();
             let candidate = format!("{SOURCES_DIR}/{folders}{}", file_name(stem, counter, extension));
+            counter = counter.saturating_add(1);
             if self.is_free(&candidate) {
                 self.claim(&candidate);
+                self.next_counters.insert(counter_key, counter);
                 return candidate;
             }
-            counter = counter.saturating_add(1);
         }
+    }
+
+    #[cfg(test)]
+    fn count_probe(&mut self) {
+        self.probes = self.probes.saturating_add(1);
     }
 
     fn is_free(&self, candidate: &str) -> bool {
@@ -273,6 +285,42 @@ mod tests {
         let mut plan = SourcePlan::default();
         assert_eq!(plan.place_name("caf\u{e9}", "png"), "sources/caf\u{e9}.png");
         assert_eq!(plan.place_name("cafe\u{301}", "png"), "sources/cafe\u{301}_2.png");
+    }
+
+    #[test]
+    fn names_colliding_after_truncation_cost_a_bounded_number_of_tries_each() {
+        let mut plan = SourcePlan::default();
+        let names = 300_u64;
+        let stem = "\u{6f22}".repeat(90);
+        for number in 0..names {
+            plan.place_name(&format!("{stem}{number}"), "png");
+        }
+        assert!(
+            plan.probes <= names * 2,
+            "{} tries for {names} names",
+            plan.probes
+        );
+    }
+
+    #[test]
+    fn names_colliding_after_truncation_keep_distinct_counters() {
+        let mut plan = SourcePlan::default();
+        let stem = "\u{6f22}".repeat(90);
+        let first = plan.place_name(&format!("{stem}1"), "png");
+        let second = plan.place_name(&format!("{stem}2"), "png");
+        let third = plan.place_name(&format!("{stem}3"), "png");
+        assert!(first.ends_with("\u{6f22}.png"));
+        assert!(second.ends_with("_2.png"));
+        assert!(third.ends_with("_3.png"));
+    }
+
+    #[test]
+    fn a_counter_resumes_past_a_name_taken_by_another_stem() {
+        let mut plan = SourcePlan::default();
+        assert_eq!(plan.place_name("a_2", "png"), "sources/a_2.png");
+        assert_eq!(plan.place_name("a", "png"), "sources/a.png");
+        assert_eq!(plan.place_name("a", "png"), "sources/a_3.png");
+        assert_eq!(plan.place_name("a", "png"), "sources/a_4.png");
     }
 
     #[test]
