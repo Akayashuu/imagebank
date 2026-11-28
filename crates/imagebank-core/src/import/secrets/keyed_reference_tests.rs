@@ -5,6 +5,7 @@ use super::keyed::{
     is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
 };
 use super::keyed_fold::decimal_value;
+use super::prose_break::UNSPACED_PROSE_PUNCTUATION;
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -17,7 +18,10 @@ const TOKENS: &[&str] = &[
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     for (separator, character) in text.char_indices() {
-        if !is_separator(character) || !reference_names_a_secret(reference_key_before(text, separator)) {
+        if !is_separator(character)
+            || !reference_names_a_secret(reference_key_before(text, separator))
+            || reference_ends_a_sentence(text, separator, character)
+        {
             continue;
         }
         let value_start = separator.saturating_add(character.len_utf8());
@@ -26,6 +30,43 @@ fn reference_spans(text: &str) -> Vec<(usize, usize)> {
         }
     }
     spans
+}
+
+fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> bool {
+    let before = text.get(..separator).unwrap_or_default();
+    let after = text
+        .get(separator.saturating_add(character.len_utf8())..)
+        .unwrap_or_default();
+    let quoted = before.trim_end().ends_with(['"', '\'']);
+    let next_on_line = |rest: &str| {
+        rest.chars()
+            .find(|next| !next.is_whitespace() || matches!(next, '\n' | '\r'))
+    };
+    let blank_then_no_quote = |rest: &str| {
+        rest.chars().next().is_none_or(char::is_whitespace) && !matches!(next_on_line(rest), Some('"' | '\''))
+    };
+    let colon_like = matches!(skeleton_of(&character.to_string()).as_str(), ":" | "=");
+    if quoted || colon_like {
+        return false;
+    }
+    if UNSPACED_PROSE_PUNCTUATION.contains(&character) {
+        return !matches!(next_on_line(after), Some('"' | '\''));
+    }
+    if as_key_symbol(character) == '-' {
+        return before
+            .trim_end_matches(|previous| as_key_symbol(previous) == '-')
+            .ends_with(char::is_whitespace)
+            && blank_then_no_quote(after.trim_start_matches(|next| as_key_symbol(next) == '-'));
+    }
+    let is_stop = |next: char| {
+        let pieces: Vec<char> = next.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+        as_key_symbol(next) == '.'
+            || matches!(
+                pieces.as_slice(),
+                [',' | '.' | '!' | '?' | ')' | ']' | '}' | '"' | '\'']
+            )
+    };
+    is_stop(character) && blank_then_no_quote(after.trim_start_matches(is_stop))
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {

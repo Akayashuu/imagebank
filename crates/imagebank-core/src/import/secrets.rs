@@ -10,6 +10,7 @@ use self::reaching_shapes::ReachingShapes;
 
 mod keyed;
 mod keyed_fold;
+mod prose_break;
 mod reaching_shapes;
 
 const REDACTED: &str = "[redacted]";
@@ -293,6 +294,8 @@ mod over_redaction_tests;
 mod pem_tests;
 #[cfg(test)]
 mod prefixed_token_tests;
+#[cfg(test)]
+mod prose_punctuation_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]

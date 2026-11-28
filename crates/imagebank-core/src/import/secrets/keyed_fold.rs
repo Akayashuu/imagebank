@@ -376,6 +376,10 @@ impl KeyScan {
         }
     }
 
+    pub(super) fn secret_name_is_quoted(&self) -> bool {
+        matches!(self.state, Head::Kept)
+    }
+
     pub(super) fn advance(&mut self, raw: char) {
         match as_key_symbol(raw) {
             '"' | '\'' => {

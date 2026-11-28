@@ -3,6 +3,7 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed_fold::KeyScan;
+use super::prose_break::ProseBreaks;
 use crate::confusables::skeleton_of;
 
 pub(super) const REDACTED: &str = "[redacted]";
@@ -31,10 +32,12 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
 pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut breaks = LineBreaks::default();
+    let mut prose = ProseBreaks::default();
     let mut scan = KeyScan::default();
     for (separator, character) in text.char_indices() {
         if is_separator(character)
             && scan.names_a_secret()
+            && (scan.secret_name_is_quoted() || !prose.ends_a_sentence(text, separator, character))
             && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
         {
             cover(&mut spans, span);
@@ -109,7 +112,7 @@ pub(super) fn is_separator(character: char) -> bool {
         || is_colon_or_equals_look_alike(character)
 }
 
-fn is_colon_or_equals_look_alike(character: char) -> bool {
+pub(super) fn is_colon_or_equals_look_alike(character: char) -> bool {
     let mut buffer = [0; 4];
     matches!(
         skeleton_of(character.encode_utf8(&mut buffer)).as_str(),

@@ -63,6 +63,15 @@ fn hostile_shapes_scale_linearly() {
             format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
         ),
         (
+            "a full stop run after a pass word",
+            format!("pass{} x", ".".repeat(MIB)),
+        ),
+        (
+            "a spaced dash run after a pass word",
+            format!("pass {} x", "-".repeat(MIB)),
+        ),
+        ("spaced dashes after pass words", hostile("pass - ", MIB)),
+        (
             "keys inside one value",
             format!("pass:{}", hostile("token:x ", MIB)),
         ),

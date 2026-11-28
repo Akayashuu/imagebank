@@ -360,9 +360,21 @@ Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
-Punctuation directly after a secret word counts as that separator too, so
-`the token.`, `token,` and `token-based` also lose the rest of their line. The
-cost is deliberate: a secret written with an unusual separator is redacted.
+Punctuation that ends a sentence or a clause is not a separator when the word
+is not quoted: a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a
+compatibility or look-alike form of one) followed by whitespace or the end of
+the text, a run of hyphens with whitespace on both sides, an em dash (U+2014,
+U+2015, U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
+bracket, `!` or `?`. So `a mountain pass, snowy peaks`, `the token. A gold coin`,
+`(a secret) door`, `a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy
+peaks` and `pass` U+3001 `snowy` keep their line. The same punctuation is still a
+separator when a quote opens next on the line (`pass, "x"`), when the secret word
+is quoted (`"password", "x"`, `'token', x`), and when no whitespace follows it
+(`pass,x`, `token.value = x`, `pass-through`, `pass -> x`). A colon or equals
+look-alike is always a separator, and so is any other punctuation, such as an
+opening bracket: `pass (the ball), stadium` still becomes `pass ([redacted]`.
+Whitespace alone is still not a separator, so `my db password is hunter2` is
+kept as written.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
