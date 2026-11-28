@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -124,15 +124,17 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
 }
 
 fn read_options(source: &Path) -> Result<String, Failure> {
-    let bytes = if source == Path::new("-") {
-        read_at_most(io::stdin().lock(), 0, MAX_OPTIONS_FILE_BYTES)
+    if source == Path::new("-") {
+        options_text(io::stdin().lock(), 0, source)
     } else {
-        File::open(source).and_then(|file| {
-            let stated_length = file.metadata()?.len();
-            read_at_most(file, stated_length, MAX_OPTIONS_FILE_BYTES)
-        })
+        let file = File::open(source).map_err(Failure::OptionsFile)?;
+        let stated_length = file.metadata().map_err(Failure::OptionsFile)?.len();
+        options_text(file, stated_length, source)
     }
-    .map_err(Failure::OptionsFile)?;
+}
+
+fn options_text(reader: impl Read, stated_length: u64, source: &Path) -> Result<String, Failure> {
+    let bytes = read_at_most(reader, stated_length, MAX_OPTIONS_FILE_BYTES).map_err(Failure::OptionsFile)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_OPTIONS_FILE_BYTES {
         return Err(BankError::from(InvalidInput::FileTooLarge {
             path: source.to_owned().into(),
@@ -184,4 +186,21 @@ fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_endless_options_stream_is_read_only_one_byte_past_the_limit() {
+        let offered = 16 * MAX_OPTIONS_FILE_BYTES;
+        let mut reader = io::repeat(b' ').take(offered);
+        let refused = options_text(&mut reader, 0, Path::new("-"));
+        assert!(matches!(
+            refused,
+            Err(Failure::Bank(BankError::Input(InvalidInput::FileTooLarge { .. })))
+        ));
+        assert_eq!(offered - reader.limit(), MAX_OPTIONS_FILE_BYTES + 1);
+    }
 }
