@@ -34,7 +34,10 @@ impl WrappedValue {
         self.end_of_chain_from(text, line_end)
     }
 
-    pub(super) fn end_of_parameter(&mut self, text: &str, value_end: usize) -> usize {
+    pub(super) fn end_of_parameter(&mut self, text: &str, value_start: usize, value_end: usize) -> usize {
+        if value_end.saturating_sub(value_start) < MIN_WRAPPED_PIECE {
+            return value_end;
+        }
         self.end_of_chain_from(text, value_end)
     }
 

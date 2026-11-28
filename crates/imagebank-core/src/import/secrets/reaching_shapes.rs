@@ -84,10 +84,10 @@ enum Reach {
 }
 
 impl Reach {
-    fn end(self, wrapped: &mut WrappedValue, text: &str, match_end: usize) -> usize {
+    fn end(self, wrapped: &mut WrappedValue, text: &str, value_start: usize, match_end: usize) -> usize {
         match self {
             Self::MatchEnd => match_end,
-            Self::WrappedLines => wrapped.end_of_parameter(text, match_end),
+            Self::WrappedLines => wrapped.end_of_parameter(text, value_start, match_end),
         }
     }
 }
@@ -180,7 +180,8 @@ impl ReachingShapes {
                     let whole = captures.get(0).filter(|whole| (shape.accepts)(whole.as_str()))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    let end = shape.reach.end(&mut wrapped, text, whole.end());
+                    let value_start = captures.get(1).map_or(whole.start(), |label| label.end());
+                    let end = shape.reach.end(&mut wrapped, text, value_start, whole.end());
                     let matched = text.get(whole.start()..end).unwrap_or_default();
                     Some(Replacement::new(whole.start(), end, matched, with))
                 })

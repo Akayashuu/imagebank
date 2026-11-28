@@ -419,8 +419,9 @@ Most rules are bounded by a line, so a secret spread over several lines can
 keep its later lines in clear. Only three shapes reach past a line break: a
 private key block, redacted whole through its END line or to the end of the
 text, a quoted value after a secret word, redacted through its closing
-quote, and a wrapped value. A value is wrapped when a SAS signature runs to
-the end of its line, or when an unquoted value after a secret word ends its
+quote, and a wrapped value. A value is wrapped when a SAS signature of at least
+16 characters after `sig=` runs to the end of its line (a shorter one, such as
+`?sig=abc`, keeps the next line), or when an unquoted value after a secret word ends its
 line with at least 16 characters of a base64 or query alphabet (letters,
 digits, `+`, `/`, `=`, `%`, `&`, `;`, `.`, `_`, `~`, `-`) and no trailing
 space. Each following line that holds a single piece of that alphabet,

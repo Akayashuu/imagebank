@@ -59,6 +59,9 @@ const PROSE_AFTER_A_VALUE: &[&str] = &[
     "https://a/c?sig=AbCdEf0123456789 \n9xYz0123456789abcdefgh",
     "token: AbCdEf0123456789+/AbCdEf \n9xYz0123456789abcdefgh",
     "token: a gold coin on a table\n9xYz0123456789abcdefgh",
+    "x?sig=abc\nphoto_2024_final_v2_edit",
+    "https://a/c?se=2030&sig=abc\nmasterpiece_best_quality_v2",
+    "https://a/c?sig=AbCdEf012345678\n0123456789abcdef+/ZZ",
 ];
 
 #[test]
