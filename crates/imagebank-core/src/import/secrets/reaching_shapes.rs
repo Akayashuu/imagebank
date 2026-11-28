@@ -1,8 +1,10 @@
 mod snowflake;
+mod userinfo;
 
 use regex::Regex;
 
 use self::snowflake::EncodedSnowflake;
+use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, names_no_address_label};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 
@@ -92,12 +94,19 @@ fn first_part_is_a_snowflake(token: &str) -> bool {
         .is_some_and(|first| EncodedSnowflake::of_token(first).is_a_snowflake())
 }
 
-const SHAPES: [Shape; 9] = [
+const KEPT_TAIL: &str = "tail";
+
+const SHAPES: [Shape; 10] = [
     Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(DASHLESS_PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(PUTTY_KEY_FILE, REDACTED),
     Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
     Shape::always(URL_USERINFO, "$1"),
+    Shape {
+        pattern: SCHEMELESS_USERINFO,
+        replacement: SCHEMELESS_USERINFO_REPLACEMENT,
+        accepts: names_no_address_label,
+    },
     Shape::always(PREFIXED_TOKENS, REDACTED),
     Shape {
         pattern: DISCORD_BOT_TOKEN,
@@ -150,10 +159,14 @@ impl ReachingShapes {
             .iter()
             .flat_map(|shape| {
                 shape.regex.captures_iter(text).filter_map(|captures| {
-                    let whole = captures.get(0).filter(|whole| (shape.accepts)(whole.as_str()))?;
+                    let whole = captures.get(0)?;
+                    let end = captures.name(KEPT_TAIL).map_or(whole.end(), |tail| tail.start());
+                    let matched = text
+                        .get(whole.start()..end)
+                        .filter(|matched| (shape.accepts)(matched))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    Some(Replacement::new(whole.start(), whole.end(), whole.as_str(), with))
+                    Some(Replacement::new(whole.start(), end, matched, with))
                 })
             })
             .collect();
@@ -297,6 +310,12 @@ fn union(first: &[(usize, usize)], second: &[(usize, usize)]) -> Vec<(usize, usi
 #[test]
 fn the_sas_replacement_ends_with_the_redaction_marker() {
     assert!(SAS_SIGNATURE_REPLACEMENT.ends_with(REDACTED));
+}
+
+#[cfg(test)]
+#[test]
+fn the_schemeless_userinfo_replacement_ends_with_the_redaction_marker() {
+    assert!(SCHEMELESS_USERINFO_REPLACEMENT.ends_with(REDACTED));
 }
 
 #[cfg(test)]

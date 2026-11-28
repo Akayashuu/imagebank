@@ -294,6 +294,8 @@ mod pem_tests;
 #[cfg(test)]
 mod prefixed_token_tests;
 #[cfg(test)]
+mod schemeless_userinfo_tests;
+#[cfg(test)]
 mod separator_tests;
 #[cfg(test)]
 mod tests;
