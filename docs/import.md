@@ -362,8 +362,15 @@ Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
-Punctuation that ends a sentence or a clause is not a separator when the word
-is not quoted: a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a
+Punctuation that ends a sentence or a clause is not a separator when it follows
+a bare secret word: one of the plain lowercase words `pass`, `password`,
+`passphrase`, `secret`, `token`, `credential`, `credentials` or `authorization`,
+not quoted, written alone after whitespace, an opening bracket or quote, a
+letter of an uncased script such as CJK, or the start of the text. A compound,
+snake case, camel case, dashed, dotted, all-caps or capitalised name is an
+identifier, so its punctuation stays a separator: `client_secret, x`,
+`db_password - x`, `AccountKey, x`, `PASSWORD, x`, `Password. x`, `passwd, x`
+and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a
 compatibility or look-alike form of one) followed by whitespace or the end of
 the text, a run of hyphens with whitespace on both sides, an em dash (U+2014,
 U+2015, U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing

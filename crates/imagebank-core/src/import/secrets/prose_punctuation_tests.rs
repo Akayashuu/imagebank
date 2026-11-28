@@ -143,6 +143,49 @@ fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() 
     assert_eq!(leaking, Vec::<&str>::new());
 }
 
+const IDENTIFIER_NAMES: [&str; 16] = [
+    "client_secret",
+    "db_password",
+    "AccountKey",
+    "DB_PASSWORD",
+    "PASSWORD",
+    "Password",
+    "api_key",
+    "apiKey",
+    "access-token",
+    "x.token",
+    "privatekey",
+    "passwd",
+    "pwd",
+    "mypassword",
+    "pass\u{2014}word",
+    "$pass",
+];
+
+#[test]
+fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
+    let leaking: Vec<String> = IDENTIFIER_NAMES
+        .iter()
+        .flat_map(|name| {
+            [
+                ", ",
+                " - ",
+                ". ",
+                "! ",
+                ") ",
+                ",\n",
+                "\u{2014}",
+                " \u{2014} ",
+                "\u{3001}",
+                "\u{ff0c}",
+            ]
+            .map(|punctuation| format!("{name}{punctuation}snowy {MARKER}"))
+        })
+        .filter(|text| scrub(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<String>::new());
+}
+
 #[test]
 fn whitespace_alone_after_a_secret_word_is_still_not_a_separator() {
     assert_eq!(scrub("my db password is hunter2"), "my db password is hunter2");

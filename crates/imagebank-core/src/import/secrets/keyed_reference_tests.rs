@@ -1,3 +1,5 @@
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
@@ -66,15 +68,45 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
         return false;
     }
     if UNSPACED_PROSE_PUNCTUATION.contains(&character) {
-        return reads_as_prose(after);
+        return reference_follows_a_bare_word(before) && reads_as_prose(after);
     }
     if as_key_symbol(character) == '-' {
-        return before
-            .trim_end_matches(|previous| as_key_symbol(previous) == '-')
-            .ends_with(char::is_whitespace)
+        let before_run = before.trim_end_matches(|previous| as_key_symbol(previous) == '-');
+        return before_run.ends_with(char::is_whitespace)
+            && reference_follows_a_bare_word(before_run)
             && blank_then_prose(after.trim_start_matches(|next| as_key_symbol(next) == '-'));
     }
-    is_stop(character) && blank_then_prose(after.trim_start_matches(is_stop))
+    is_stop(character)
+        && reference_follows_a_bare_word(before.trim_end_matches(is_stop))
+        && blank_then_prose(after.trim_start_matches(is_stop))
+}
+
+fn reference_follows_a_bare_word(before: &str) -> bool {
+    let head = before.trim_end();
+    let word = head.trim_end_matches(|character: char| character.is_ascii_lowercase());
+    let opener = word.chars().next_back();
+    let word = head.get(word.len()..).unwrap_or_default();
+    [
+        "pass",
+        "password",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "credentials",
+        "authorization",
+    ]
+    .contains(&word)
+        && opener.is_none_or(|character| {
+            character.is_whitespace()
+                || matches!(character, '"' | '\'' | '`' | '(' | '[' | '{')
+                || matches!(
+                    CodePointMapData::<GeneralCategory>::new().get(character),
+                    GeneralCategory::OpenPunctuation
+                        | GeneralCategory::InitialPunctuation
+                        | GeneralCategory::OtherLetter
+                )
+        })
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {
@@ -189,9 +221,6 @@ fn the_scanner_redacts_every_span_the_reference_redacts_on_random_short_texts() 
 
 #[test]
 fn every_decimal_digit_has_the_value_of_its_ascii_form_and_counts_up_in_blocks_of_ten() {
-    use icu_properties::CodePointMapData;
-    use icu_properties::props::GeneralCategory;
-
     let categories = CodePointMapData::<GeneralCategory>::new();
     let digits: Vec<char> = (0..=0x0010_FFFF_u32)
         .filter_map(char::from_u32)

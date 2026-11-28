@@ -1,3 +1,5 @@
+use icu_properties::CodePointMapData;
+use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{as_key_symbol, is_colon_or_equals_look_alike, is_ignorable};
@@ -31,6 +33,19 @@ impl Punctuation {
     }
 }
 
+const PROSE_SECRET_WORDS: [&str; 8] = [
+    "pass",
+    "password",
+    "passphrase",
+    "secret",
+    "token",
+    "credential",
+    "credentials",
+    "authorization",
+];
+
+const LONGEST_PROSE_SECRET_WORD: usize = 13;
+
 const LONGEST_PROSE_WORD: usize = 64;
 
 const LONGEST_CLOSING_RUN: usize = 8;
@@ -46,10 +61,13 @@ impl ProseBreaks {
     pub(super) fn ends_a_sentence(&mut self, text: &str, separator: usize, character: char) -> bool {
         match Punctuation::of(character) {
             None => false,
-            Some(Punctuation::Unspaced) => next_word_reads_as_prose(
-                text.get(separator.saturating_add(character.len_utf8())..)
-                    .unwrap_or_default(),
-            ),
+            Some(Punctuation::Unspaced) => {
+                follows_a_bare_secret_word(text, separator)
+                    && next_word_reads_as_prose(
+                        text.get(separator.saturating_add(character.len_utf8())..)
+                            .unwrap_or_default(),
+                    )
+            }
             Some(kind) => {
                 if !(self.start..self.end).contains(&separator) {
                     self.measure_run(text, separator, kind);
@@ -65,9 +83,39 @@ impl ProseBreaks {
         self.start = separator;
         self.end = separator.saturating_add(run.len().saturating_sub(rest.len()));
         let spaced = kind != Punctuation::Dash || follows_whitespace(text, separator);
-        self.ends_with_prose =
-            spaced && rest.chars().next().is_none_or(char::is_whitespace) && next_word_reads_as_prose(rest);
+        self.ends_with_prose = spaced
+            && rest.chars().next().is_none_or(char::is_whitespace)
+            && follows_a_bare_secret_word(text, separator)
+            && next_word_reads_as_prose(rest);
     }
+}
+
+fn follows_a_bare_secret_word(text: &str, position: usize) -> bool {
+    let before = text.get(..position).unwrap_or_default().trim_end();
+    let word_start = before
+        .char_indices()
+        .rev()
+        .take(LONGEST_PROSE_SECRET_WORD.saturating_add(1))
+        .take_while(|(_, character)| character.is_ascii_lowercase())
+        .last()
+        .map_or(before.len(), |(index, _)| index);
+    let word = before.get(word_start..).unwrap_or_default();
+    PROSE_SECRET_WORDS.contains(&word)
+        && before
+            .get(..word_start)
+            .and_then(|head| head.chars().next_back())
+            .is_none_or(opens_a_bare_word)
+}
+
+fn opens_a_bare_word(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(character, '"' | '\'' | '`')
+        || matches!(
+            CodePointMapData::<GeneralCategory>::new().get(character),
+            GeneralCategory::OpenPunctuation
+                | GeneralCategory::InitialPunctuation
+                | GeneralCategory::OtherLetter
+        )
 }
 
 fn follows_whitespace(text: &str, separator: usize) -> bool {
