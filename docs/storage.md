@@ -55,9 +55,10 @@ one by one.
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
   sniffed format. Two adds of the same bytes write one file.
-- A write goes to a temporary file `.tmpXXXXXX` (six random characters after
-  `.tmp`) in the shard directory `blobs/ab/`, is synced, then renamed to
-  `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a truncated blob.
+- A write goes to a temporary file `.tmp<pid>-<counter>` (the writing
+  process id and a counter local to it) in the shard directory `blobs/ab/`,
+  created with `O_EXCL` so it never reuses a name another writer holds, then
+  synced and renamed to `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a truncated blob.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - An add writes its blob before its catalog row. When the row write fails (a
