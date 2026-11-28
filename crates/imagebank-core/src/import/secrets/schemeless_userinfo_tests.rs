@@ -128,3 +128,19 @@ fn prose_in_other_scripts_around_a_ratio_or_a_mail_label_is_kept() {
         assert_eq!(scrubbed(text), text);
     }
 }
+
+#[test]
+fn an_address_after_every_mail_label_is_kept() {
+    for label in [
+        "author", "bcc", "cc", "contact", "email", "from", "im", "mail", "mailto", "reply-to", "sender",
+        "sip", "sips", "tel", "to", "xmpp",
+    ] {
+        let text = format!("{label}:bob@example.com");
+        assert_eq!(scrubbed(&text), text);
+    }
+}
+
+#[test]
+fn a_one_character_last_label_is_not_an_address() {
+    assert_eq!(scrubbed("admin:pw@host.x"), "admin:pw@host.x");
+}
