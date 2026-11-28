@@ -277,6 +277,8 @@ fn is_base64_blob(text: &str) -> bool {
 #[cfg(test)]
 mod compatibility_symbol_tests;
 #[cfg(test)]
+mod dash_joiner_tests;
+#[cfg(test)]
 mod digit_look_alike_tests;
 #[cfg(test)]
 mod idempotence_tests;

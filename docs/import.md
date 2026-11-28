@@ -440,7 +440,17 @@ compatibility form: the hyphens U+2010, U+2011, U+2012, U+2013 and U+2043, the
 minus signs U+2212, U+02D7 and U+2796, U+FE58, U+06D4, U+1BF3 and U+10191 read
 as `-`, and the full stops U+3002, U+FF61, U+0701, U+0702, U+A60E, U+ABEC,
 U+10A50 and U+1D16D read as `.`, so `api‐key`, `access−key` and `private。key`
-are redacted like `api-key`, `access-key` and `private.key`.
+are redacted like `api-key`, `access-key` and `private.key`. Dashes, long
+vowel marks and middle dots joining two words read as joiners the same way:
+U+2014, U+2015, U+2E3A, U+2E3B, U+FE31, U+05BE, U+1806, U+2E17, U+301C and
+U+30FC read as `-`, U+00B7, U+2027 and U+0589 read as `.`, and U+2017 and
+U+02CD read as `_`, so `api` U+2014 `key: x` and `pass` U+30FC `word = x`
+lose their value. The punctuation rule above still holds after the mapping: an
+em dash after a secret word ends the clause, so `a mountain pass` U+2014
+`snowy peaks` keeps its line, and a spaced U+00B7, U+2027, U+05BE, U+1806,
+U+2E17 or U+301C after a secret word reads as a spaced hyphen or full stop and
+keeps the line too. U+0589 is also a colon look-alike and U+2017 reads as
+`_`, so after a secret word both still separate a value.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
