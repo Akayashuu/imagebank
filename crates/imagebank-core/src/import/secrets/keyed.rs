@@ -19,6 +19,7 @@ pub(super) const SECRET_WORDS: &[&str] = &[
     "apikey",
     "privatekey",
     "accesskey",
+    "accountkey",
 ];
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
@@ -50,7 +51,7 @@ pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize
     }
 }
 
-fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
+pub(super) fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
     if spans.is_empty() {
         return None;
     }

@@ -6,8 +6,11 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use self::reaching_shapes::ReachingShapes;
+
 mod keyed;
 mod keyed_fold;
+mod reaching_shapes;
 
 const REDACTED: &str = "[redacted]";
 
@@ -108,6 +111,8 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
     (r"\b(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{8,}", REDACTED),
     (r"(?i)(\bcookie\s*:\s*)[^\s=;]+=[^\n]*", "$1[redacted]"),
 ];
+
+static REACHING_SHAPES: LazyLock<ReachingShapes> = LazyLock::new(ReachingShapes::compile);
 
 static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     CREDENTIAL_SHAPES
@@ -242,7 +247,7 @@ fn redact(text: &str) -> Option<String> {
     for (pattern, replacement) in CREDENTIAL_PATTERNS.iter() {
         clean = pattern.replace_all(&clean, *replacement).into_owned();
     }
-    if let Some(keyed) = keyed::redact_keyed_values(&clean) {
+    if let Some(keyed) = REACHING_SHAPES.redact_with_keyed_values(&clean) {
         clean = keyed;
     }
     (clean != text).then_some(clean)
@@ -279,10 +284,18 @@ mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
 #[cfg(test)]
+mod multi_line_tests;
+#[cfg(test)]
 mod nested_key_tests;
 #[cfg(test)]
 mod over_redaction_tests;
 #[cfg(test)]
+mod pem_tests;
+#[cfg(test)]
+mod prefixed_token_tests;
+#[cfg(test)]
 mod separator_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod url_userinfo_tests;
