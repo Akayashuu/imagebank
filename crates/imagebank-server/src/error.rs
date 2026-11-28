@@ -78,7 +78,7 @@ fn bank_status(error: &BankError) -> (StatusCode, &'static str) {
         BankError::Image(UnsupportedImage::TooLarge { .. }) => (StatusCode::PAYLOAD_TOO_LARGE, "too_large"),
         BankError::Image(
             UnsupportedImage::Format
-            | UnsupportedImage::Header { .. }
+            | UnsupportedImage::Header
             | UnsupportedImage::Dimensions(_)
             | UnsupportedImage::ZeroSize { .. }
             | UnsupportedImage::TooManyPixels { .. }
@@ -205,4 +205,30 @@ fn caused_by(error: &(dyn StdError + 'static), is_cause: impl Fn(&(dyn StdError 
         current = cause.source();
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use std::str;
+
+    use axum::body::to_bytes;
+    use axum::response::IntoResponse;
+    use imagebank_test_support::{ErrorSamples, HostText};
+
+    use super::ApiError;
+
+    #[tokio::test]
+    async fn no_error_response_carries_a_host_path_or_os_text() {
+        for error in ErrorSamples::build().unwrap().into_errors() {
+            let body = to_bytes(ApiError::Bank(error).into_response().into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let text = str::from_utf8(&body).unwrap();
+            assert_eq!(
+                HostText::leaked_in(text),
+                None,
+                "an HTTP error body leaks: {text}"
+            );
+        }
+    }
 }

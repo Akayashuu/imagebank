@@ -664,6 +664,12 @@ dependencies = [
 [[package]]
 name = "imagebank-test-support"
 version = "0.1.0"
+dependencies = [
+ "imagebank-core",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "imagesize"

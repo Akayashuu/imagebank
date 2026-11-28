@@ -212,7 +212,7 @@ fn stored_intact(
 
 fn integrity(path: &Path) -> BankError {
     BankError::Integrity {
-        path: path.to_owned(),
+        path: path.to_owned().into(),
     }
 }
 

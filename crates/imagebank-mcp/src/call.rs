@@ -250,8 +250,17 @@ mod tests {
     use std::io;
 
     use imagebank_core::FileAction;
+    use imagebank_test_support::{ErrorSamples, HostText};
 
     use super::*;
+
+    #[test]
+    fn no_failure_reply_carries_a_host_path_or_os_text() {
+        for error in ErrorSamples::build().unwrap().into_errors() {
+            let reply = failure(&ToolError::Bank(error)).to_string();
+            assert_eq!(HostText::leaked_in(&reply), None, "an MCP failure leaks: {reply}");
+        }
+    }
 
     #[test]
     fn a_bank_io_failure_names_the_file_without_its_directory() {
