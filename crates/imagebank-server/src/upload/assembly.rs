@@ -36,6 +36,8 @@ pub(super) struct PartAssembly {
     prepayment: Option<Prepayment>,
     prepaid: Option<OwnedSemaphorePermit>,
     received: Received,
+    #[cfg(test)]
+    reservations: usize,
 }
 
 impl PartAssembly {
@@ -45,6 +47,8 @@ impl PartAssembly {
             prepayment,
             prepaid: None,
             received: Received::Nothing,
+            #[cfg(test)]
+            reservations: 0,
         }
     }
 
@@ -72,18 +76,20 @@ impl PartAssembly {
             Some(hint) if hint <= affordable => hint.max(total),
             Some(_) | None => return Received::Pieces { chunks, total },
         };
-        let mut joined = Vec::new();
-        if joined.try_reserve_exact(capacity).is_err() {
-            return Received::Pieces { chunks, total };
-        }
-        let Some(prepaid) = self
+        let Some(charge) = self
             .prepayment
             .as_ref()
             .and_then(|prepayment| prepayment.prepay(capacity.saturating_sub(total)))
         else {
             return Received::Pieces { chunks, total };
         };
-        self.prepaid = Some(prepaid);
+        let mut joined = Vec::new();
+        if joined.try_reserve_exact(capacity).is_err() {
+            return Received::Pieces { chunks, total };
+        }
+        #[cfg(test)]
+        self.count_reservation();
+        self.prepaid = Some(charge.credited());
         for chunk in &chunks {
             joined.extend_from_slice(chunk);
         }
@@ -126,6 +132,10 @@ impl PartAssembly {
 
 #[cfg(test)]
 impl PartAssembly {
+    fn count_reservation(&mut self) {
+        self.reservations = self.reservations.saturating_add(1);
+    }
+
     fn received(&self) -> usize {
         match &self.received {
             Received::Nothing => 0,

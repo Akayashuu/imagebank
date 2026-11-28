@@ -17,6 +17,20 @@ fn budgeted(hint: usize) -> PartAssembly {
     PartAssembly::new(Some(hint), Some(prepayment))
 }
 
+#[test]
+fn a_refused_prepay_reserves_no_buffer() {
+    let refusing = Prepayment::new(BodyBudget::limited_to(0), PrepaidBytes::default());
+    let mut assembly = PartAssembly::new(Some(DECLARED_BODY), Some(refusing));
+    for index in 0..CHUNK_COUNT {
+        assembly.push(numbered_chunk(index));
+    }
+    assert_eq!(
+        assembly.reservations, 0,
+        "a prepay refused by the budget still reserved a buffer"
+    );
+    assert_eq!(assembly.reserved(), 0);
+}
+
 fn numbered_chunk(index: usize) -> Bytes {
     let fill = u8::try_from(index % 251).unwrap();
     Bytes::from(vec![fill; CHUNK_BYTES])

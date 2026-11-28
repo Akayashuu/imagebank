@@ -268,10 +268,12 @@ impl Prepayment {
         Self { bodies, prepaid }
     }
 
-    pub(crate) fn prepay(&self, amount: usize) -> Option<OwnedSemaphorePermit> {
+    pub(crate) fn prepay(&self, amount: usize) -> Option<PrepaidCharge> {
         let permit = self.bodies.charge(amount).ok()?;
-        self.prepaid.unfilled.fetch_add(amount, Ordering::AcqRel);
-        Some(permit)
+        Some(PrepaidCharge {
+            permit,
+            ledger: self.prepaid.clone(),
+        })
     }
 
     pub(crate) fn settle(
@@ -283,6 +285,20 @@ impl Prepayment {
             0 => Ok(None),
             drawn_by_later_parts => self.bodies.charge(drawn_by_later_parts).map(Some),
         }
+    }
+}
+
+pub(crate) struct PrepaidCharge {
+    permit: OwnedSemaphorePermit,
+    ledger: PrepaidBytes,
+}
+
+impl PrepaidCharge {
+    pub(crate) fn credited(self) -> OwnedSemaphorePermit {
+        self.ledger
+            .unfilled
+            .fetch_add(self.permit.num_permits(), Ordering::AcqRel);
+        self.permit
     }
 }
 
