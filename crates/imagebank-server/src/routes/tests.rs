@@ -109,3 +109,5 @@ async fn an_add_outlasting_the_budget_answers_its_own_outcome_never_408() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CREATED);
 }
+
+mod budget;

@@ -9,9 +9,15 @@ use imagebank_core::{
     AnnotationChange, BankError, EntryName, Generation, NewEntry, Origin, Slug, source_label,
 };
 use serde::Deserialize;
+use tokio::sync::OwnedSemaphorePermit;
 use tokio::time::timeout;
 
 use crate::error::ApiError;
+use crate::progress::{BodyBudget, BodyBudgetExceeded, Prepayment};
+
+mod assembly;
+
+use assembly::{Part, PartAssembly};
 
 const PROGRESS_WAIT: Duration = Duration::from_secs(10);
 
@@ -31,6 +37,23 @@ struct EntryForm {
 pub(crate) struct Upload {
     pub(crate) bytes: Bytes,
     pub(crate) entry: NewEntry,
+    footprint: usize,
+    prepaid: Option<OwnedSemaphorePermit>,
+}
+
+impl Upload {
+    pub(crate) fn charged(
+        &mut self,
+        bodies: &BodyBudget,
+    ) -> Result<OwnedSemaphorePermit, BodyBudgetExceeded> {
+        let prepaid = self.prepaid.take();
+        let already = prepaid.as_ref().map_or(0, OwnedSemaphorePermit::num_permits);
+        let mut held = bodies.charge(self.footprint.saturating_sub(already))?;
+        if let Some(prepaid) = prepaid {
+            held.merge(prepaid);
+        }
+        Ok(held)
+    }
 }
 
 async fn next_part(multipart: &mut Multipart) -> Result<Option<Field<'_>>, ApiError> {
@@ -40,32 +63,25 @@ async fn next_part(multipart: &mut Multipart) -> Result<Option<Field<'_>>, ApiEr
     }
 }
 
-async fn part_bytes(mut field: Field<'_>) -> Result<Bytes, ApiError> {
-    let mut chunks = Vec::new();
-    let mut total = 0_usize;
+async fn received_part(mut field: Field<'_>, mut assembly: PartAssembly) -> Result<Part, ApiError> {
     loop {
         match timeout(PROGRESS_WAIT, field.chunk()).await {
             Ok(chunk) => match chunk? {
-                Some(chunk) => {
-                    total = total.saturating_add(chunk.len());
-                    chunks.push(chunk);
+                Some(chunk) => assembly.push(chunk),
+                None => {
+                    return assembly.finish().map_err(|_over_budget| ApiError::BodyBudget);
                 }
-                None => return Ok(join_exact(&chunks, total)),
             },
             Err(_elapsed) => return Err(ApiError::Stalled),
         }
     }
 }
 
-fn join_exact(chunks: &[Bytes], total: usize) -> Bytes {
-    let mut joined = Vec::with_capacity(total);
-    for chunk in chunks {
-        joined.extend_from_slice(chunk);
-    }
-    Bytes::from(joined)
-}
-
-pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiError> {
+pub(crate) async fn read_upload(
+    mut multipart: Multipart,
+    declared_length: Option<usize>,
+    prepayment: Option<Prepayment>,
+) -> Result<Upload, ApiError> {
     let mut image = None;
     let mut form = None;
     while let Some(field) = next_part(&mut multipart).await? {
@@ -73,11 +89,16 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
         match part.as_deref() {
             Some("image") => {
                 let file_name = field.file_name().map(str::to_owned);
-                image = Some((part_bytes(field).await?, file_name));
+                let assembly = PartAssembly::new(declared_length, prepayment.clone());
+                let mut received = received_part(field, assembly).await?;
+                if let Some((earlier, _)) = image.take() {
+                    received.keep_prepaid_of(earlier);
+                }
+                image = Some((received, file_name));
             }
             Some("entry") => {
-                let raw = part_bytes(field).await?;
-                let text = from_utf8(&raw).map_err(ApiError::malformed)?;
+                let raw = received_part(field, PartAssembly::new(None, None)).await?;
+                let text = from_utf8(&raw.bytes).map_err(ApiError::malformed)?;
                 form = Some(serde_json::from_str::<EntryForm>(text).map_err(ApiError::malformed)?);
             }
             Some(_) | None => {
@@ -87,7 +108,7 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
             }
         }
     }
-    let (bytes, file_name) = image.ok_or_else(|| ApiError::invalid("the `image` part is missing"))?;
+    let (part, file_name) = image.ok_or_else(|| ApiError::invalid("the `image` part is missing"))?;
     let form = form.ok_or_else(|| ApiError::invalid("the `entry` part is missing"))?;
     let name = match form.name {
         Some(name) => name,
@@ -96,7 +117,9 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
         }
     };
     Ok(Upload {
-        bytes,
+        bytes: part.bytes,
+        footprint: part.footprint,
+        prepaid: part.prepaid,
         entry: NewEntry {
             project: form.project,
             collection: form.collection,
@@ -108,3 +131,6 @@ pub(crate) async fn read_upload(mut multipart: Multipart) -> Result<Upload, ApiE
         },
     })
 }
+
+#[cfg(test)]
+mod tests;

@@ -75,7 +75,7 @@ waits 10 seconds for a free slot answers 503 `busy`.
 The request bodies being received at once are bounded across the server by a
 budget of 128 MiB (`MAX_IN_FLIGHT_BODY_BYTES`). Each chunk is charged against
 the budget as it arrives and released when the body is read; nothing is
-reserved from `Content-Length`. A body whose next bytes do not fit answers
+charged from `Content-Length`. A body whose next bytes do not fit answers
 503 `busy` with `Retry-After: 10` and `Connection: close`. The server then
 reads and discards what the client still sends, for at most 40 MiB and 5 seconds,
 without charging the budget, so the client receives the 503 instead of a reset.
@@ -106,6 +106,26 @@ from burst 14 onwards, and the peak stayed near 292 MiB. The rise before the
 plateau is not explained. glibc arena retention is the likely cause, which is not
 verified. Resident memory is therefore not bounded by the 128 MiB budget, and no
 bound tighter than these measurements is claimed.
+
+The `image` part keeps its received chunks until they reach half of the request's
+`Content-Length` (capped at 40 MiB). It then reserves one buffer of that length,
+copies the chunks into it and releases them, and copies each later chunk in as
+it arrives, so the part is copied once, and its peak is about one declared
+length instead of two copies. The reservation is made only once it is at most
+twice the bytes already received, and its unfilled part is charged to the
+budget when it is made. The chunks that later fill it draw on that prepaid
+charge instead of being charged again, so an upload's total charge is the same
+as without the reservation, only earlier. When the part ends before the buffer is
+full, the credit it has left is cancelled, so the parts after it are charged as
+they arrive while the buffer keeps its whole charge. The whole length counts as committed
+address space (against `ulimit -v`, or the host commit limit under
+`vm.overcommit_memory=2`) even though only written pages are resident, and that
+commit is held inside the 128 MiB budget: a reservation that does not fit is
+not made. During the write the upload keeps the whole reserved length charged.
+When the reservation is refused, the request has no
+`Content-Length`, or the part ends first, the chunks are joined once at the end.
+A part that arrives in a single chunk is passed on without a copy. The burst
+figures above predate this change.
 
 A request body must deliver at least 16 KiB per second (the minimum rate),
 measured over a sliding window of 5 whole seconds. From the end of a 5 second
