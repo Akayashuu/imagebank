@@ -34,7 +34,7 @@ fn a_single_chunk_part_is_handed_over_without_a_copy() {
     let chunk = numbered_chunk(7);
     let mut assembly = budgeted(DECLARED_BODY);
     assembly.push(chunk.clone());
-    let part = assembly.finish().bytes;
+    let part = assembly.finish().unwrap().bytes;
     let copies = usize::from(part.as_ptr() != chunk.as_ptr());
     assert_eq!(
         copies, 0,
@@ -65,7 +65,7 @@ fn a_chunked_part_holds_no_more_than_its_declared_length() {
         0,
         "received chunks stay pinned after the join"
     );
-    assert_eq!(assembly.finish().bytes, Bytes::from(expected));
+    assert_eq!(assembly.finish().unwrap().bytes, Bytes::from(expected));
 }
 
 #[test]
@@ -77,7 +77,7 @@ fn a_part_without_a_declared_length_is_still_joined_whole() {
         expected.extend_from_slice(&chunk);
         assembly.push(chunk);
     }
-    assert_eq!(assembly.finish().bytes, Bytes::from(expected));
+    assert_eq!(assembly.finish().unwrap().bytes, Bytes::from(expected));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_declared_length_the_part_never_approaches_is_joined_at_the_end() {
         assembly.push(chunk);
     }
     assert_eq!(assembly.reserved(), 0, "a length beyond reach is reserved anyway");
-    assert_eq!(assembly.finish().bytes, Bytes::from(expected));
+    assert_eq!(assembly.finish().unwrap().bytes, Bytes::from(expected));
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn a_chunked_part_is_copied_once_into_one_buffer_of_the_declared_length() {
         "the part was moved across {} buffers",
         buffers.len()
     );
-    let part = assembly.finish().bytes;
+    let part = assembly.finish().unwrap().bytes;
     let finish_copies = usize::from(Some(&part.as_ptr()) != buffers.last());
     assert_eq!(
         finish_copies, 0,
@@ -126,7 +126,7 @@ fn a_chunked_part_is_copied_once_into_one_buffer_of_the_declared_length() {
 
 #[test]
 fn an_empty_part_is_empty() {
-    assert!(budgeted(DECLARED_BODY).finish().bytes.is_empty());
+    assert!(budgeted(DECLARED_BODY).finish().unwrap().bytes.is_empty());
 }
 
 #[test]

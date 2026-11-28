@@ -81,7 +81,10 @@ pub fn router(bank: Arc<Bank>) -> Router {
 }
 
 pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
-    let bodies = BodyBudget::new();
+    router_with_limits(bank, timeout, BodyBudget::new())
+}
+
+pub(crate) fn router_with_limits(bank: Arc<Bank>, timeout: Duration, bodies: BodyBudget) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),

@@ -115,7 +115,9 @@ length instead of two copies. The reservation is made only once it is at most
 twice the bytes already received, and its unfilled part is charged to the
 budget when it is made. The chunks that later fill it draw on that prepaid
 charge instead of being charged again, so an upload's total charge is the same
-as without the reservation, only earlier. The whole length counts as committed
+as without the reservation, only earlier. When the part ends before the buffer is
+full, the credit it has left is cancelled, so the parts after it are charged as
+they arrive while the buffer keeps its whole charge. The whole length counts as committed
 address space (against `ulimit -v`, or the host commit limit under
 `vm.overcommit_memory=2`) even though only written pages are resident, and that
 commit is held inside the 128 MiB budget: a reservation that does not fit is

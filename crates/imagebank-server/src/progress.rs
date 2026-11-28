@@ -230,6 +230,11 @@ impl BodyBudget {
             .and_then(|count| Arc::clone(&self.bytes).try_acquire_many_owned(count).ok())
             .ok_or(BodyBudgetExceeded)
     }
+
+    #[cfg(test)]
+    pub(crate) fn available(&self) -> usize {
+        self.bytes.available_permits()
+    }
 }
 
 #[derive(Debug, Error)]
@@ -267,6 +272,17 @@ impl Prepayment {
         let permit = self.bodies.charge(amount).ok()?;
         self.prepaid.unfilled.fetch_add(amount, Ordering::AcqRel);
         Some(permit)
+    }
+
+    pub(crate) fn settle(
+        &self,
+        unfilled_room: usize,
+    ) -> Result<Option<OwnedSemaphorePermit>, BodyBudgetExceeded> {
+        let left = self.prepaid.unfilled.swap(0, Ordering::AcqRel);
+        match unfilled_room.saturating_sub(left) {
+            0 => Ok(None),
+            drawn_by_later_parts => self.bodies.charge(drawn_by_later_parts).map(Some),
+        }
     }
 }
 

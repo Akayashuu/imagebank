@@ -68,7 +68,9 @@ async fn received_part(mut field: Field<'_>, mut assembly: PartAssembly) -> Resu
         match timeout(PROGRESS_WAIT, field.chunk()).await {
             Ok(chunk) => match chunk? {
                 Some(chunk) => assembly.push(chunk),
-                None => return Ok(assembly.finish()),
+                None => {
+                    return assembly.finish().map_err(|_over_budget| ApiError::BodyBudget);
+                }
             },
             Err(_elapsed) => return Err(ApiError::Stalled),
         }

@@ -3,7 +3,7 @@ use std::mem;
 use axum::body::Bytes;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::progress::Prepayment;
+use crate::progress::{BodyBudgetExceeded, Prepayment};
 
 const RESERVED_PER_RECEIVED: usize = 2;
 
@@ -90,7 +90,8 @@ impl PartAssembly {
         Received::Joined(joined)
     }
 
-    pub(super) fn finish(self) -> Part {
+    pub(super) fn finish(mut self) -> Result<Part, BodyBudgetExceeded> {
+        let prepaid = self.settled_prepayment()?;
         let (bytes, footprint) = match self.received {
             Received::Nothing => (Bytes::new(), 0),
             Received::Pieces { mut chunks, total } => match chunks.len() {
@@ -102,11 +103,24 @@ impl PartAssembly {
                 (Bytes::from(joined), footprint)
             }
         };
-        Part {
+        Ok(Part {
             bytes,
             footprint,
-            prepaid: self.prepaid,
+            prepaid,
+        })
+    }
+
+    fn settled_prepayment(&mut self) -> Result<Option<OwnedSemaphorePermit>, BodyBudgetExceeded> {
+        let Some(mut prepaid) = self.prepaid.take() else {
+            return Ok(None);
+        };
+        if let (Some(prepayment), Received::Joined(joined)) = (&self.prepayment, &self.received) {
+            let unfilled_room = joined.capacity().saturating_sub(joined.len());
+            if let Some(overdrawn) = prepayment.settle(unfilled_room)? {
+                prepaid.merge(overdrawn);
+            }
         }
+        Ok(Some(prepaid))
     }
 }
 

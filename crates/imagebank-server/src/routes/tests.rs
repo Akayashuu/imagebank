@@ -135,3 +135,5 @@ fn crc32(kind: &[u8], data: &[u8]) -> u32 {
     }
     !crc
 }
+
+mod budget;
