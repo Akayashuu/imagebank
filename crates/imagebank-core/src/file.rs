@@ -285,6 +285,39 @@ mod tests {
     }
 
     #[test]
+    fn a_stated_length_past_the_limit_reserves_only_the_limit() {
+        let limit = 1 << 20;
+        let bytes = read_at_most(io::repeat(1), u64::MAX, limit).unwrap();
+        assert_eq!(u64::try_from(bytes.len()).unwrap(), limit + 1);
+        assert!(
+            bytes.capacity() <= bytes.len() + 1,
+            "capacity {}",
+            bytes.capacity()
+        );
+    }
+
+    #[test]
+    fn a_sparse_terabyte_file_is_refused_as_too_large() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("sparse.bin");
+        File::create(&path).unwrap().set_len(1 << 40).unwrap();
+        assert!(matches!(
+            read_regular_file(&path, 1 << 20),
+            Err(BankError::Input(InvalidInput::FileTooLarge {
+                limit: 1_048_576,
+                ..
+            }))
+        ));
+    }
+
+    #[test]
+    fn a_read_close_to_its_stated_length_keeps_at_most_one_spare_byte() {
+        let bytes = read_at_most(io::repeat(1).take(2048), 4096, 1 << 20).unwrap();
+        assert_eq!(bytes.len(), 2048);
+        assert!(bytes.capacity() <= 2049, "capacity {}", bytes.capacity());
+    }
+
+    #[test]
     fn a_read_shorter_than_its_stated_length_keeps_no_spare_buffer() {
         let bytes = read_at_most(io::repeat(1).take(1), 1 << 25, 1 << 26).unwrap();
         assert_eq!(bytes.len(), 1);
