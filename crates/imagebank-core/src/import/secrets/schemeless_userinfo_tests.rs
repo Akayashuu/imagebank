@@ -70,6 +70,9 @@ fn an_address_after_a_mail_label_or_scheme_is_kept() {
         "Reply-To:bob@example.com",
         "sip:alice@voip.example",
         "xmpp:alice@chat.example",
+        "see/mailto:bob@example.com",
+        "contact/email:bob@example.com",
+        "(mailto:bob@example.com)",
     ] {
         assert_eq!(scrubbed(text), text);
     }

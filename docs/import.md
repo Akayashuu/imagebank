@@ -285,7 +285,9 @@ is redacted and the key is recorded as holding a credential:
   addresses. A mail label or address scheme before the colon (`mailto`,
   `mail`, `email`, `from`, `to`, `cc`, `bcc`, `reply-to`, `sender`,
   `contact`, `author`, `sip`, `sips`, `xmpp`, `tel`, `im`, in any case) is not
-  a user, so `mailto:bob@example.com` and `email:bob@example.com` are kept.
+  a user, so `mailto:bob@example.com` and `email:bob@example.com` are kept,
+  and so is `see/mailto:bob@example.com`: the label is the last run of user
+  characters before the colon.
   Accepted over-redaction: another word glued to an address by a colon, such
   as `maintainer:bob@example.com`, loses `bob`, and a time glued to a dotted
   name (`10:30@cafe.paris`) loses its minutes;

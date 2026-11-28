@@ -28,7 +28,9 @@ pub(super) fn holds_a_password_to_redact(user_and_password: &str) -> bool {
 
 fn names_no_address_label(user: &str) -> bool {
     let label = user
-        .trim_start_matches(|character| !is_user_character(character))
+        .rsplit(|character| !is_user_character(character))
+        .next()
+        .unwrap_or_default()
         .bytes()
         .filter(u8::is_ascii_alphanumeric)
         .map(|byte| byte.to_ascii_lowercase());
