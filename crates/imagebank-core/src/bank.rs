@@ -43,8 +43,9 @@ pub const SWEEP_DRAIN_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
-/// Holds no open connection; each call opens the index, so a `Bank` is
-/// cheap to clone and safe to share between threads and processes.
+/// Keeps a small pool of index connections that its clones share, so a
+/// `Bank` is cheap to clone and safe to share between threads; other
+/// processes open their own.
 #[derive(Debug, Clone)]
 pub struct Bank {
     root: Arc<PinnedDir>,
