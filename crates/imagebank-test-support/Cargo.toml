@@ -1,12 +1,18 @@
 [package]
 name = "imagebank-test-support"
 version = "0.1.0"
-description = "Valid PNG files built for the tests of the image bank crates"
+description = "Valid PNG files and error samples for the tests of the image bank crates"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish.workspace = true
+
+[dependencies]
+imagebank-core.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
 
 [lints]
 workspace = true

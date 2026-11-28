@@ -246,23 +246,19 @@ fn file_name_of(path: &Path) -> String {
 }
 
 #[cfg(test)]
-#[path = "../../imagebank-core/tests/support/every_error.rs"]
-mod every_error;
-
-#[cfg(test)]
 mod tests {
     use std::io;
 
     use imagebank_core::FileAction;
+    use imagebank_test_support::{ErrorSamples, HostText};
 
-    use super::every_error::{assert_no_host_text, every_error};
     use super::*;
 
     #[test]
     fn no_failure_reply_carries_a_host_path_or_os_text() {
-        for error in every_error() {
+        for error in ErrorSamples::build().unwrap().into_errors() {
             let reply = failure(&ToolError::Bank(error)).to_string();
-            assert_no_host_text("an MCP failure", &reply);
+            assert_eq!(HostText::leaked_in(&reply), None, "an MCP failure leaks: {reply}");
         }
     }
 

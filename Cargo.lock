@@ -635,7 +635,6 @@ dependencies = [
  "base64",
  "imagebank-core",
  "imagebank-test-support",
- "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -651,7 +650,6 @@ dependencies = [
  "hyper-util",
  "imagebank-core",
  "imagebank-test-support",
- "rusqlite",
  "rustix",
  "serde",
  "serde_json",
@@ -666,6 +664,12 @@ dependencies = [
 [[package]]
 name = "imagebank-test-support"
 version = "0.1.0"
+dependencies = [
+ "imagebank-core",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+]
 
 [[package]]
 name = "imagesize"

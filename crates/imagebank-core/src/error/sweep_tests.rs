@@ -1,25 +1,23 @@
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+
+use imagebank_test_support::HostText;
 
 use super::{BankError, FileAction, InvalidInput, Refusal};
 use crate::error_path::ErrorPath;
 
-const HOST_DIRECTORY: &str = "/srv/host-secret";
-
 const ELSEWHERE: &str = "/elsewhere/allowed";
-
-const MARKERS: [&str; 3] = ["host-secret", "os error 13", "Permission denied"];
-
-fn host_path(file: &str) -> PathBuf {
-    Path::new(HOST_DIRECTORY).join(file)
-}
 
 fn path_errors(make: fn(&str) -> ErrorPath) -> Vec<BankError> {
     vec![
         BankError::Io {
             action: FileAction::Write,
             path: make("blobs/ab/hash.png"),
-            source: io::Error::other(format!("{HOST_DIRECTORY}/blobs: Permission denied (os error 13)")),
+            source: io::Error::other(format!(
+                "{}/blobs: Permission denied ({})",
+                HostText::DIRECTORY,
+                HostText::OS_TEXT
+            )),
         },
         BankError::Integrity {
             path: make("blobs/ab/hash.png"),
@@ -44,17 +42,16 @@ fn path_errors(make: fn(&str) -> ErrorPath) -> Vec<BankError> {
 fn assert_no_host_text(shape: &str, errors: Vec<BankError>) {
     for error in errors {
         let rendered = error.to_string();
-        let leaked = MARKERS.into_iter().find(|marker| rendered.contains(marker));
-        assert_eq!(leaked, None, "{shape} leaks: {rendered}");
+        assert_eq!(HostText::leaked_in(&rendered), None, "{shape} leaks: {rendered}");
     }
 }
 
 fn typed(file: &str) -> ErrorPath {
-    ErrorPath::as_typed(host_path(file))
+    ErrorPath::as_typed(HostText::path(file))
 }
 
 fn named(file: &str) -> ErrorPath {
-    ErrorPath::from(host_path(file))
+    ErrorPath::from(HostText::path(file))
 }
 
 fn typed_then_rebased(file: &str) -> ErrorPath {

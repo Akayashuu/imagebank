@@ -1,4 +1,6 @@
-//! Valid PNG files for the tests of every image bank crate.
+//! Samples the tests of every image bank crate share: valid PNG files, and one
+//! error of every kind built from a host path and OS text, with the check that
+//! a reply carries neither.
 //!
 //! The checksum is computed bit by bit, apart from the bank's own code, so a
 //! file built here also checks the bank's reading of it.
@@ -11,6 +13,13 @@
 //! assert_ne!(first, second);
 //! assert!(first.starts_with(b"\x89PNG\r\n\x1a\n"));
 //! ```
+
+mod coverage;
+mod host_text;
+mod samples;
+
+pub use host_text::HostText;
+pub use samples::{ErrorSamples, SampleError};
 
 const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const CRC_POLYNOMIAL: u32 = 0xedb8_8320;

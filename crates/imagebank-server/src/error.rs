@@ -208,26 +208,27 @@ fn caused_by(error: &(dyn StdError + 'static), is_cause: impl Fn(&(dyn StdError 
 }
 
 #[cfg(test)]
-#[path = "../../imagebank-core/tests/support/every_error.rs"]
-mod every_error;
-
-#[cfg(test)]
 mod tests {
     use std::str;
 
     use axum::body::to_bytes;
     use axum::response::IntoResponse;
+    use imagebank_test_support::{ErrorSamples, HostText};
 
     use super::ApiError;
-    use super::every_error::{assert_no_host_text, every_error};
 
     #[tokio::test]
     async fn no_error_response_carries_a_host_path_or_os_text() {
-        for error in every_error() {
+        for error in ErrorSamples::build().unwrap().into_errors() {
             let body = to_bytes(ApiError::Bank(error).into_response().into_body(), usize::MAX)
                 .await
                 .unwrap();
-            assert_no_host_text("an HTTP error body", str::from_utf8(&body).unwrap());
+            let text = str::from_utf8(&body).unwrap();
+            assert_eq!(
+                HostText::leaked_in(text),
+                None,
+                "an HTTP error body leaks: {text}"
+            );
         }
     }
 }
