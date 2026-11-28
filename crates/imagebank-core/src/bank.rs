@@ -9,11 +9,11 @@ use crate::annotation::{Annotation, AnnotationChange};
 use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
-use crate::error::{BankError, InvalidInput, Missing};
+use crate::error::{BankError, InvalidInput};
 use crate::file::read_regular_file;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::listing::{
-    CollectionSummary, JournalRow, MAX_FILTER_VALUES, MAX_PAGE, ProjectSummary, SearchPage, SearchQuery,
+    CollectionSummary, JournalRow, MAX_PAGE, ProjectCollections, ProjectSummary, SearchPage, SearchQuery,
 };
 use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within, lock_sweep_within};
 use crate::name::{Actor, Slug};
@@ -43,8 +43,9 @@ pub const SWEEP_DRAIN_DEADLINE: Duration = Duration::from_secs(120);
 
 /// The image bank: every use case, whichever door it comes through.
 ///
-/// Holds no open connection; each call opens the index, so a `Bank` is
-/// cheap to clone and safe to share between threads and processes.
+/// Keeps a small pool of index connections that its clones share, so a
+/// `Bank` is cheap to clone and safe to share between threads; other
+/// processes open their own.
 #[derive(Debug, Clone)]
 pub struct Bank {
     root: Arc<PinnedDir>,
@@ -231,12 +232,13 @@ impl Bank {
         let Ok(_sweeping) = lock_exclusive_within(&self.anchor, EXCLUSIVE_LOCK_WAIT) else {
             return written.iter().map(|info| info.hash.clone()).collect();
         };
+        let hashes: Vec<&ImageHash> = written.iter().map(|info| &info.hash).collect();
+        let Ok(stored) = self.catalog.stored_among(&hashes) else {
+            return written.iter().map(|info| info.hash.clone()).collect();
+        };
         written
             .iter()
-            .filter(|info| match self.catalog.image_stored(&info.hash) {
-                Ok(stored) => !stored && self.blobs.remove(info).is_err(),
-                Err(_) => true,
-            })
+            .filter(|info| !stored.contains(info.hash.as_str()) && self.blobs.remove(info).is_err())
             .map(|info| info.hash.clone())
             .collect()
     }
@@ -280,7 +282,7 @@ impl Bank {
     /// # Errors
     ///
     /// Returns [`BankError::Input`] when the page size is out of range, when
-    /// more than [`MAX_FILTER_VALUES`] statuses or tags are given, or when a
+    /// more than [`MAX_FILTER_VALUES`](crate::MAX_FILTER_VALUES) statuses or tags are given, or when a
     /// collection is given without its project, and [`BankError::NotFound`]
     /// when the project, or the collection in it, does not exist.
     pub fn search(&self, query: &SearchQuery) -> Result<SearchPage, BankError> {
@@ -291,7 +293,7 @@ impl Bank {
             }
             .into());
         }
-        check_filter_counts(query)?;
+        query.check_filter_counts()?;
         if let Some(text) = &query.text {
             check_text("search text", text, MAX_SEARCH_TEXT_BYTES)?;
         }
@@ -340,6 +342,15 @@ impl Bank {
         self.catalog.projects()
     }
 
+    /// Every project with its collections, read from one snapshot in two queries.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BankError::Database`] when the index cannot be read.
+    pub fn projects_with_collections(&self) -> Result<Vec<ProjectCollections>, BankError> {
+        self.catalog.projects_with_collections()
+    }
+
     /// The collections of a project, newest name first.
     ///
     /// # Errors
@@ -360,12 +371,7 @@ impl Bank {
         description: &str,
     ) -> Result<(ProjectSummary, bool), BankError> {
         let created = self.catalog.create_project(project, description)?;
-        let summary = self
-            .projects()?
-            .into_iter()
-            .find(|summary| summary.name == *project)
-            .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
-        Ok((summary, created))
+        Ok((self.catalog.project_summary(project)?, created))
     }
 
     /// The bytes of an image and their format.
@@ -411,7 +417,16 @@ impl Bank {
     /// opened or is larger than [`MAX_IMAGE_BYTES`].
     pub fn open_image(&self, hash: &ImageHash) -> Result<(ImageFormat, fs::File), BankError> {
         let format = self.catalog.image_format(hash)?;
-        Ok((format, self.blobs.open_verified(hash, format)?))
+        Ok((format, self.open_image_file(hash, format)?))
+    }
+
+    /// An open file of an image whose format [`Bank::image_file`] gave, verified like [`Bank::open_image`].
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Bank::open_image`], with [`BankError::NotFound`] when no file of that format holds it.
+    pub fn open_image_file(&self, hash: &ImageHash, format: ImageFormat) -> Result<fs::File, BankError> {
+        self.blobs.open_verified(hash, format)
     }
 
     /// Removes blobs no image refers to and temporary files left by interrupted writes.
@@ -473,16 +488,6 @@ fn kept_hash(garbage: &Garbage) -> Option<ImageHash> {
 }
 
 #[cfg(test)]
+mod query_work_tests;
+#[cfg(test)]
 mod tests;
-fn check_filter_counts(query: &SearchQuery) -> Result<(), InvalidInput> {
-    for (what, count) in [("statuses", query.statuses.len()), ("tags", query.tags.len())] {
-        if count > MAX_FILTER_VALUES {
-            return Err(InvalidInput::TooManyFilters {
-                what,
-                count,
-                max: MAX_FILTER_VALUES,
-            });
-        }
-    }
-    Ok(())
-}

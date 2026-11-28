@@ -25,9 +25,13 @@ terminal. `--actor` defaults to `owner`.
 | `serve [--socket <path>]` | runs the HTTP API on `imagebank.sock` in the bank directory; when that directory is not already owner-only (0700), sets it to 0700 and logs one line on stderr saying so |
 | `mcp` | runs the MCP server on stdio; `--allow-root <DIR>`, repeatable, names a folder that `bank_add` and `bank_import` may read from, none by default |
 
-`search` prints a `next<TAB><cursor>` line after the entries when the page is
-full. Pass that cursor to `--after` to read the following page. A malformed
-cursor exits 65.
+`search` ends with `n of total entries` on a first page and `n entries` on a
+page read with `--after`, which does not count the matches again. It prints a
+`next<TAB><cursor>` line after the entries when the page is full. Pass that
+cursor to `--after` to read the following page. A malformed cursor exits 65.
+
+`add --options-file` reads its JSON from a file, or from stdin when given `-`,
+and reads at most 1 MiB: a longer one exits 65 before it is parsed.
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.

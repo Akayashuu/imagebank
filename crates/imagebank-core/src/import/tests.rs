@@ -110,7 +110,7 @@ fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
         BankError::Input(InvalidInput::TooManyTags { .. })
     ));
     let page = bank.search(&SearchQuery::default()).unwrap();
-    assert_eq!(page.total, 0);
+    assert_eq!(page.total, Some(0));
 }
 
 #[test]
@@ -188,7 +188,7 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
         vec![format!("blob {leftover}: left for garbage collection")]
     );
     let page = bank.search(&SearchQuery::default()).unwrap();
-    assert_eq!(page.total, 2);
+    assert_eq!(page.total, Some(2));
     assert!(!report.cleanup_failures[0].contains(&*directory.path().to_string_lossy()));
 }
 

@@ -3,45 +3,11 @@
 use std::fs;
 
 use imagebank_core::{Actor, Bank, ImportOptions, SearchQuery};
+use imagebank_test_support::TestPng;
 
 #[cfg(test)]
 fn png(salt: u8) -> Vec<u8> {
-    let mut header = 4u32.to_be_bytes().to_vec();
-    header.extend_from_slice(&4u32.to_be_bytes());
-    header.extend_from_slice(&[8, 6, 0, 0, 0]);
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(png_chunk(*b"IHDR", &header));
-    bytes.extend(png_chunk(*b"tEXt", &[b's', 0, salt]));
-    bytes.extend(png_chunk(*b"IDAT", &[1]));
-    bytes.extend(png_chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn png_chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    let mut checked = kind.to_vec();
-    checked.extend_from_slice(data);
-    bytes.extend_from_slice(&crc32(&checked).to_be_bytes());
-    bytes
-}
-
-#[cfg(test)]
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in bytes {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
+    TestPng::new(4, 4).salted(salt).finish()
 }
 
 #[cfg(test)]

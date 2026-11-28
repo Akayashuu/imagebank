@@ -28,7 +28,8 @@ fn walk(bank: &Bank, limit: u32, total: u64) -> Result<(Vec<EntryId>, Vec<usize>
     };
     loop {
         let page = bank.search(&query)?;
-        assert_eq!(page.total, total);
+        let expected_total = query.after.is_none().then_some(total);
+        assert_eq!(page.total, expected_total);
         page_sizes.push(page.entries.len());
         ids.extend(page.entries.iter().map(|entry| entry.id));
         match page.next {
@@ -69,7 +70,7 @@ fn a_page_that_is_not_full_has_no_next_cursor() -> Result<(), BankError> {
 }
 
 #[test]
-fn the_total_counts_every_match_whatever_the_cursor() -> Result<(), BankError> {
+fn only_the_first_page_counts_every_match() -> Result<(), BankError> {
     let (_directory, bank) = filled(7)?;
     let first = bank.search(&SearchQuery {
         limit: 3,
@@ -80,7 +81,8 @@ fn the_total_counts_every_match_whatever_the_cursor() -> Result<(), BankError> {
         after: first.next,
         ..SearchQuery::default()
     })?;
-    assert_eq!(after.total, 7);
+    assert_eq!(first.total, Some(7));
+    assert_eq!(after.total, None);
     assert_eq!(after.entries.len(), 3);
     Ok(())
 }

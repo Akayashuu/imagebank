@@ -7,13 +7,13 @@ use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use futures_util::stream;
 use imagebank_core::Bank;
+use imagebank_test_support::TestPng;
 use tempfile::TempDir;
 use tokio::sync::mpsc::{self, Sender};
 use tokio::task::{self, JoinHandle};
 use tower::ServiceExt;
 
 use super::super::router_with_limits;
-use super::png_chunk;
 use crate::progress::{BodyBudget, MAX_IN_FLIGHT_BODY_BYTES};
 
 const BOUNDARY: &str = "imagebank-budget";
@@ -145,14 +145,9 @@ const PADDED_PNG: usize = 600 * 1024;
 const ENTRY: &str = r#"{"project":"enderbot","collection":"pets"}"#;
 
 fn padded_png(length: usize) -> Vec<u8> {
-    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
-    png.extend(png_chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
     let mut text = b"Comment\0".to_vec();
     text.extend(vec![b'x'; length]);
-    png.extend(png_chunk(*b"tEXt", &text));
-    png.extend(png_chunk(*b"IDAT", &[1]));
-    png.extend(png_chunk(*b"IEND", &[]));
-    png
+    TestPng::new(24, 12).block(*b"tEXt", &text).finish()
 }
 
 fn upload_body(entry: &str) -> Vec<u8> {

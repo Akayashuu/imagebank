@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::support::*;
 
@@ -44,6 +45,41 @@ async fn an_image_streams_with_its_hash_as_etag_and_answers_304() {
         .body(Body::empty())
         .unwrap();
     assert_eq!(send(&app, stale).await.0, StatusCode::OK);
+}
+
+#[cfg(test)]
+fn stored_blob(blobs: &Path, hash: &str) -> PathBuf {
+    fs::read_dir(blobs)
+        .unwrap()
+        .flat_map(|shard| fs::read_dir(shard.unwrap().path()).unwrap())
+        .map(|file| file.unwrap().path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(hash))
+        })
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_stream_past_the_limit_is_refused_before_the_blob_is_hashed() {
+    let (directory, app) = app();
+    let entry = json!({"project": "enderbot", "collection": "pets"});
+    let (_, added) = json_of(&app, upload(&png(8), "held.png", &entry)).await;
+    let hash = added["image"]["hash"].as_str().unwrap().to_owned();
+    let uri = format!("/v1/images/{hash}");
+    let mut held = Vec::new();
+    for _ in 0..128 {
+        let response = app.clone().oneshot(get(&uri)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        held.push(response);
+    }
+    fs::write(stored_blob(&directory.path().join("blobs"), &hash), png(13)).unwrap();
+    let refused = app.clone().oneshot(get(&uri)).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::SERVICE_UNAVAILABLE);
+    held.clear();
+    let tampered = app.clone().oneshot(get(&uri)).await.unwrap();
+    assert_eq!(tampered.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
 #[tokio::test]

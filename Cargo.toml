@@ -14,8 +14,10 @@ publish = false
 imagebank-core = { path = "crates/imagebank-core" }
 imagebank-server = { path = "crates/imagebank-server" }
 imagebank-mcp = { path = "crates/imagebank-mcp" }
+imagebank-test-support = { path = "crates/imagebank-test-support" }
 axum = { version = "0.8", default-features = false, features = ["http1", "json", "multipart", "query", "tokio", "tracing"] }
 base64 = "0.22"
+crc32fast = "1.5"
 clap = { version = "4.6", features = ["derive", "env"] }
 imagesize = { version = "0.14", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }

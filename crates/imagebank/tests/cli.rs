@@ -6,25 +6,13 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 use imagebank_core::{MAX_OPTIONS_BYTES, MAX_OPTIONS_DEPTH};
+use imagebank_test_support::TestPng;
 use serde_json::{Map, Value};
 use tempfile::TempDir;
 
 #[cfg(test)]
 fn png() -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"IDAT", &[1]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&crc32(&kind, data).to_be_bytes());
-    bytes
+    TestPng::new(16, 16).finish()
 }
 
 #[cfg(test)]
@@ -102,6 +90,57 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     let missing = data.path().join("absent");
     let output = imagebank(&data, &["mcp", "--allow-root", missing.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(78));
+}
+
+const OPTIONS_FILE_LIMIT: usize = 1 << 20;
+
+#[cfg(test)]
+fn padded_options(length: usize) -> Vec<u8> {
+    let mut text = vec![b' '; length.saturating_sub(2)];
+    text.extend_from_slice(b"{}");
+    text
+}
+
+#[test]
+fn an_options_file_at_the_read_limit_is_read() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = data.path().join("options.json");
+    fs::write(&options, padded_options(OPTIONS_FILE_LIMIT)).unwrap();
+    let added = add_with(&data, &image, &["--options-file", options.to_str().unwrap()], b"");
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+}
+
+#[test]
+fn an_options_file_past_the_read_limit_exits_65_and_says_why() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = data.path().join("options.json");
+    fs::write(&options, padded_options(OPTIONS_FILE_LIMIT + 1)).unwrap();
+    let added = add_with(&data, &image, &["--options-file", options.to_str().unwrap()], b"");
+    assert_eq!(added.status.code(), Some(65));
+    assert!(String::from_utf8_lossy(&added.stderr).contains("1048576 byte limit"));
+}
+
+#[test]
+fn options_on_stdin_past_the_read_limit_exit_65() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let added = add_with(
+        &data,
+        &image,
+        &["--options-file", "-"],
+        &padded_options(OPTIONS_FILE_LIMIT + 1),
+    );
+    assert_eq!(added.status.code(), Some(65));
 }
 
 #[cfg(test)]
@@ -204,12 +243,8 @@ fn a_search_with_one_tag_over_the_cap_exits_65_and_says_why() {
 
 #[cfg(test)]
 fn png_file(data: &TempDir) -> String {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"IDAT", &[1]));
-    bytes.extend(chunk(*b"IEND", &[]));
     let path = data.path().join("pet.png");
-    fs::write(&path, bytes).unwrap();
+    fs::write(&path, png()).unwrap();
     path.to_str().unwrap().to_owned()
 }
 
@@ -362,29 +397,9 @@ fn a_relative_path_with_a_parent_step_is_stored_as_its_file_name() {
     assert_eq!(added["source_path"], "photo.png");
 }
 
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in kind.iter().chain(data) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
-}
-
 #[cfg(test)]
 fn png_salted(salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(chunk(*b"IHDR", &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0]));
-    bytes.extend(chunk(*b"tEXt", &[b's', b'a', b'l', b't', 0, salt]));
-    bytes.extend(chunk(*b"IDAT", &[1]));
-    bytes.extend(chunk(*b"IEND", &[]));
-    bytes
+    TestPng::new(16, 16).salted(salt).finish()
 }
 
 #[test]
