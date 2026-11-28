@@ -8,7 +8,7 @@ use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spa
 
 const PRIVATE_KEY_BLOCK: &str = r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)";
 
-const DASHLESS_PRIVATE_KEY_BLOCK: &str = r"(?is)BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?[ \t]*(?:(?:\r?\n|\\n)[ \t]*(?:[A-Z-]+:[^\r\n\\]*)?)*?(?:\r?\n|\\n)[ \t]*[A-Z0-9+/=]{40,}.*?(?:END[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?|\z)";
+const DASHLESS_PRIVATE_KEY_BLOCK: &str = r"(?s)BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?[ \t]*(?:(?:\r?\n|\\n)[ \t]*(?:[A-Za-z-]+:[^\r\n\\]*)?)*?(?:\r?\n|\\n)[ \t]*[A-Za-z0-9+/=]{40,}.*?(?:END[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?|\z)";
 
 const PUTTY_KEY_FILE: &str = r"(?s)PuTTY-User-Key-File-[0-9]+:.*?(?:Private-MAC:[ \t]*[A-Fa-f0-9]*|\z)";
 

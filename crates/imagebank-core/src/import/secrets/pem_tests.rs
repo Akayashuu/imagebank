@@ -192,3 +192,14 @@ fn prose_that_names_a_private_key_without_a_body_is_kept() {
         assert_eq!(scrubbed(text), text);
     }
 }
+
+#[test]
+fn mixed_case_prose_about_a_private_key_keeps_the_text_after_it() {
+    for text in [
+        "Begin by making a private key\nthenrenderaneonfoxinthesnowwithgreenlightsandfog\nmore prompt text",
+        "Begin with a private key\n3f786850e387550fdab836ed7e6dc881de23001b is the commit, then a fox",
+        "begin private key\nthenrenderaneonfoxinthesnowwithgreenlightsandfog\nmore prompt text",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}
