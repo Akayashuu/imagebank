@@ -10,6 +10,7 @@ use std::time::SystemTime;
 use serde::Serialize;
 
 use crate::error::{BankError, FileAction};
+use crate::file::read_at_most;
 use crate::image::{ImageFormat, ImageHash, ImageInfo, MAX_IMAGE_BYTES};
 use crate::private_file::ensure_free_space;
 use crate::root::PinnedDir;
@@ -223,17 +224,8 @@ fn too_large(path: &Path) -> BankError {
 }
 
 fn read_capped(reader: impl Read, stored_length: u64, path: &Path) -> Result<Vec<u8>, BankError> {
-    let expected =
-        usize::try_from(stored_length).map_or(0, |length| length.min(MAX_IMAGE_BYTES).saturating_add(1));
-    let mut bytes = Vec::with_capacity(expected);
-    reader
-        .take(
-            u64::try_from(MAX_IMAGE_BYTES)
-                .unwrap_or(u64::MAX)
-                .saturating_add(1),
-        )
-        .read_to_end(&mut bytes)
-        .map_err(BankError::io(FileAction::Read, path))?;
+    let limit = u64::try_from(MAX_IMAGE_BYTES).unwrap_or(u64::MAX);
+    let bytes = read_at_most(reader, stored_length, limit).map_err(BankError::io(FileAction::Read, path))?;
     if bytes.len() > MAX_IMAGE_BYTES {
         return Err(too_large(path));
     }
@@ -275,6 +267,14 @@ mod tests {
         let bytes = read_capped(reader, u64::try_from(length).unwrap(), Path::new("blob")).unwrap();
         assert_eq!(bytes.len(), length);
         assert!(bytes.capacity() <= length + 1, "capacity {}", bytes.capacity());
+    }
+
+    #[test]
+    fn a_blob_shorter_than_its_stored_length_keeps_no_spare_buffer() {
+        let stated = u64::try_from(MAX_IMAGE_BYTES).unwrap();
+        let bytes = read_capped(io::repeat(1).take(1), stated, Path::new("blob")).unwrap();
+        assert_eq!(bytes.len(), 1);
+        assert!(bytes.capacity() <= 2, "capacity {}", bytes.capacity());
     }
 
     #[test]

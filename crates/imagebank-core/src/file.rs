@@ -206,17 +206,23 @@ fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError
     if !opened.is_file() {
         return Err(not_regular(path));
     }
-    let expected = usize::try_from(opened.len().min(limit).saturating_add(1)).unwrap_or(0);
-    let mut bytes = Vec::with_capacity(expected);
-    file.take(limit.saturating_add(1))
-        .read_to_end(&mut bytes)
-        .map_err(BankError::io(FileAction::Read, path))?;
+    let bytes = read_at_most(file, opened.len(), limit).map_err(BankError::io(FileAction::Read, path))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limit {
         return Err(InvalidInput::FileTooLarge {
             path: path.to_owned().into(),
             limit,
         }
         .into());
+    }
+    Ok(bytes)
+}
+
+pub(crate) fn read_at_most(reader: impl Read, stated_length: u64, limit: u64) -> io::Result<Vec<u8>> {
+    let reserved = usize::try_from(stated_length.min(limit).saturating_add(1)).unwrap_or(0);
+    let mut bytes = Vec::with_capacity(reserved);
+    reader.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.capacity() > bytes.len().saturating_add(1) {
+        bytes.shrink_to_fit();
     }
     Ok(bytes)
 }
@@ -276,6 +282,13 @@ mod tests {
         let bytes = read_regular_file(&path, 1 << 20).unwrap();
         assert_eq!(bytes.len(), length);
         assert!(bytes.capacity() <= length + 1, "capacity {}", bytes.capacity());
+    }
+
+    #[test]
+    fn a_read_shorter_than_its_stated_length_keeps_no_spare_buffer() {
+        let bytes = read_at_most(io::repeat(1).take(1), 1 << 25, 1 << 26).unwrap();
+        assert_eq!(bytes.len(), 1);
+        assert!(bytes.capacity() <= 2, "capacity {}", bytes.capacity());
     }
 
     #[test]
