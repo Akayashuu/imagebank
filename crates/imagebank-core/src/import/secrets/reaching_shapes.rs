@@ -225,8 +225,8 @@ fn union(first: &[(usize, usize)], second: &[(usize, usize)]) -> Vec<(usize, usi
     let (mut left, mut right) = (first.iter().peekable(), second.iter().peekable());
     loop {
         let next = match (left.peek(), right.peek()) {
-            (Some(a), Some(b)) if a.0 <= b.0 => left.next(),
-            (Some(_), Some(_)) | (None, Some(_)) => right.next(),
+            (Some(earlier), Some(later)) if earlier.0 <= later.0 => left.next(),
+            (Some(_) | None, Some(_)) => right.next(),
             (Some(_), None) => left.next(),
             (None, None) => None,
         };

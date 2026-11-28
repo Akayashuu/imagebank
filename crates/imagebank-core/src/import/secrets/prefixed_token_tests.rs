@@ -8,52 +8,64 @@ fn scrubbed(text: &str) -> String {
     scrub_text(text, &mut findings)
 }
 
+fn mixed(length: usize) -> String {
+    MIXED_40.chars().take(length).collect()
+}
+
+fn mixed_after(skipped: usize) -> String {
+    MIXED_40.chars().skip(skipped).collect()
+}
+
+fn hex(length: usize) -> String {
+    HEX_32.chars().take(length).collect()
+}
+
 fn prefixed_tokens() -> Vec<String> {
     vec![
-        format!("npm_{}", &MIXED_40[..36]),
+        format!("npm_{}", mixed(36)),
         format!("pypi-AgEIcHlwaS5vcmc{MIXED_40}"),
-        format!("SG.{}.{}", &MIXED_40[..22], &MIXED_40[..40]),
+        format!("SG.{}.{}", mixed(22), mixed(40)),
         format!("ya29.a0{MIXED_40}"),
         format!("dop_v1_{HEX_32}{HEX_32}"),
         format!("doo_v1_{HEX_32}{HEX_32}"),
-        format!("glsa_{}_{}", &MIXED_40[..32], &HEX_32[..8]),
+        format!("glsa_{}_{}", mixed(32), hex(8)),
         format!("glc_{MIXED_40}="),
-        format!("MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm7q.{}", &MIXED_40[..38]),
+        format!("MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm7q.{}", mixed(38)),
         format!("xoxe-1-{MIXED_40}"),
         format!("xapp-1-A0{MIXED_40}"),
-        format!("glrt-{}", &MIXED_40[..20]),
-        format!("gldt-{}", &MIXED_40[..20]),
+        format!("glrt-{}", mixed(20)),
+        format!("gldt-{}", mixed(20)),
         format!("ASIA{}", "Q7LZ3K5RTYV9BNXHDW4E"),
         format!("shpat_{HEX_32}"),
-        format!("sq0atp-{}", &MIXED_40[..22]),
-        format!("hvs.{}", &MIXED_40[..30]),
-        format!("dp.pt.{}", &MIXED_40[..40]),
-        format!("PMAK-{}-{}", &HEX_32[..24], "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0"),
+        format!("sq0atp-{}", mixed(22)),
+        format!("hvs.{}", mixed(30)),
+        format!("dp.pt.{}", mixed(40)),
+        format!("PMAK-{}-{}", hex(24), "0a1b2c3d4e5f60718293a4b5c6d7e8f9a0"),
         format!("lin_api_{MIXED_40}"),
-        format!("pscale_tkn_{}", &MIXED_40[..32]),
-        format!("dckr_pat_{}", &MIXED_40[..27]),
+        format!("pscale_tkn_{}", mixed(32)),
+        format!("dckr_pat_{}", mixed(27)),
         format!("ATATT3xFfGF0{MIXED_40}{MIXED_40}"),
-        format!("GOCSPX-{}", &MIXED_40[..28]),
-        format!("whsec_{}", &MIXED_40[..32]),
+        format!("GOCSPX-{}", mixed(28)),
+        format!("whsec_{}", mixed(32)),
         format!("sntrys_eyJ{MIXED_40}"),
         format!("NRAK-{}", "Q7LZ3K5RTYV9BNXHDW4E12345AB"),
         format!("AGE-SECRET-KEY-1{}", "Q7LZ3K5RTYV9BNXHDW4E".repeat(3)),
         format!("dapi{HEX_32}"),
         format!("key-{HEX_32}"),
         format!("SK{HEX_32}"),
-        format!("sk.eyJ1Ijoi{}.{}", &MIXED_40[..24], &MIXED_40[..22]),
-        format!("pul-{HEX_32}{}", &HEX_32[..8]),
+        format!("sk.eyJ1Ijoi{}.{}", mixed(24), mixed(22)),
+        format!("pul-{HEX_32}{}", hex(8)),
         format!("figd_{MIXED_40}"),
-        format!("ntn_12345678901{}", &MIXED_40[..35]),
-        format!("sbp_{HEX_32}{}", &HEX_32[..8]),
-        format!("r8_{}", &MIXED_40[..37]),
-        format!("gsk_{MIXED_40}{}", &MIXED_40[..12]),
-        format!("pplx-{HEX_32}{}", &HEX_32[..16]),
+        format!("ntn_12345678901{}", mixed(35)),
+        format!("sbp_{HEX_32}{}", hex(8)),
+        format!("r8_{}", mixed(37)),
+        format!("gsk_{MIXED_40}{}", mixed(12)),
+        format!("pplx-{HEX_32}{}", hex(16)),
         format!("xai-{MIXED_40}{MIXED_40}"),
-        format!("lsv2_pt_{HEX_32}_{}", &HEX_32[..10]),
-        format!("rubygems_{HEX_32}{}", &HEX_32[..16]),
-        format!("HRKU-AA{MIXED_40}{}", &MIXED_40[..18]),
-        format!("123456789:AA{}", &MIXED_40[..33]),
+        format!("lsv2_pt_{HEX_32}_{}", hex(10)),
+        format!("rubygems_{HEX_32}{}", hex(16)),
+        format!("HRKU-AA{MIXED_40}{}", mixed(18)),
+        format!("123456789:AA{}", mixed(33)),
     ]
 }
 
@@ -68,9 +80,9 @@ fn common_prefixed_tokens_are_redacted_in_prose() {
 
 #[test]
 fn a_token_in_a_url_path_is_redacted() {
-    let token = format!("123456789:AA{}", &MIXED_40[..33]);
+    let token = format!("123456789:AA{}", mixed(33));
     let clean = scrubbed(&format!("https://api.telegram.org/bot{token}/getMe"));
-    assert!(!clean.contains(&MIXED_40[..20]), "{clean}");
+    assert!(!clean.contains(&mixed(20)), "{clean}");
 }
 
 #[test]
@@ -79,20 +91,20 @@ fn an_azure_connection_string_loses_its_account_key() {
         "DefaultEndpointsProtocol=https;AccountName=art;AccountKey={MIXED_40}==;EndpointSuffix=core.windows.net"
     ));
     assert!(!clean.contains(MIXED_40), "{clean}");
-    let clean = scrubbed(&format!(
+    let service_bus = scrubbed(&format!(
         "Endpoint=sb://art.servicebus.windows.net/;SharedAccessKeyName=root;SharedAccessKey={MIXED_40}="
     ));
-    assert!(!clean.contains(MIXED_40), "{clean}");
+    assert!(!service_bus.contains(MIXED_40), "{service_bus}");
 }
 
 #[test]
 fn a_sas_signature_is_redacted() {
     let clean = scrubbed(&format!(
         "https://art.blob.core.windows.net/c/a.png?sv=2022-11-02&ss=b&sig={}%2B{}%3D",
-        &MIXED_40[..20],
-        &MIXED_40[20..]
+        mixed(20),
+        mixed_after(20)
     ));
-    assert!(!clean.contains(&MIXED_40[..20]), "{clean}");
+    assert!(!clean.contains(&mixed(20)), "{clean}");
 }
 
 #[test]

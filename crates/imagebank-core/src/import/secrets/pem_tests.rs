@@ -25,14 +25,14 @@ fn scrubbed(text: &str) -> String {
 fn block(kind: &str, line_end: &str, indent: &str) -> String {
     let body: String = BODY
         .iter()
-        .map(|line| format!("{indent}{line}{line_end}"))
+        .flat_map(|line| [indent, line, line_end])
         .collect();
     format!("{indent}-----BEGIN {kind}-----{line_end}{body}{indent}-----END {kind}-----")
 }
 
 fn leaked_lines(clean: &str) -> Vec<&'static str> {
     BODY.into_iter()
-        .filter(|line| clean.contains(&line[8..]))
+        .filter(|line| clean.contains(&line.chars().skip(8).collect::<String>()))
         .collect()
 }
 
@@ -132,10 +132,10 @@ fn a_certificate_and_a_public_key_are_not_touched() {
 
 #[test]
 fn text_after_the_end_marker_on_its_line_is_redacted_like_any_keyed_value() {
-    let text = format!("{}tail-on-the-end-line\nnext", block("RSA PRIVATE KEY", "\n", ""));
-    assert_eq!(scrubbed(&text), "[redacted]\nnext");
-    let text = format!("{}}}eLKApYQ18/uS1KNusAcBLOCK", block("EC PRIVATE KEY", "\\n", ""));
-    assert_eq!(scrubbed(&text), "[redacted]");
+    let tail = format!("{}tail-on-the-end-line\nnext", block("RSA PRIVATE KEY", "\n", ""));
+    assert_eq!(scrubbed(&tail), "[redacted]\nnext");
+    let escaped = format!("{}}}eLKApYQ18/uS1KNusAcBLOCK", block("EC PRIVATE KEY", "\\n", ""));
+    assert_eq!(scrubbed(&escaped), "[redacted]");
 }
 
 #[test]
