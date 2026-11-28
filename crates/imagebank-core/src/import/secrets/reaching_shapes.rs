@@ -4,7 +4,7 @@ mod userinfo;
 use regex::Regex;
 
 use self::snowflake::EncodedSnowflake;
-use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, names_no_address_label};
+use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, holds_a_password_to_redact};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 
@@ -71,10 +71,10 @@ const PREFIXED_TOKENS: &str = concat!(
     r")",
 );
 
-struct Shape {
-    pattern: &'static str,
+pub(super) struct Shape {
+    pub(super) pattern: &'static str,
     replacement: &'static str,
-    accepts: fn(&str) -> bool,
+    pub(super) accepts: fn(&str) -> bool,
 }
 
 impl Shape {
@@ -96,6 +96,22 @@ fn first_part_is_a_snowflake(token: &str) -> bool {
 
 const KEPT_TAIL: &str = "tail";
 
+const PREFIXED_TOKEN_SHAPE: Shape = Shape::always(PREFIXED_TOKENS, REDACTED);
+
+const DISCORD_BOT_TOKEN_SHAPE: Shape = Shape {
+    pattern: DISCORD_BOT_TOKEN,
+    replacement: REDACTED,
+    accepts: first_part_is_a_snowflake,
+};
+
+const TELEGRAM_BOT_TOKEN_SHAPE: Shape = Shape::always(TELEGRAM_BOT_TOKEN, REDACTED);
+
+pub(super) const WHOLE_TOKEN_SHAPES: [Shape; 3] = [
+    PREFIXED_TOKEN_SHAPE,
+    DISCORD_BOT_TOKEN_SHAPE,
+    TELEGRAM_BOT_TOKEN_SHAPE,
+];
+
 const SHAPES: [Shape; 10] = [
     Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(DASHLESS_PRIVATE_KEY_BLOCK, REDACTED),
@@ -105,15 +121,11 @@ const SHAPES: [Shape; 10] = [
     Shape {
         pattern: SCHEMELESS_USERINFO,
         replacement: SCHEMELESS_USERINFO_REPLACEMENT,
-        accepts: names_no_address_label,
+        accepts: holds_a_password_to_redact,
     },
-    Shape::always(PREFIXED_TOKENS, REDACTED),
-    Shape {
-        pattern: DISCORD_BOT_TOKEN,
-        replacement: REDACTED,
-        accepts: first_part_is_a_snowflake,
-    },
-    Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
+    PREFIXED_TOKEN_SHAPE,
+    DISCORD_BOT_TOKEN_SHAPE,
+    TELEGRAM_BOT_TOKEN_SHAPE,
     Shape::always(SAS_SIGNATURE, SAS_SIGNATURE_REPLACEMENT),
 ];
 
@@ -166,7 +178,7 @@ impl ReachingShapes {
                         .filter(|matched| (shape.accepts)(matched))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    Some(Replacement::new(whole.start(), end, matched, with))
+                    (with != matched).then(|| Replacement::new(whole.start(), end, matched, with))
                 })
             })
             .collect();

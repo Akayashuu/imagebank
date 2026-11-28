@@ -338,6 +338,21 @@ is redacted and the key is recorded as holding a credential:
   only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG. Singapore`,
   `ASIAPACIFICREGION2024`) are kept, because the tail is too short, too long or
   has the wrong charset;
+- a token from the two rules above, a JSON Web Token or a Stripe-style key is
+  also found when it is disguised. The text is read through a second view in
+  which every Default_Ignorable, Format, Nonspacing Mark or Enclosing Mark code
+  point (the zero-width U+200B, U+200C, U+200D, U+2060 and U+FEFF among them)
+  is skipped, and every other non-ASCII character whose confusables skeleton
+  is an ASCII character reads as that character, in the same case when the
+  skeleton has an upper and a lower form. So `ghр_` with a Cyrillic `р`,
+  `ｇｈｐ_`, `AKΙA` with a Greek `Ι`, `nрm_`, and `ghp_` or a JWT split by a
+  zero-width space are redacted. Only the span of the original text that the
+  disguised token covers is replaced, so the characters around it (a Cyrillic
+  word, `東京`, `café`, a zero-width joiner outside the token) are kept as
+  written. A match whose span is plain ASCII is left to the rules above, and
+  words in other scripts are kept because a match still needs the provider's
+  prefix, charset and length (`ск-мостовая` is kept). Each distinct character
+  is folded at most once per pass over the text;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
   or closing bracket, so the rest of the URL, its closing quote and a second

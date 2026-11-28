@@ -1,0 +1,103 @@
+use super::disguised_tokens::SKELETON_CALLS;
+use super::{Redaction, scrub_text};
+
+const ZERO_WIDTHS: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
+
+fn scrubbed(text: &str) -> String {
+    scrub_text(text, &mut Redaction::default())
+}
+
+#[test]
+fn a_prefix_spelled_with_a_look_alike_letter_is_redacted() {
+    let cases = [
+        "use gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use \u{261}hp_Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use \u{455}k-Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use AK\u{399}AZQ7LEAKMARK9RTYV now",
+        "use \u{ff47}\u{ff48}\u{ff50}_Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use n\u{440}m_Zq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc7F now",
+    ];
+    let leaking: Vec<(&str, String)> = cases
+        .into_iter()
+        .map(|text| (text, scrubbed(text)))
+        .filter(|(_, clean)| clean != "use [redacted] now")
+        .collect();
+    assert!(leaking.is_empty(), "{leaking:?}");
+}
+
+#[test]
+fn a_token_split_by_each_zero_width_character_is_redacted() {
+    let leaking: Vec<(char, String)> = ZERO_WIDTHS
+        .into_iter()
+        .flat_map(|zero_width| {
+            [
+                format!("use gh{zero_width}p_Zq7LeakMark9RtYv9BnKx3Hd now"),
+                format!("use sk-Zq7Le{zero_width}akMark9RtYv9BnKx3Hd now"),
+                format!("use AKIA{zero_width}ZQ7LEAKMARK9RTYV now"),
+                format!("use eyJhbGciOi{zero_width}J.eyJzdWIiOi.Zq7LeakMark9 now"),
+                format!(
+                    "use MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm{zero_width}7q.Zq7LeakMark9RtYv9BnKx3HdQw4Ez5S now"
+                ),
+                format!("use 123456789:AA{zero_width}Zq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc now"),
+            ]
+            .map(|text| (zero_width, scrubbed(&text)))
+        })
+        .filter(|(_, clean)| clean != "use [redacted] now")
+        .collect();
+    assert!(leaking.is_empty(), "{leaking:?}");
+}
+
+#[test]
+fn the_characters_around_a_disguised_token_are_kept_as_written() {
+    assert_eq!(
+        scrubbed(
+            "\u{43a}\u{43e}\u{448}\u{43a}\u{430} gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd \u{6771}\u{4eac}, caf\u{e9}"
+        ),
+        "\u{43a}\u{43e}\u{448}\u{43a}\u{430} [redacted] \u{6771}\u{4eac}, caf\u{e9}"
+    );
+    assert_eq!(
+        scrubbed("a\u{200b}b gh\u{200b}p_Zq7LeakMark9RtYv9BnKx3Hd\u{200b} \u{200b}end"),
+        "a\u{200b}b [redacted]\u{200b} \u{200b}end"
+    );
+}
+
+#[test]
+fn prose_in_other_scripts_and_joined_emoji_is_kept() {
+    for text in [
+        "caf\u{e9} na\u{ef}ve Stra\u{df}e",
+        "\u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430} \u{43d}\u{43e}\u{447}\u{44c}",
+        "\u{395}\u{3bb}\u{3bb}\u{3ac}\u{3b4}\u{3b1}, \u{3b8}\u{3ac}\u{3bb}\u{3b1}\u{3c3}\u{3c3}\u{3b1}",
+        "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+        "family \u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+        "e\u{301}toile \u{fb01}ne \u{ff46}\u{ff55}\u{ff4c}\u{ff4c}",
+        "\u{441}\u{43a}-\u{43c}\u{43e}\u{441}\u{442}\u{43e}\u{432}\u{430}\u{44f} \u{43f}\u{43b}\u{430}\u{43d}",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}
+
+#[test]
+fn a_second_scrub_of_a_redacted_disguised_token_changes_nothing() {
+    for text in [
+        "\u{43a} gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd\u{200b}gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd",
+        "sk-Zq7Le\u{200b}akMark9RtYv9BnKx3Hd [redacted]\u{200b}",
+        "gh\u{200b}p_Zq7LeakMark9RtYv9BnKx3Hd ghp_Zq7LeakMark9RtYv9BnKx3Hd \u{455}k-Zq7LeakMark9RtYv",
+    ] {
+        let once = scrubbed(text);
+        let mut findings = Redaction::default();
+        assert_eq!(scrub_text(&once, &mut findings), once, "{text}");
+        assert_eq!(findings.redacted, 0, "{text}");
+    }
+}
+
+#[test]
+fn each_distinct_character_is_folded_once_per_text() {
+    let text = format!(
+        "{} gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd",
+        "\u{43a}\u{43e}\u{448}\u{43a}\u{430} ".repeat(20_000)
+    );
+    SKELETON_CALLS.with(|calls| calls.set(0));
+    scrub_text(&text, &mut Redaction::default());
+    let calls = SKELETON_CALLS.with(std::cell::Cell::get);
+    assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
+}

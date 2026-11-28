@@ -1,3 +1,5 @@
+use super::super::REDACTED;
+
 pub(super) const SCHEMELESS_USERINFO: &str = concat!(
     r"(?P<lead>^|[^A-Za-z0-9._%+:/@\[-]|[^/]/)",
     r"(?P<user>[A-Za-z0-9._%+-]+):(?:[^\s/]|/[^\s/])\S*",
@@ -17,17 +19,20 @@ const ADDRESS_LABELS: &[&str] = &[
     "sips", "tel", "to", "xmpp",
 ];
 
-pub(super) fn names_no_address_label(user_and_password: &str) -> bool {
-    let label: String = user_and_password
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .chars()
-        .skip_while(|character| !is_user_character(*character))
-        .filter(char::is_ascii_alphanumeric)
-        .map(|character| character.to_ascii_lowercase())
-        .collect();
-    !ADDRESS_LABELS.contains(&label.as_str())
+pub(super) fn holds_a_password_to_redact(user_and_password: &str) -> bool {
+    let (user, password) = user_and_password
+        .split_once(':')
+        .unwrap_or((user_and_password, ""));
+    password != REDACTED && names_no_address_label(user)
+}
+
+fn names_no_address_label(user: &str) -> bool {
+    let label = user
+        .trim_start_matches(|character| !is_user_character(character))
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|byte| byte.to_ascii_lowercase());
+    !ADDRESS_LABELS.iter().any(|known| known.bytes().eq(label.clone()))
 }
 
 fn is_user_character(character: char) -> bool {

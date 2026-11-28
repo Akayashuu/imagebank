@@ -39,13 +39,20 @@ const FORKING_UNITS: [&str; 10] = [
     "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
 ];
 
-const REWRITTEN_SHAPE_UNITS: [&str; 6] = [
+const REWRITTEN_SHAPE_UNITS: [&str; 13] = [
     "https://u:p@h ",
     "https://h:1/a@",
     "https://u@",
     "npm_Zq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc7F ",
     "MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm7q.Zq7LeakMark9RtYv9BnKx3HdQw4Ez5S ",
     "x?sig=ab&",
+    "u:p@h.io ",
+    "u:p@",
+    "gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd ",
+    "g\u{200b}hp_Zq7LeakMark9RtYv9BnKx3Hd ",
+    "\u{43a}\u{43e}\u{448}\u{43a}\u{430}-",
+    "\u{200b}",
+    "\u{ff47}\u{ff48}\u{ff50}_",
 ];
 
 #[test]

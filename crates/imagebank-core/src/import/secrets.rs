@@ -6,8 +6,10 @@ use regex::Regex;
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use self::disguised_tokens::DisguisedTokens;
 use self::reaching_shapes::ReachingShapes;
 
+mod disguised_tokens;
 mod keyed;
 mod keyed_fold;
 mod reaching_shapes;
@@ -113,6 +115,8 @@ const CREDENTIAL_SHAPES: &[(&str, &str)] = &[
 ];
 
 static REACHING_SHAPES: LazyLock<ReachingShapes> = LazyLock::new(ReachingShapes::compile);
+
+static DISGUISED_TOKENS: LazyLock<DisguisedTokens> = LazyLock::new(DisguisedTokens::compile);
 
 static CREDENTIAL_PATTERNS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
     CREDENTIAL_SHAPES
@@ -239,10 +243,12 @@ fn strip_value(value: &mut Value, key: Option<&str>, findings: &mut Redaction) -
 }
 
 fn redact(text: &str) -> Option<String> {
-    let mut clean = if is_opaque_value(text) {
+    let unmasked = DISGUISED_TOKENS.redact(text);
+    let source = unmasked.as_deref().unwrap_or(text);
+    let mut clean = if is_opaque_value(source) {
         REDACTED.to_owned()
     } else {
-        text.to_owned()
+        source.to_owned()
     };
     for (pattern, replacement) in CREDENTIAL_PATTERNS.iter() {
         clean = pattern.replace_all(&clean, *replacement).into_owned();
@@ -277,6 +283,8 @@ fn is_base64_blob(text: &str) -> bool {
 mod compatibility_symbol_tests;
 #[cfg(test)]
 mod digit_look_alike_tests;
+#[cfg(test)]
+mod disguised_token_tests;
 #[cfg(test)]
 mod idempotence_tests;
 #[cfg(test)]
