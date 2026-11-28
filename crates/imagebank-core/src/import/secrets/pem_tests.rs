@@ -141,3 +141,53 @@ fn a_quoted_value_opened_inside_a_key_block_is_redacted_through_its_closing_quot
         "-----BEGIN PRIVATE KEY-----\ntoken: \"abc\n-----END PRIVATE KEY-----\nstill quoted\" end\nnext";
     assert_eq!(scrubbed(text), "[redacted]\nnext");
 }
+
+const PUTTY_KEY: &str = "PuTTY-User-Key-File-3: ssh-ed25519\nEncryption: none\nComment: eddsa-key\nPublic-Lines: 2\nAAAAC3NzaC1lZDI1NTE5AAAAIZq7LeakPublicOne\nZq7LeakPublicTwo9RtYv9BnKx3HdQw4Ez5Sx6Dc7\nPrivate-Lines: 1\nAAAAIZq7LeakPrivateLine8RtYv9BnKx3HdQw4Ez\nPrivate-MAC: 0a1b2c3d4e5f60718293a4b5c6d7e8f9";
+
+#[test]
+fn a_putty_key_file_is_redacted_through_its_mac_line() {
+    let text = format!("my key\n{PUTTY_KEY}\nnext");
+    assert_eq!(scrubbed(&text), "my key\n[redacted]\nnext");
+    let escaped = format!("my key {}", PUTTY_KEY.replace('\n', "\\n"));
+    assert_eq!(scrubbed(&escaped), "my key [redacted]");
+}
+
+#[test]
+fn a_putty_key_cut_before_its_mac_line_is_redacted_to_the_end() {
+    let cut = PUTTY_KEY.split("Private-MAC").next().unwrap_or_default();
+    assert_eq!(scrubbed(&format!("key\n{cut}")), "key\n[redacted]");
+}
+
+#[test]
+fn a_private_key_block_without_dashes_loses_every_body_line() {
+    for kind in KINDS {
+        for line_end in ["\n", "\r\n", "\\n"] {
+            let body: String = BODY.iter().flat_map(|line| [line_end, line]).collect();
+            let text = format!("note BEGIN {kind}{body}{line_end}END {kind}{line_end}after");
+            let clean = scrubbed(&text);
+            assert!(leaked_lines(&clean).is_empty(), "{kind}: {clean}");
+            assert!(clean.starts_with("note [redacted]"), "{kind}: {clean}");
+        }
+    }
+}
+
+#[test]
+fn a_dashless_block_with_armor_headers_loses_its_body() {
+    let text = format!(
+        "BEGIN RSA PRIVATE KEY\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n{}\n{}",
+        BODY[0], BODY[1]
+    );
+    assert!(leaked_lines(&scrubbed(&text)).is_empty());
+}
+
+#[test]
+fn prose_that_names_a_private_key_without_a_body_is_kept() {
+    for text in [
+        "begin the private key ceremony at dawn\nthe fox walks home",
+        "BEGIN PRIVATE KEY art, neon green letters",
+        "BEGIN PRIVATE KEY\nshort words here\nand more",
+        "putty user key file poster",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}

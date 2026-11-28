@@ -4,6 +4,10 @@ use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spa
 
 const PRIVATE_KEY_BLOCK: &str = r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)";
 
+const DASHLESS_PRIVATE_KEY_BLOCK: &str = r"(?is)BEGIN[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?[ \t]*(?:(?:\r?\n|\\n)[ \t]*(?:[A-Z-]+:[^\r\n\\]*)?)*?(?:\r?\n|\\n)[ \t]*[A-Z0-9+/=]{40,}.*?(?:END[ \t]+(?:[A-Z0-9]+[ \t]+)*?PRIVATE[ \t]+KEY(?:[ \t]+BLOCK)?|\z)";
+
+const PUTTY_KEY_FILE: &str = r"(?s)PuTTY-User-Key-File-[0-9]+:.*?(?:Private-MAC:[ \t]*[A-Fa-f0-9]*|\z)";
+
 const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:[^\s?#]*@";
 
 const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
@@ -84,8 +88,10 @@ fn first_part_holds_a_digit(token: &str) -> bool {
         .is_some_and(|first| first.bytes().any(|byte| byte.is_ascii_digit()))
 }
 
-const SHAPES: [Shape; 7] = [
+const SHAPES: [Shape; 9] = [
     Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
+    Shape::always(DASHLESS_PRIVATE_KEY_BLOCK, REDACTED),
+    Shape::always(PUTTY_KEY_FILE, REDACTED),
     Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
     Shape::always(URL_USERINFO, "$1"),
     Shape::always(PREFIXED_TOKENS, REDACTED),

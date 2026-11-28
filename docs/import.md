@@ -342,6 +342,15 @@ is redacted and the key is recorded as holding a credential:
   closing quote. An END line that stops at its dashes takes the next line
   with it, as a secret word with nothing after it on its line does. The
   lines after that are kept. A certificate or a public key is not touched.
+  A block written without dashes (`BEGIN RSA PRIVATE KEY` on its own line)
+  is redacted the same way when a body line of 40 or more base64 characters
+  follows it, after any armor headers such as `Proc-Type:`, through its
+  `END ... PRIVATE KEY` or to the end of the text. Without such a body line
+  it is prose and is kept, so `BEGIN PRIVATE KEY art, neon green` stays;
+- a PuTTY key file is replaced whole by one `[redacted]`, from
+  `PuTTY-User-Key-File-` through the hex value of its `Private-MAC:` line, or
+  to the end of the text when that line is missing. The line after it is
+  kept;
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they

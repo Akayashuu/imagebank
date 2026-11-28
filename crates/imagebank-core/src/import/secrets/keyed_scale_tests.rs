@@ -122,8 +122,12 @@ fn sixteen_mib_of_each_forking_shape_costs_at_most_a_few_separated_keys() {
     );
 }
 
-const PRIVATE_KEY_UNITS: [&str; 8] = [
+const PRIVATE_KEY_UNITS: [&str; 12] = [
     "-----BEGIN PRIVATE KEY-----\n",
+    "BEGIN PRIVATE KEY\n",
+    "BEGIN RSA PRIVATE KEY\nProc-Type: 4\n",
+    "BEGIN PRIVATE KEY\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAo\\nEND PRIVATE KEY ",
+    "PuTTY-User-Key-File-3:",
     "-----BEGIN PRIVATE KEY-----x-----END PRIVATE KEY-----",
     "-----BEGIN ",
     "--BEGIN PRIVATE ",
