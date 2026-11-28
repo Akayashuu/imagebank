@@ -39,6 +39,15 @@ const FORKING_UNITS: [&str; 10] = [
     "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
 ];
 
+const REWRITTEN_SHAPE_UNITS: [&str; 6] = [
+    "https://u:p@h ",
+    "https://h:1/a@",
+    "https://u@",
+    "npm_Zq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc7F ",
+    "MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm7q.Zq7LeakMark9RtYv9BnKx3HdQw4Ez5S ",
+    "x?sig=ab&",
+];
+
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]
 fn hostile_shapes_scale_linearly() {
@@ -63,7 +72,9 @@ fn hostile_shapes_scale_linearly() {
         ),
     ]
     .into_iter()
-    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))));
+    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))))
+    .chain(REWRITTEN_SHAPE_UNITS.map(|unit| (unit, hostile(unit, MIB))))
+    .chain(PRIVATE_KEY_UNITS.map(|unit| (unit, hostile(unit, MIB))));
     for (name, small) in shapes {
         let doubled = format!("{small}{small}");
         let first = fastest_scrub_duration(&small);
@@ -98,6 +109,7 @@ fn sixteen_mib_of_each_shape_costs_at_most_a_few_prose_texts() {
     ]
     .into_iter()
     .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, 16 * MIB))))
+    .chain(REWRITTEN_SHAPE_UNITS.map(|unit| (unit, hostile(unit, 16 * MIB))))
     .map(|(name, text)| (name, scrub_duration(&text)))
     .filter(|(_, elapsed)| *elapsed > prose * PROSE_COST_RATIO)
     .collect();
