@@ -328,8 +328,14 @@ is redacted and the key is recorded as holding a credential:
   line ends, indented, quoted, or written on one line with JSON-escaped `\n`.
   The BEGIN line needs no closing dashes. A block whose END line is missing is
   redacted to the end of the text: a key cut short is still a key, and the
-  importer cannot tell where its body stops. Text before the BEGIN line and
-  after the END line is kept. A certificate or a public key is not touched.
+  importer cannot tell where its body stops. Text before the BEGIN line is
+  kept. The rest of the END line is redacted, as after any secret word, so a
+  key written on one line with `\n` takes the rest of that line with it. A
+  value after a secret word inside the block reaches as far as it would
+  without the block, so a quote opened inside it is redacted through its
+  closing quote. An END line that stops at its dashes takes the next line
+  with it, as a secret word with nothing after it on its line does. The
+  lines after that are kept. A certificate or a public key is not touched.
 
 Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
@@ -355,7 +361,10 @@ Most rules are bounded by a line, so a secret spread over several lines can
 keep its later lines in clear. Only two shapes reach past a line break: a
 private key block, redacted whole through its END line or to the end of the
 text, and a quoted value after a secret word, redacted through its closing
-quote. Every other rule stops at the first line break:
+quote. A private key block, a URL password or a provider token that is
+removed keeps the reach of any secret word inside it: what that word would
+have redacted after it, on its line or on the next, is redacted all the same.
+Every other rule stops at the first line break:
 `password: hunter2` then `  tail-of-the-secret` on the next line loses
 `hunter2` and keeps the second line. A newline between the separator and the
 value is skipped, so `password:` then `hunter2` on the next line loses

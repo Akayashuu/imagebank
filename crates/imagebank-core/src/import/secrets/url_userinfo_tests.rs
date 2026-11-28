@@ -50,3 +50,11 @@ fn urls_without_userinfo_are_kept() {
 fn a_port_then_an_at_sign_in_the_path_is_read_as_userinfo_as_documented() {
     assert_eq!(scrubbed("http://localhost:8080/@scope/pkg"), "http://scope/pkg");
 }
+
+#[test]
+fn a_secret_word_inside_the_removed_password_still_redacts_its_value() {
+    assert_eq!(
+        scrubbed("https://bob:a/token=@host/path rest of line\nnext"),
+        "https://[redacted]\nnext"
+    );
+}

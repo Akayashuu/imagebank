@@ -39,7 +39,10 @@ fn leaked_lines(clean: &str) -> Vec<&'static str> {
 #[test]
 fn every_body_line_of_each_private_key_kind_is_redacted() {
     for kind in KINDS {
-        let clean = scrubbed(&format!("keep this\n{}\nand this", block(kind, "\n", "")));
+        let clean = scrubbed(&format!(
+            "keep this\n{}\nnext line\nand this",
+            block(kind, "\n", "")
+        ));
         assert_eq!(leaked_lines(&clean), Vec::<&str>::new(), "{kind}: {clean}");
         assert!(clean.starts_with("keep this\n"), "{kind}: {clean}");
         assert!(clean.ends_with("\nand this"), "{kind}: {clean}");
@@ -82,9 +85,7 @@ fn a_json_escaped_key_on_one_line_is_redacted() {
         "{{\"note\": \"{}\", \"seed\": 3}}",
         block("PRIVATE KEY", "\\n", "")
     );
-    let clean = scrubbed(&text);
-    assert_eq!(leaked_lines(&clean), Vec::<&str>::new(), "{clean}");
-    assert!(clean.ends_with("\", \"seed\": 3}"), "{clean}");
+    assert_eq!(scrubbed(&text), "{\"note\": \"[redacted]");
 }
 
 #[test]
@@ -114,7 +115,7 @@ fn a_lowercase_header_is_redacted_too() {
 #[test]
 fn prose_between_two_keys_is_kept() {
     let text = format!(
-        "{}\nthe middle stays\n{}",
+        "{} done\nthe middle stays\n{}",
         block("EC PRIVATE KEY", "\n", ""),
         block("PRIVATE KEY", "\n", "")
     );
@@ -127,4 +128,19 @@ fn a_certificate_and_a_public_key_are_not_touched() {
         let text = format!("{}\nprose", block(kind, "\n", ""));
         assert_eq!(scrubbed(&text), text, "{kind}");
     }
+}
+
+#[test]
+fn text_after_the_end_marker_on_its_line_is_redacted_like_any_keyed_value() {
+    let text = format!("{}tail-on-the-end-line\nnext", block("RSA PRIVATE KEY", "\n", ""));
+    assert_eq!(scrubbed(&text), "[redacted]\nnext");
+    let text = format!("{}}}eLKApYQ18/uS1KNusAcBLOCK", block("EC PRIVATE KEY", "\\n", ""));
+    assert_eq!(scrubbed(&text), "[redacted]");
+}
+
+#[test]
+fn a_quoted_value_opened_inside_a_key_block_is_redacted_through_its_closing_quote() {
+    let text =
+        "-----BEGIN PRIVATE KEY-----\ntoken: \"abc\n-----END PRIVATE KEY-----\nstill quoted\" end\nnext";
+    assert_eq!(scrubbed(text), "[redacted]\nnext");
 }

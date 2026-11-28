@@ -51,7 +51,7 @@ pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize
     }
 }
 
-fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
+pub(super) fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<String> {
     if spans.is_empty() {
         return None;
     }
