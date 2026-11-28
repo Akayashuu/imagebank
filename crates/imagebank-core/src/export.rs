@@ -196,9 +196,7 @@ impl SourcePlan {
         let mut counter = self.next_counters.get(&counter_key).copied().unwrap_or(1);
         loop {
             #[cfg(test)]
-            {
-                self.probes = self.probes.saturating_add(1);
-            }
+            self.count_probe();
             let candidate = format!("{SOURCES_DIR}/{folders}{}", file_name(stem, counter, extension));
             counter = counter.saturating_add(1);
             if self.is_free(&candidate) {
@@ -207,6 +205,11 @@ impl SourcePlan {
                 return candidate;
             }
         }
+    }
+
+    #[cfg(test)]
+    fn count_probe(&mut self) {
+        self.probes = self.probes.saturating_add(1);
     }
 
     fn is_free(&self, candidate: &str) -> bool {
