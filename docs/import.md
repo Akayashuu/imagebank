@@ -271,14 +271,15 @@ is redacted and the key is recorded as holding a credential:
   `http://localhost:8080/@scope/pkg` becomes `http://scope/pkg`;
 - a password written as `user:password@host` without a scheme, as in
   `ssh admin:hunter2@10.0.0.5` or `db user:pw@db.internal:5432`, loses the
-  password and keeps the user and the host: `admin:[redacted]@10.0.0.5`. The
+  user with the password and keeps the host: `ssh [redacted]@10.0.0.5`, as
+  the URL rule above drops the user too. The
   host after the last `@` before the next whitespace must be an address: an
   IPv4 address, a bracketed IPv6 address, `localhost`, a dotted name whose
   last label starts with a letter and has two or more characters, or any one
   label followed by a port (`cache:6379`). The password is everything up to
   that `@`, so a password holding a `:` or an `@` goes whole. A user glued to
-  a label by a colon is read as the user, so `conn:admin:pw@db.internal`
-  becomes `conn:[redacted]@db.internal`. A user right after `//`, `:`, `@` or
+  a label by a colon goes with it, so `conn:admin:pw@db.internal` becomes
+  `[redacted]@db.internal`. A user right after `//`, `:`, `@` or
   `[` is not read, so a URL is left to the URL rule above. Prose keeps its
   ratios and times: `ratio 3:2@60fps`, `time 10:30@home`, `16:9@1080p` and
   `aspect 4:3@1.5x zoom` are kept, because `60fps`, `home` and `1.5x` are not
@@ -289,8 +290,9 @@ is redacted and the key is recorded as holding a credential:
   and so is `see/mailto:bob@example.com`: the label is the last run of user
   characters before the colon.
   Accepted over-redaction: another word glued to an address by a colon, such
-  as `maintainer:bob@example.com`, loses `bob`, and a time glued to a dotted
-  name (`10:30@cafe.paris`) loses its minutes;
+  as `maintainer:bob@example.com`, becomes `[redacted]@example.com`, and a
+  time glued to a dotted name (`10:30@cafe.paris`) becomes
+  `[redacted]@cafe.paris`;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
   literal `\uXXXX` escapes decoded once, before the name is split into words

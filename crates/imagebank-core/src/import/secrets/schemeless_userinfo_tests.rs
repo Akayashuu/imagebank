@@ -1,3 +1,6 @@
+use std::cell::Cell;
+
+use super::reaching_shapes::APPLIED_REWRITES;
 use super::{Redaction, scrub_text};
 
 fn scrubbed(text: &str) -> String {
@@ -5,22 +8,19 @@ fn scrubbed(text: &str) -> String {
 }
 
 #[test]
-fn a_password_before_an_address_without_a_scheme_is_redacted() {
+fn a_user_and_password_before_an_address_without_a_scheme_are_redacted() {
     let cases = [
-        ("ssh admin:hunter2@10.0.0.5", "ssh admin:[redacted]@10.0.0.5"),
-        (
-            "db user:pw@db.internal:5432",
-            "db user:[redacted]@db.internal:5432",
-        ),
-        ("bob:hunter2@db.example:5432", "bob:[redacted]@db.example:5432"),
-        ("root:toor@localhost now", "root:[redacted]@localhost now"),
-        ("deploy:x9y8z7@cache:6379", "deploy:[redacted]@cache:6379"),
-        ("u:pw@[2001:db8::1]:22", "u:[redacted]@[2001:db8::1]:22"),
-        ("DSN=app:pw@db.internal", "DSN=app:[redacted]@db.internal"),
-        ("\"svc:pw@host.example\"", "\"svc:[redacted]@host.example\""),
+        ("ssh admin:hunter2@10.0.0.5", "ssh [redacted]@10.0.0.5"),
+        ("db user:pw@db.internal:5432", "db [redacted]@db.internal:5432"),
+        ("bob:hunter2@db.example:5432", "[redacted]@db.example:5432"),
+        ("root:toor@localhost now", "[redacted]@localhost now"),
+        ("deploy:x9y8z7@cache:6379", "[redacted]@cache:6379"),
+        ("u:pw@[2001:db8::1]:22", "[redacted]@[2001:db8::1]:22"),
+        ("DSN=app:pw@db.internal", "DSN=[redacted]@db.internal"),
+        ("\"svc:pw@host.example\"", "\"[redacted]@host.example\""),
         (
             "rsync /tmp/x:pw@host.example",
-            "rsync /tmp/x:[redacted]@host.example",
+            "rsync /tmp/[redacted]@host.example",
         ),
     ];
     for (text, expected) in cases {
@@ -32,16 +32,13 @@ fn a_password_before_an_address_without_a_scheme_is_redacted() {
 fn a_password_holding_an_at_sign_or_a_colon_is_redacted_whole() {
     assert_eq!(
         scrubbed("ssh bob:x@y:w0rd@10.0.0.5 then"),
-        "ssh bob:[redacted]@10.0.0.5 then"
+        "ssh [redacted]@10.0.0.5 then"
     );
 }
 
 #[test]
-fn a_label_glued_before_a_user_and_password_loses_both_after_it() {
-    assert_eq!(
-        scrubbed("conn:admin:pw@db.internal"),
-        "conn:[redacted]@db.internal"
-    );
+fn a_label_glued_before_a_user_and_password_is_redacted_with_them() {
+    assert_eq!(scrubbed("conn:admin:pw@db.internal"), "[redacted]@db.internal");
 }
 
 #[test]
@@ -85,4 +82,12 @@ fn a_second_scrub_of_a_redacted_schemeless_password_changes_nothing() {
     let mut findings = Redaction::default();
     scrub_text(&once, &mut findings);
     assert_eq!(findings.redacted, 0);
+}
+
+#[test]
+fn a_second_scrub_rewrites_no_redacted_shape_again() {
+    let once = scrubbed("ssh admin:hunter2@10.0.0.5 then https://a/c?sig=Zq7LeakMark9 done");
+    APPLIED_REWRITES.with(|count| count.set(0));
+    assert_eq!(scrubbed(&once), once);
+    assert_eq!(APPLIED_REWRITES.with(Cell::get), 0);
 }

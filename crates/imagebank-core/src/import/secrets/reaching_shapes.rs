@@ -1,10 +1,13 @@
 mod snowflake;
 mod userinfo;
 
+#[cfg(test)]
+use std::cell::Cell;
+
 use regex::{Captures, Regex};
 
 use self::snowflake::EncodedSnowflake;
-use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, holds_a_password_to_redact};
+use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, holds_a_user_to_redact};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 
@@ -96,6 +99,11 @@ fn first_part_is_a_snowflake(token: &str) -> bool {
 
 const KEPT_TAIL: &str = "tail";
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static APPLIED_REWRITES: Cell<usize> = const { Cell::new(0) };
+}
+
 const PREFIXED_TOKEN_SHAPE: Shape = Shape::always(PREFIXED_TOKENS, REDACTED);
 
 const DISCORD_BOT_TOKEN_SHAPE: Shape = Shape {
@@ -121,7 +129,7 @@ const SHAPES: [Shape; 10] = [
     Shape {
         pattern: SCHEMELESS_USERINFO,
         replacement: SCHEMELESS_USERINFO_REPLACEMENT,
-        accepts: holds_a_password_to_redact,
+        accepts: holds_a_user_to_redact,
     },
     PREFIXED_TOKEN_SHAPE,
     DISCORD_BOT_TOKEN_SHAPE,
@@ -159,6 +167,8 @@ impl ReachingShapes {
         if rewrite.0.is_empty() {
             return redact_keyed_values(text);
         }
+        #[cfg(test)]
+        APPLIED_REWRITES.with(|count| count.set(count.get().saturating_add(1)));
         let rewritten = rewrite.applied_to(text);
         let reach_before = rewrite.moved(&keyed_spans(text));
         let spans = union(&reach_before, &keyed_spans(&rewritten));
@@ -178,7 +188,7 @@ impl ReachingShapes {
                         .filter(|matched| (shape.accepts)(matched))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    (with != matched).then(|| Replacement::new(whole.start(), end, matched, with))
+                    Some(Replacement::new(whole.start(), end, matched, with))
                 })
             })
             .collect();

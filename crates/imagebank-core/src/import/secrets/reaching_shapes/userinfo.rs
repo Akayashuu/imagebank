@@ -1,5 +1,3 @@
-use super::super::REDACTED;
-
 pub(super) const SCHEMELESS_USERINFO: &str = concat!(
     r"(?P<lead>^|[^A-Za-z0-9._%+:/@\[-]|[^/]/)",
     r"(?P<user>[A-Za-z0-9._%+-]+):(?:[^\s/]|/[^\s/])\S*",
@@ -12,18 +10,17 @@ pub(super) const SCHEMELESS_USERINFO: &str = concat!(
     r"))",
 );
 
-pub(super) const SCHEMELESS_USERINFO_REPLACEMENT: &str = "${lead}${user}:[redacted]";
+pub(super) const SCHEMELESS_USERINFO_REPLACEMENT: &str = "${lead}[redacted]";
 
 const ADDRESS_LABELS: &[&str] = &[
     "author", "bcc", "cc", "contact", "email", "from", "im", "mail", "mailto", "replyto", "sender", "sip",
     "sips", "tel", "to", "xmpp",
 ];
 
-pub(super) fn holds_a_password_to_redact(user_and_password: &str) -> bool {
-    let (user, password) = user_and_password
+pub(super) fn holds_a_user_to_redact(lead_user_and_password: &str) -> bool {
+    lead_user_and_password
         .split_once(':')
-        .unwrap_or((user_and_password, ""));
-    password != REDACTED && names_no_address_label(user)
+        .is_some_and(|(user, _)| names_no_address_label(user))
 }
 
 fn names_no_address_label(user: &str) -> bool {
