@@ -35,7 +35,7 @@ fn prefixed_tokens() -> Vec<String> {
         format!("xapp-1-A0{MIXED_40}"),
         format!("glrt-{}", mixed(20)),
         format!("gldt-{}", mixed(20)),
-        format!("ASIA{}", "Q7LZ3K5RTYV9BNXHDW4E"),
+        format!("ASIA{}", "Q7LZ3K5RTYV9BNXH"),
         format!("shpat_{HEX_32}"),
         format!("sq0atp-{}", mixed(22)),
         format!("hvs.{}", mixed(30)),
@@ -120,4 +120,20 @@ fn prompts_near_the_new_prefixes_are_not_touched() {
     ] {
         assert_eq!(scrubbed(text), text);
     }
+}
+
+#[test]
+fn a_fixed_length_token_shape_does_not_eat_a_longer_word() {
+    for text in [
+        "ASIAPACIFICREGION2024 travel poster",
+        "PMAK-0a1b2c3d4e5f60718293a4b5-0a1b2c3d4e5f60718293a4b5c6d7e8f9a0zz poster",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}
+
+#[test]
+fn a_dotted_file_name_is_not_read_as_a_discord_token() {
+    let text = "Nightcityskylineposterwide.v2_alt.highresolutionrenderfinalcut.png";
+    assert_eq!(scrubbed(text), text);
 }

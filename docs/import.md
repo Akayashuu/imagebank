@@ -305,7 +305,8 @@ is redacted and the key is recorded as holding a credential:
   and `dor_v1_`, Grafana `glsa_` and `glc_`, the other GitLab tokens (`glrt-`,
   `gldt-`, `glptt-`, `glft-`, `glsoat-`, `glcbt-`, `glimt-`, `glagent-`), a
   Discord bot token (three dotted base64url parts, the first starting with
-  `M`, `N` or `O`), Slack `xapp-`, AWS `ASIA`, Shopify `shpat_`, `shpca_`,
+  `M`, `N` or `O` and holding a digit, so a dotted file name is kept), Slack
+  `xapp-`, AWS `ASIA` with exactly 16 more characters, Shopify `shpat_`, `shpca_`,
   `shppa_` and `shpss_`, Square `sq0atp-` and `sq0csp-`, Vault `hvs.` and
   `hvb.`, Doppler `dp.pt.`, Postman `PMAK-`, Linear `lin_api_`, PlanetScale
   `pscale_tkn_`, Docker `dckr_pat_`, Atlassian `ATATT3`, Stripe webhook
@@ -316,8 +317,8 @@ is redacted and the key is recorded as holding a credential:
   xAI `xai-`, LangSmith `lsv2_`, RubyGems `rubygems_`, Heroku `HRKU-`, and a
   Telegram bot token (`123456789:AA...`, also inside a URL path). Words that
   only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG.
-  Singapore`) are kept, because the tail is too short or has the wrong
-  charset;
+  Singapore`, `ASIAPACIFICREGION2024`) are kept, because the tail is too
+  short, too long or has the wrong charset;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,

@@ -8,6 +8,8 @@ const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:[
 
 const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
 
+const DISCORD_BOT_TOKEN: &str = r"\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}";
+
 const TELEGRAM_BOT_TOKEN: &str = r"[0-9]{8,10}:AA[A-Za-z0-9_-]{33,}";
 
 const PREFIXED_TOKENS: &str = concat!(
@@ -20,15 +22,14 @@ const PREFIXED_TOKENS: &str = concat!(
     r"|glsa_[A-Za-z0-9_]{24,}",
     r"|glc_[A-Za-z0-9+/]{32,}={0,2}",
     r"|gl(?:rt|dt|ptt|ft|soat|cbt|imt|agent)-[A-Za-z0-9_-]{20,}",
-    r"|[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}",
     r"|xapp-[A-Za-z0-9-]{20,}",
     r"|xoxe(?:\.xox[bp])?-[A-Za-z0-9_-]{8,}",
-    r"|ASIA[A-Z0-9]{16}",
+    r"|ASIA[A-Z0-9]{16}\b",
     r"|shp(?:at|ca|pa|ss)_[A-Fa-f0-9]{32,}",
     r"|sq0(?:atp|csp)-[A-Za-z0-9_-]{22,}",
     r"|hv[sb]\.[A-Za-z0-9_-]{24,}",
     r"|dp\.(?:pt|st|sa|ct|scim|audit)\.[A-Za-z0-9]{40,}",
-    r"|PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34,}",
+    r"|PMAK-[A-Fa-f0-9]{24}-[A-Fa-f0-9]{34,}\b",
     r"|lin_api_[A-Za-z0-9]{40,}",
     r"|pscale_(?:tkn|pw|oauth)_[A-Za-z0-9=._-]{32,}",
     r"|dckr_pat_[A-Za-z0-9_-]{20,}",
@@ -56,23 +57,63 @@ const PREFIXED_TOKENS: &str = concat!(
     r")",
 );
 
-const SHAPES: [(&str, &str); 5] = [
-    (PRIVATE_KEY_BLOCK, REDACTED),
-    (URL_USERINFO_WITH_PASSWORD, "$1"),
-    (URL_USERINFO, "$1"),
-    (PREFIXED_TOKENS, REDACTED),
-    (TELEGRAM_BOT_TOKEN, REDACTED),
+struct Shape {
+    pattern: &'static str,
+    replacement: &'static str,
+    accepts: fn(&str) -> bool,
+}
+
+impl Shape {
+    const fn always(pattern: &'static str, replacement: &'static str) -> Self {
+        Self {
+            pattern,
+            replacement,
+            accepts: |_| true,
+        }
+    }
+}
+
+fn first_part_holds_a_digit(token: &str) -> bool {
+    token
+        .split('.')
+        .next()
+        .is_some_and(|first| first.bytes().any(|byte| byte.is_ascii_digit()))
+}
+
+const SHAPES: [Shape; 6] = [
+    Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
+    Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
+    Shape::always(URL_USERINFO, "$1"),
+    Shape::always(PREFIXED_TOKENS, REDACTED),
+    Shape {
+        pattern: DISCORD_BOT_TOKEN,
+        replacement: REDACTED,
+        accepts: first_part_holds_a_digit,
+    },
+    Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
 ];
 
+struct CompiledShape {
+    regex: Regex,
+    replacement: &'static str,
+    accepts: fn(&str) -> bool,
+}
+
 pub(super) struct ReachingShapes {
-    patterns: Vec<(Regex, &'static str)>,
+    patterns: Vec<CompiledShape>,
 }
 
 impl ReachingShapes {
     pub(super) fn compile() -> Self {
         let patterns = SHAPES
             .iter()
-            .filter_map(|(pattern, replacement)| Regex::new(pattern).ok().map(|regex| (regex, *replacement)))
+            .filter_map(|shape| {
+                Regex::new(shape.pattern).ok().map(|regex| CompiledShape {
+                    regex,
+                    replacement: shape.replacement,
+                    accepts: shape.accepts,
+                })
+            })
             .collect();
         Self { patterns }
     }
@@ -92,11 +133,11 @@ impl ReachingShapes {
         let mut found: Vec<Replacement> = self
             .patterns
             .iter()
-            .flat_map(|(pattern, replacement)| {
-                pattern.captures_iter(text).filter_map(|captures| {
-                    let whole = captures.get(0)?;
+            .flat_map(|shape| {
+                shape.regex.captures_iter(text).filter_map(|captures| {
+                    let whole = captures.get(0).filter(|whole| (shape.accepts)(whole.as_str()))?;
                     let mut with = String::new();
-                    captures.expand(replacement, &mut with);
+                    captures.expand(shape.replacement, &mut with);
                     Some(Replacement::new(whole.start(), whole.end(), whole.as_str(), with))
                 })
             })
