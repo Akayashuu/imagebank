@@ -13,6 +13,8 @@ use crate::name::{EntryName, InvalidName, Slug};
 pub use crate::refusal::Refusal;
 
 mod input;
+#[cfg(test)]
+mod sweep_tests;
 
 pub use input::InvalidInput;
 
