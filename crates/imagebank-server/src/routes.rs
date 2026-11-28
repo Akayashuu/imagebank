@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use imagebank_core::{
     Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Entry, EntryId, FileAction,
@@ -34,7 +34,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
-use crate::progress::{Activity, BodyBudget, paced};
+use crate::progress::{Activity, BodyBudget, PrepaidBytes, Prepayment, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
@@ -81,7 +81,10 @@ pub fn router(bank: Arc<Bank>) -> Router {
 }
 
 pub(crate) fn router_with_timeout(bank: Arc<Bank>, timeout: Duration) -> Router {
-    let bodies = BodyBudget::new();
+    router_with_limits(bank, timeout, BodyBudget::new())
+}
+
+pub(crate) fn router_with_limits(bank: Arc<Bank>, timeout: Duration, bodies: BodyBudget) -> Router {
     let state = AppState {
         bank,
         writes: Arc::new(Semaphore::new(MAX_WRITES)),
@@ -157,6 +160,16 @@ fn refusal(status: StatusCode) -> Response {
 
 fn declares_body(headers: &HeaderMap) -> bool {
     headers.contains_key(TRANSFER_ENCODING) || headers.get(CONTENT_LENGTH).is_some_and(|length| length != "0")
+}
+
+fn declared_body_length(headers: &HeaderMap) -> Option<usize> {
+    headers
+        .get(CONTENT_LENGTH)?
+        .to_str()
+        .ok()?
+        .parse::<usize>()
+        .ok()
+        .map(|length| length.min(MAX_BODY_BYTES))
 }
 
 async fn blocking<T>(
@@ -251,7 +264,17 @@ async fn deadline(State(limits): State<Limits>, request: Request, next: Next) ->
     let _working = request.extensions().get::<Activity>().map(Activity::work);
     let activity = request.extensions().get::<Activity>().cloned();
     let exempt = is_add(&request);
-    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone(), activity));
+    let prepaid = PrepaidBytes::default();
+    let mut request = request.map(|body| {
+        paced(
+            body,
+            limits.limit,
+            limits.bodies.clone(),
+            prepaid.clone(),
+            activity,
+        )
+    });
+    request.extensions_mut().insert(prepaid);
     if exempt {
         return next.run(request).await;
     }
@@ -275,14 +298,15 @@ async fn admit(writes: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError
 async fn add(
     State(state): State<AppState>,
     headers: HeaderMap,
+    prepaid: Option<Extension<PrepaidBytes>>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
-    let upload = read_upload(multipart).await?;
-    let held = state
-        .bodies
-        .charge(upload.bytes.len())
+    let prepayment = prepaid.map(|Extension(prepaid)| Prepayment::new(state.bodies.clone(), prepaid));
+    let mut upload = read_upload(multipart, declared_body_length(&headers), prepayment).await?;
+    let held = upload
+        .charged(&state.bodies)
         .map_err(|_over_budget| ApiError::Saturated)?;
     let permit = admit(&state.writes).await?;
     let bank = state.bank;
