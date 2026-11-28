@@ -4,6 +4,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::keyed_fold::KeyScan;
 use super::prose_break::ProseBreaks;
+use super::wrapped_value::WrappedValue;
 use crate::confusables::skeleton_of;
 
 pub(super) const REDACTED: &str = "[redacted]";
@@ -73,6 +74,7 @@ pub(super) fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<Strin
 pub(super) struct LineBreaks {
     searched_from: usize,
     next: usize,
+    wrapped: WrappedValue,
 }
 
 impl LineBreaks {
@@ -217,12 +219,15 @@ pub(super) fn value_after(text: &str, start: usize, breaks: &mut LineBreaks) -> 
     let value = rest.trim_start_matches(char::is_whitespace);
     let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
     let first = value.chars().next()?;
-    let value_end = if matches!(first, '"' | '\'') {
-        quoted_value_end(value, value_start, first)
-    } else {
-        value_start
-    };
-    Some((value_start, breaks.next_at_or_after(text, value_end)))
+    if matches!(first, '"' | '\'') {
+        let value_end = quoted_value_end(value, value_start, first);
+        return Some((value_start, breaks.next_at_or_after(text, value_end)));
+    }
+    let line_end = breaks.next_at_or_after(text, value_start);
+    Some((
+        value_start,
+        breaks.wrapped.end_of_keyed(text, value_start, line_end),
+    ))
 }
 
 fn quoted_value_end(value: &str, value_start: usize, quote: char) -> usize {

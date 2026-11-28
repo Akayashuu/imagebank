@@ -321,7 +321,9 @@ is redacted and the key is recorded as holding a credential:
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
   or closing bracket, so the rest of the URL, its closing quote and a second
-  scrub of `sig=[redacted]` are left as they are. A bare `sig` label in prose
+  scrub of `sig=[redacted]` are left as they are. A signature that runs to the
+  end of its line keeps going over the wrapped lines that continue it (see
+  the multi-line rules below). A bare `sig` label in prose
   (`sig: Monet style`) is not a secret;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
@@ -389,10 +391,21 @@ Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
 Most rules are bounded by a line, so a secret spread over several lines can
-keep its later lines in clear. Only two shapes reach past a line break: a
+keep its later lines in clear. Only three shapes reach past a line break: a
 private key block, redacted whole through its END line or to the end of the
-text, and a quoted value after a secret word, redacted through its closing
-quote. A private key block, a URL password or a provider token that is
+text, a quoted value after a secret word, redacted through its closing
+quote, and a wrapped value. A value is wrapped when a SAS signature runs to
+the end of its line, or when an unquoted value after a secret word ends its
+line with at least 16 characters of a base64 or query alphabet (letters,
+digits, `+`, `/`, `=`, `%`, `&`, `;`, `.`, `_`, `~`, `-`) and no trailing
+space. Each following line that holds a single piece of that alphabet,
+indented or not, with a digit or one of `+`, `/`, `=`, `%`, `&`, `;`, and at
+least 16 characters long, is redacted with it. A shorter piece is redacted
+only when it ends in `=` or `%3D` padding, and it ends the value. The first line
+that does not qualify, such as a prose line, a line with a space or a short
+word, is kept. So `AccountKey=` then a 40 character base64 line then its
+second half on the next line then `the image shows a lake` loses both base64
+lines and keeps the last one. A private key block, a URL password or a provider token that is
 removed keeps the reach of any secret word inside it: what that word would
 have redacted after it, on its line or on the next, is redacted all the same.
 Every other rule stops at the first line break:

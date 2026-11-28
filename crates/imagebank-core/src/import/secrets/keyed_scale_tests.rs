@@ -71,6 +71,19 @@ fn hostile_shapes_scale_linearly() {
             format!("pass {} x", "-".repeat(MIB)),
         ),
         ("spaced dashes after pass words", hostile("pass - ", MIB)),
+        ("assignments chained in one value", hostile("password=", MIB)),
+        (
+            "wrapped lines after a keyed value",
+            format!("token: {}", hostile("0123456789abcdef+/\n", MIB)),
+        ),
+        (
+            "wrapped lines after keyed values",
+            hostile("token=0123456789abcdef+/\n", MIB),
+        ),
+        (
+            "wrapped lines after a signature",
+            format!("x?sig={}", hostile("0123456789abcdef+/\n", MIB)),
+        ),
         (
             "keys inside one value",
             format!("pass:{}", hostile("token:x ", MIB)),

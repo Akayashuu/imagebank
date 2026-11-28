@@ -12,6 +12,7 @@ mod keyed;
 mod keyed_fold;
 mod prose_break;
 mod reaching_shapes;
+mod wrapped_value;
 
 const REDACTED: &str = "[redacted]";
 
@@ -304,3 +305,5 @@ mod separator_tests;
 mod tests;
 #[cfg(test)]
 mod url_userinfo_tests;
+#[cfg(test)]
+mod wrapped_value_tests;
