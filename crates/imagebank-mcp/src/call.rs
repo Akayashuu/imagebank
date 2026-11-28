@@ -1,9 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, CollectionSummary, Cursor, DEFAULT_PAGE, EntryId, EntryName,
-    Generation, ImportOptions, NewEntry, Origin, ProjectSummary, Rating, SearchQuery, Slug, Status,
-    source_label,
+    Actor, AnnotationChange, Bank, BankError, Cursor, DEFAULT_PAGE, EntryId, EntryName, Generation,
+    ImportOptions, NewEntry, Origin, Rating, SearchQuery, Slug, Status, source_label,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -96,13 +95,6 @@ struct ImportArgs {
     dry_run: bool,
 }
 
-#[derive(Serialize)]
-struct ProjectView {
-    #[serde(flatten)]
-    project: ProjectSummary,
-    collections: Vec<CollectionSummary>,
-}
-
 pub(crate) fn call(
     bank: &Bank,
     roots: &AllowedRoots,
@@ -145,12 +137,7 @@ fn call_json(
             if !extra.is_empty() {
                 return Err(ToolError::Unexpected);
             }
-            let mut views = Vec::new();
-            for project in bank.projects()? {
-                let collections = bank.collections(&project.name)?;
-                views.push(ProjectView { project, collections });
-            }
-            Ok(vec![text(&views)])
+            Ok(vec![text(&bank.projects_with_collections()?)])
         }
         "bank_search" => {
             let args: SearchArgs = parse(arguments)?;

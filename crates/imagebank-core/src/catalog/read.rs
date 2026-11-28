@@ -4,15 +4,13 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use super::plan::plan_for;
-use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry, parse_object};
+use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry};
 use super::{Catalog, from_millis, id_of, to_millis};
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
 use crate::error::{BankError, IndexAction, Missing};
 use crate::image::{ImageFormat, ImageHash};
-use crate::listing::{
-    CollectionSummary, Cursor, JournalField, JournalRow, ProjectSummary, SearchPage, SearchQuery,
-};
+use crate::listing::{Cursor, JournalField, JournalRow, SearchPage, SearchQuery};
 use crate::name::Slug;
 
 fn count_matches(connection: &Connection, query: &SearchQuery) -> Result<u64, BankError> {
@@ -94,78 +92,6 @@ impl Catalog {
                 })
             })
         })
-    }
-
-    pub(crate) fn projects(&self) -> Result<Vec<ProjectSummary>, BankError> {
-        self.read(IndexAction::Read, |connection| {
-            let mut statement = connection.prepare(
-                "SELECT p.name, p.description, p.created_at, \
-                 (SELECT count(*) FROM collection c WHERE c.project_id = p.id), \
-                 (SELECT count(*) FROM entry e JOIN collection c ON c.id = e.collection_id WHERE c.project_id = p.id) \
-                 FROM project p ORDER BY p.name",
-            )?;
-            let rows = statement.query_map([], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, i64>(2)?,
-                    row.get::<_, i64>(3)?,
-                    row.get::<_, i64>(4)?,
-                ))
-            })?;
-            rows.map(|row| {
-                let (name, description, created_at, collections, entries) = row?;
-                Ok(ProjectSummary {
-                    name: name.parse()?,
-                    description,
-                    created_at: from_millis(created_at)?,
-                    collections: count(collections)?,
-                    entries: count(entries)?,
-                })
-            })
-            .collect()
-        })
-    }
-
-    pub(crate) fn collections(&self, project: &Slug) -> Result<Vec<CollectionSummary>, BankError> {
-        self.read(IndexAction::Read, |connection| {
-            Self::collections_in(connection, project)
-        })
-    }
-
-    pub(crate) fn collections_in(
-        connection: &Connection,
-        project: &Slug,
-    ) -> Result<Vec<CollectionSummary>, BankError> {
-        project_id(connection, project)?
-            .ok_or_else(|| BankError::NotFound(Missing::Project(project.clone())))?;
-        let mut statement = connection.prepare(
-            "SELECT c.name, c.purpose, c.metadata, c.created_at, \
-                 (SELECT count(*) FROM entry e WHERE e.collection_id = c.id) \
-                 FROM collection c JOIN project p ON p.id = c.project_id \
-                 WHERE p.name = ? ORDER BY c.name DESC",
-        )?;
-        let rows = statement.query_map([project.as_str()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, i64>(3)?,
-                row.get::<_, i64>(4)?,
-            ))
-        })?;
-        rows.map(|row| {
-            let (name, purpose, metadata, created_at, entries) = row?;
-            Ok(CollectionSummary {
-                project: project.clone(),
-                name: name.parse()?,
-                purpose,
-                metadata: parse_object(&metadata)?,
-                created_at: from_millis(created_at)?,
-                entries: count(entries)?,
-            })
-        })
-        .collect()
     }
 
     pub(crate) fn history(&self, id: EntryId) -> Result<Vec<JournalRow>, BankError> {
@@ -272,10 +198,6 @@ pub(super) fn project_id(connection: &Connection, project: &Slug) -> Result<Opti
         "SELECT id FROM project WHERE name = ?",
         [project.as_str()],
     )
-}
-
-fn count(value: i64) -> Result<u64, BankError> {
-    u64::try_from(value).map_err(BankError::corrupt)
 }
 
 #[derive(Clone)]

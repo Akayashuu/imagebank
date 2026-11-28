@@ -46,6 +46,21 @@ pub struct SearchQuery {
     pub after: Option<Cursor>,
 }
 
+impl SearchQuery {
+    pub(crate) fn check_filter_counts(&self) -> Result<(), InvalidInput> {
+        for (what, count) in [("statuses", self.statuses.len()), ("tags", self.tags.len())] {
+            if count > MAX_FILTER_VALUES {
+                return Err(InvalidInput::TooManyFilters {
+                    what,
+                    count,
+                    max: MAX_FILTER_VALUES,
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Default for SearchQuery {
     fn default() -> Self {
         Self {
@@ -133,6 +148,16 @@ pub struct ProjectSummary {
     pub collections: u64,
     /// How many entries its collections hold.
     pub entries: u64,
+}
+
+/// A project with its counts and its collections, newest name first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectCollections {
+    /// The project and its counts.
+    #[serde(flatten)]
+    pub project: ProjectSummary,
+    /// Its collections.
+    pub collections: Vec<CollectionSummary>,
 }
 
 /// A collection with its count.

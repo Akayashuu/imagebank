@@ -54,7 +54,12 @@ fn the_sweep_frees_the_lock_before_every_batch() {
 fn add_before_its_batch(bank: &Bank) {
     let bytes = fixture::png(8, 8, 3);
     let hash = ImageHash::of(&bytes);
-    if bank.catalog.image_stored(&hash).unwrap() {
+    if bank
+        .catalog
+        .stored_among(&[&hash])
+        .unwrap()
+        .contains(hash.as_str())
+    {
         return;
     }
     let entry = NewEntry {

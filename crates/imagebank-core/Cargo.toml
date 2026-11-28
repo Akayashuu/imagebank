@@ -27,5 +27,8 @@ unicode-script.workspace = true
 unicode-security.workspace = true
 walkdir.workspace = true
 
+[dev-dependencies]
+rusqlite = { workspace = true, features = ["trace"] }
+
 [lints]
 workspace = true
