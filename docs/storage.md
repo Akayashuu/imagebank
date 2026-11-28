@@ -314,8 +314,9 @@ above), so a long reading phase on a busy bank is the case to watch.
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text
   page at offset 40,000 took 0.17 to 0.19 s and the same page from its cursor
-  took under 1 ms. The total is still a full count, which costs the same scan
-  on every page. The HTTP API, the MCP server and the CLI all pass that cursor
+  took under 1 ms. The total is counted on the first page only: a page read
+  from a cursor leaves it out (`null` over HTTP and MCP), so later pages pay
+  no full count. The HTTP API, the MCP server and the CLI all pass that cursor
   as `after`, so every door pages the same way.
 
 ### Residual: SQLite opens the database by path
