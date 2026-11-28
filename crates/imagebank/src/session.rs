@@ -1,11 +1,11 @@
-use std::fs;
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Cursor, Generation, ImportOptions, InvalidInput, NewEntry,
-    Origin, SearchQuery, source_label,
+    Origin, SearchQuery, read_at_most, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -14,6 +14,8 @@ use crate::cli::{AddArgs, AnnotationArgs, Command, GenerationArgs, SearchArgs};
 use crate::failure::Failure;
 use crate::output::Output;
 use crate::serve::{self, SOCKET_FILE};
+
+const MAX_OPTIONS_FILE_BYTES: u64 = 1 << 20;
 
 pub(crate) struct Session<Sink> {
     bank: Bank,
@@ -122,11 +124,24 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
 }
 
 fn read_options(source: &Path) -> Result<String, Failure> {
-    if source == Path::new("-") {
-        io::read_to_string(io::stdin().lock()).map_err(Failure::OptionsFile)
+    let bytes = if source == Path::new("-") {
+        read_at_most(io::stdin().lock(), 0, MAX_OPTIONS_FILE_BYTES)
     } else {
-        fs::read_to_string(source).map_err(Failure::OptionsFile)
+        File::open(source).and_then(|file| {
+            let stated_length = file.metadata()?.len();
+            read_at_most(file, stated_length, MAX_OPTIONS_FILE_BYTES)
+        })
     }
+    .map_err(Failure::OptionsFile)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_OPTIONS_FILE_BYTES {
+        return Err(BankError::from(InvalidInput::FileTooLarge {
+            path: source.to_owned().into(),
+            limit: MAX_OPTIONS_FILE_BYTES,
+        })
+        .into());
+    }
+    String::from_utf8(bytes)
+        .map_err(|invalid| Failure::OptionsFile(io::Error::new(io::ErrorKind::InvalidData, invalid)))
 }
 
 fn json_object(text: &str) -> Result<Map<String, Value>, Failure> {

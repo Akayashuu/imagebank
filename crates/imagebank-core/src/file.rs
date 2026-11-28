@@ -217,7 +217,12 @@ fn read_capped(file: File, path: &Path, limit: u64) -> Result<Vec<u8>, BankError
     Ok(bytes)
 }
 
-pub(crate) fn read_at_most(reader: impl Read, stated_length: u64, limit: u64) -> io::Result<Vec<u8>> {
+/// Reads at most `limit + 1` bytes, reserving from `stated_length` and keeping no more than one spare byte.
+///
+/// # Errors
+///
+/// Returns the reader's error.
+pub fn read_at_most(reader: impl Read, stated_length: u64, limit: u64) -> io::Result<Vec<u8>> {
     let reserved = usize::try_from(stated_length.min(limit).saturating_add(1)).unwrap_or(0);
     let mut bytes = Vec::with_capacity(reserved);
     reader.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;

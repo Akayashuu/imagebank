@@ -30,6 +30,9 @@ page read with `--after`, which does not count the matches again. It prints a
 `next<TAB><cursor>` line after the entries when the page is full. Pass that
 cursor to `--after` to read the following page. A malformed cursor exits 65.
 
+`add --options-file` reads its JSON from a file, or from stdin when given `-`,
+and reads at most 1 MiB: a longer one exits 65 before it is parsed.
+
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.
 Such a target cannot be replaced by the rename that publishes the export, so

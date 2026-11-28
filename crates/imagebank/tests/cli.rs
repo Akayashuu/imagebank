@@ -92,6 +92,57 @@ fn an_allow_root_that_is_not_a_folder_exits_78() {
     assert_eq!(output.status.code(), Some(78));
 }
 
+const OPTIONS_FILE_LIMIT: usize = 1 << 20;
+
+#[cfg(test)]
+fn padded_options(length: usize) -> Vec<u8> {
+    let mut text = vec![b' '; length.saturating_sub(2)];
+    text.extend_from_slice(b"{}");
+    text
+}
+
+#[test]
+fn an_options_file_at_the_read_limit_is_read() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = data.path().join("options.json");
+    fs::write(&options, padded_options(OPTIONS_FILE_LIMIT)).unwrap();
+    let added = add_with(&data, &image, &["--options-file", options.to_str().unwrap()], b"");
+    assert_eq!(
+        added.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+}
+
+#[test]
+fn an_options_file_past_the_read_limit_exits_65_and_says_why() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let options = data.path().join("options.json");
+    fs::write(&options, padded_options(OPTIONS_FILE_LIMIT + 1)).unwrap();
+    let added = add_with(&data, &image, &["--options-file", options.to_str().unwrap()], b"");
+    assert_eq!(added.status.code(), Some(65));
+    assert!(String::from_utf8_lossy(&added.stderr).contains("1048576 byte limit"));
+}
+
+#[test]
+fn options_on_stdin_past_the_read_limit_exit_65() {
+    let data = TempDir::new().unwrap();
+    let image = data.path().join("fox.png");
+    fs::write(&image, png()).unwrap();
+    let added = add_with(
+        &data,
+        &image,
+        &["--options-file", "-"],
+        &padded_options(OPTIONS_FILE_LIMIT + 1),
+    );
+    assert_eq!(added.status.code(), Some(65));
+}
+
 #[cfg(test)]
 fn add_with(data: &TempDir, image: &Path, extra: &[&str], stdin: &[u8]) -> Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_imagebank"))

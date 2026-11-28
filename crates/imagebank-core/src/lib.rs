@@ -48,7 +48,7 @@ pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin, source_label};
 pub use error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 pub use export::ExportReport;
-pub use file::HeldRoot;
+pub use file::{HeldRoot, read_at_most};
 pub use image::{
     ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     StructureFault, UnsupportedImage,
