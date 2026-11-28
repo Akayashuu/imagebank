@@ -177,7 +177,8 @@ fn a_dashless_block_with_armor_headers_loses_its_body() {
         "BEGIN RSA PRIVATE KEY\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,0A1B\n\n{}\n{}",
         BODY[0], BODY[1]
     );
-    assert!(leaked_lines(&scrubbed(&text)).is_empty());
+    let clean = scrubbed(&text);
+    assert!(leaked_lines(&clean).is_empty(), "{clean}");
 }
 
 #[test]
