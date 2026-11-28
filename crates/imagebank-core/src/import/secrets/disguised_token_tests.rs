@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use super::disguised_tokens::SKELETON_CALLS;
 use super::{Redaction, scrub_text};
 
@@ -98,6 +100,6 @@ fn each_distinct_character_is_folded_once_per_text() {
     );
     SKELETON_CALLS.with(|calls| calls.set(0));
     scrub_text(&text, &mut Redaction::default());
-    let calls = SKELETON_CALLS.with(std::cell::Cell::get);
+    let calls = SKELETON_CALLS.with(Cell::get);
     assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
 }
