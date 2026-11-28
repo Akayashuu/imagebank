@@ -90,7 +90,10 @@ impl Printable for SearchPage {
                 entry.image.height
             )?;
         }
-        writeln!(sink, "{} of {} entries", self.entries.len(), self.total)?;
+        match self.total {
+            Some(total) => writeln!(sink, "{} of {total} entries", self.entries.len())?,
+            None => writeln!(sink, "{} entries", self.entries.len())?,
+        }
         match &self.next {
             Some(next) => writeln!(sink, "next\t{next}"),
             None => Ok(()),

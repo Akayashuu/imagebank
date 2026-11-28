@@ -8,7 +8,7 @@ use crate::annotation::{Annotation, AnnotationChange, FieldChange};
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::{BankError, IndexAction};
-use crate::image::{ImageHash, ImageInfo};
+use crate::image::ImageInfo;
 use crate::listing::JournalField;
 use crate::name::{Actor, Slug};
 use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
@@ -57,12 +57,6 @@ impl Catalog {
 
     pub(crate) fn check_name_free(&self, entry: &NewEntry) -> Result<(), BankError> {
         self.read(IndexAction::Add, |connection| name_free_in(connection, entry))
-    }
-
-    pub(crate) fn image_stored(&self, hash: &ImageHash) -> Result<bool, BankError> {
-        self.read(IndexAction::Add, |connection| {
-            Ok(id_of(connection, "SELECT 1 FROM image WHERE hash = ?", [hash.as_str()])?.is_some())
-        })
     }
 
     pub(crate) fn annotate(

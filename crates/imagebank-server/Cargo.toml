@@ -22,6 +22,7 @@ tower-http.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+imagebank-test-support.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 tower.workspace = true

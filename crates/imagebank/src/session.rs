@@ -1,11 +1,11 @@
-use std::fs;
-use std::io::{self, Write};
+use std::fs::File;
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use imagebank_core::{
     Actor, AnnotationChange, Bank, BankError, Cursor, Generation, ImportOptions, InvalidInput, NewEntry,
-    Origin, SearchQuery, source_label,
+    Origin, SearchQuery, read_at_most, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -14,6 +14,8 @@ use crate::cli::{AddArgs, AnnotationArgs, Command, GenerationArgs, SearchArgs};
 use crate::failure::Failure;
 use crate::output::Output;
 use crate::serve::{self, SOCKET_FILE};
+
+const MAX_OPTIONS_FILE_BYTES: u64 = 1 << 20;
 
 pub(crate) struct Session<Sink> {
     bank: Bank,
@@ -123,10 +125,25 @@ fn generation(args: GenerationArgs) -> Result<Option<Generation>, Failure> {
 
 fn read_options(source: &Path) -> Result<String, Failure> {
     if source == Path::new("-") {
-        io::read_to_string(io::stdin().lock()).map_err(Failure::OptionsFile)
+        options_text(io::stdin().lock(), 0, source)
     } else {
-        fs::read_to_string(source).map_err(Failure::OptionsFile)
+        let file = File::open(source).map_err(Failure::OptionsFile)?;
+        let stated_length = file.metadata().map_err(Failure::OptionsFile)?.len();
+        options_text(file, stated_length, source)
     }
+}
+
+fn options_text(reader: impl Read, stated_length: u64, source: &Path) -> Result<String, Failure> {
+    let bytes = read_at_most(reader, stated_length, MAX_OPTIONS_FILE_BYTES).map_err(Failure::OptionsFile)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_OPTIONS_FILE_BYTES {
+        return Err(BankError::from(InvalidInput::FileTooLarge {
+            path: source.to_owned().into(),
+            limit: MAX_OPTIONS_FILE_BYTES,
+        })
+        .into());
+    }
+    String::from_utf8(bytes)
+        .map_err(|invalid| Failure::OptionsFile(io::Error::new(io::ErrorKind::InvalidData, invalid)))
 }
 
 fn json_object(text: &str) -> Result<Map<String, Value>, Failure> {
@@ -169,4 +186,21 @@ fn file_name_of(path: &Path) -> String {
     path.file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_endless_options_stream_is_read_only_one_byte_past_the_limit() {
+        let offered = 16 * MAX_OPTIONS_FILE_BYTES;
+        let mut reader = io::repeat(b' ').take(offered);
+        let refused = options_text(&mut reader, 0, Path::new("-"));
+        assert!(matches!(
+            refused,
+            Err(Failure::Bank(BankError::Input(InvalidInput::FileTooLarge { .. })))
+        ));
+        assert_eq!(offered - reader.limit(), MAX_OPTIONS_FILE_BYTES + 1);
+    }
 }

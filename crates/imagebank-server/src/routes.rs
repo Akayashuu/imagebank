@@ -381,38 +381,38 @@ async fn image(
 ) -> Result<Response, ApiError> {
     let hash: ImageHash = parsed_path(&hash?.0)?;
     let etag = etag_of(&hash);
-    let lookup = hash.clone();
-    let (format, path) = blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&lookup)).await?;
     if not_modified(&headers, &etag) {
+        blocking(Arc::clone(&state.bank), move |bank| bank.image_file(&hash)).await?;
         return Ok((
             StatusCode::NOT_MODIFIED,
             [(ETAG, etag), (CACHE_CONTROL, IMMUTABLE.to_owned())],
         )
             .into_response());
     }
-    let (_, opened) = blocking(Arc::clone(&state.bank), move |bank| bank.open_image(&hash)).await?;
+    let permit = stream_slot(&state.streams)?;
+    let (format, path, opened) = blocking(Arc::clone(&state.bank), move |bank| {
+        let (format, path) = bank.image_file(&hash)?;
+        Ok((format, path, bank.open_image_file(&hash, format)?))
+    })
+    .await?;
     let mut file = File::from_std(opened);
     let length = file.metadata().await.map_err(unreadable(&path))?.len();
     match delivery(&headers, length) {
-        Delivery::Whole => {
-            let permit = stream_slot(&state.streams)?;
-            Ok(image_response(
-                format,
-                etag,
-                ImageBody {
-                    status: StatusCode::OK,
-                    length,
-                    content_range: None,
-                },
-                file_chunks(file, permit),
-            ))
-        }
+        Delivery::Whole => Ok(image_response(
+            format,
+            etag,
+            ImageBody {
+                status: StatusCode::OK,
+                length,
+                content_range: None,
+            },
+            file_chunks(file, permit),
+        )),
         Delivery::Part { start, end } => {
             file.seek(SeekFrom::Start(start))
                 .await
                 .map_err(unreadable(&path))?;
             let part_length = end.saturating_sub(start).saturating_add(1);
-            let permit = stream_slot(&state.streams)?;
             Ok(image_response(
                 format,
                 etag,

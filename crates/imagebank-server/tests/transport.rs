@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 use imagebank_core::{Actor, AnnotationChange, Bank, NewEntry, Origin};
 use imagebank_server::{bind, bind_health, health_path, make_private, serve};
+use imagebank_test_support::TestPng;
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
@@ -180,20 +181,7 @@ fn large_png() -> Vec<u8> {
 
 #[cfg(test)]
 fn png_with_data(data_bytes: usize) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    bytes.extend(png_chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
-    bytes.extend(png_chunk(*b"IDAT", &vec![0; data_bytes]));
-    bytes.extend(png_chunk(*b"IEND", &[]));
-    bytes
-}
-
-#[cfg(test)]
-fn png_chunk(kind: [u8; 4], data: &[u8]) -> Vec<u8> {
-    let mut bytes = u32::try_from(data.len()).unwrap().to_be_bytes().to_vec();
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&crc32(&kind, data).to_be_bytes());
-    bytes
+    TestPng::new(24, 12).finish_with_data(&vec![0; data_bytes])
 }
 
 #[cfg(test)]
@@ -457,19 +445,4 @@ async fn a_json_body_cut_by_the_floor_answers_408_stalled() {
     let answer = String::from_utf8_lossy(&answer).to_ascii_lowercase();
     assert!(answer.starts_with("http/1.1 408"), "{answer}");
     assert!(answer.contains("stalled"), "{answer}");
-}
-
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in kind.iter().chain(data) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
 }

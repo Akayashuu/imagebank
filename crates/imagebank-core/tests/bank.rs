@@ -97,19 +97,19 @@ fn search_filters_on_annotation_generation_and_text() {
         ..SearchQuery::default()
     };
     let page = bank.search(&query).unwrap();
-    assert_eq!(page.total, 1);
+    assert_eq!(page.total, Some(1));
     assert_eq!(page.entries.first().unwrap().id, kept.id);
     let by_text = SearchQuery {
         text: Some("purple dog".to_owned()),
         ..SearchQuery::default()
     };
-    assert_eq!(bank.search(&by_text).unwrap().total, 1);
+    assert_eq!(bank.search(&by_text).unwrap().total, Some(1));
     let by_seed = SearchQuery {
         seed: Some(7),
         generator: Some(slug("pixellab")),
         ..SearchQuery::default()
     };
-    assert_eq!(bank.search(&by_seed).unwrap().total, 2);
+    assert_eq!(bank.search(&by_seed).unwrap().total, Some(2));
     let fields: Vec<JournalField> = bank
         .history(kept.id)
         .unwrap()
@@ -211,7 +211,7 @@ fn a_search_in_an_unknown_project_or_collection_is_not_found() {
         collection: Some(slug("pets")),
         ..SearchQuery::default()
     };
-    assert_eq!(bank.search(&known).unwrap().total, 1);
+    assert_eq!(bank.search(&known).unwrap().total, Some(1));
 }
 
 #[test]
@@ -374,7 +374,7 @@ fn a_text_search_folds_case_beyond_ascii() {
                 ..SearchQuery::default()
             })
             .unwrap();
-        assert_eq!(page.total, 1, "search for {needle}");
+        assert_eq!(page.total, Some(1), "search for {needle}");
     }
 }
 

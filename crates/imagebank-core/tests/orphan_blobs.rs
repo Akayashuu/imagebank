@@ -25,7 +25,7 @@ fn blob_count(data: &Path) -> io::Result<usize> {
     count(&data.join("blobs"))
 }
 
-fn stored(bank: &Bank) -> Result<u64, BankError> {
+fn stored(bank: &Bank) -> Result<Option<u64>, BankError> {
     Ok(bank.search(&SearchQuery::default())?.total)
 }
 
@@ -42,7 +42,7 @@ fn a_refused_confusable_upload_leaves_no_blob_behind() {
     ));
 
     assert_eq!(blob_count(&data).unwrap(), before);
-    assert_eq!(stored(&bank).unwrap(), 1);
+    assert_eq!(stored(&bank).unwrap(), Some(1));
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn a_refused_batch_import_leaves_no_blob_behind() {
 
     assert_eq!((report.added, report.failures().len()), (0, 1));
     assert_eq!(blob_count(&data).unwrap(), before);
-    assert_eq!(stored(&bank).unwrap(), 1);
+    assert_eq!(stored(&bank).unwrap(), Some(1));
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn a_refused_add_of_identical_bytes_keeps_the_existing_blob() {
     ));
 
     assert_eq!(blob_count(&data).unwrap(), before);
-    assert_eq!(stored(&bank).unwrap(), 1);
+    assert_eq!(stored(&bank).unwrap(), Some(1));
     assert!(matches!(
         bank.add(bytes, &new_entry("cop"), &owner()),
         Err(BankError::Conflict { .. })

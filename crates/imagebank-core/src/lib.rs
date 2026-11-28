@@ -11,7 +11,7 @@
 //! let directory = tempfile::tempdir()?;
 //! let bank = Bank::open(directory.path())?;
 //! let page = bank.search(&SearchQuery::default())?;
-//! assert_eq!(page.total, 0);
+//! assert_eq!(page.total, Some(0));
 //! let _owner: Actor = "owner".parse()?;
 //! # Ok(())
 //! # }
@@ -48,7 +48,7 @@ pub use blob::GcReport;
 pub use entry::{Entry, EntryId, Generation, InvalidEntryId, NewEntry, Origin, source_label};
 pub use error::{BankError, FileAction, InvalidInput, Missing, Refusal};
 pub use export::ExportReport;
-pub use file::HeldRoot;
+pub use file::{HeldRoot, read_at_most};
 pub use image::{
     ImageFormat, ImageHash, ImageInfo, InvalidHash, MAX_IMAGE_BYTES, MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE,
     StructureFault, UnsupportedImage,
@@ -57,7 +57,7 @@ pub use import::secrets::Redaction;
 pub use import::{DroppedKeys, ImportFailure, ImportOptions, ImportReport};
 pub use listing::{
     CollectionSummary, Cursor, DEFAULT_PAGE, JournalField, JournalRow, MAX_FILTER_VALUES, MAX_PAGE,
-    ProjectSummary, SearchPage, SearchQuery,
+    ProjectCollections, ProjectSummary, SearchPage, SearchQuery,
 };
 pub use name::{Actor, EntryName, InvalidName, NameKind, Slug};
 pub use report::Report;

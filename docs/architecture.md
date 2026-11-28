@@ -88,7 +88,7 @@ sequenceDiagram
     Door->>Bank: add(NewEntry: bytes, project, collection, name, generation?, annotation?)
     Bank->>Bank: sniff format and size from the header, walk the container to its end, refuse anything that is not an image
     Bank->>Blobs: put(bytes)
-    Blobs->>Blobs: sha256, write blobs/ab/.tmpXXXXXX, fsync, rename to <hash>.<ext>
+    Blobs->>Blobs: sha256, create blobs/ab/.tmp<pid>-<counter> with O_EXCL, fsync, rename to <hash>.<ext>
     Blobs-->>Bank: ImageHash (already there: nothing written)
     Bank->>Db: BEGIN IMMEDIATE
     Bank->>Db: upsert image, ensure project and collection, insert entry
