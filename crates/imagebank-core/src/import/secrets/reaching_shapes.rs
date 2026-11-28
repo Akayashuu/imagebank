@@ -4,7 +4,7 @@ use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spa
 
 const PRIVATE_KEY_BLOCK: &str = r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)";
 
-const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:\S*@";
+const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:[^\s?#]*@";
 
 const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
 

@@ -58,3 +58,23 @@ fn a_secret_word_inside_the_removed_password_still_redacts_its_value() {
         "https://[redacted]\nnext"
     );
 }
+
+#[test]
+fn an_at_sign_after_a_query_or_fragment_is_not_read_as_userinfo() {
+    for text in [
+        "http://h:8080/?to=a@b.example",
+        "http://[2001:db8::1]:8443/?mail=a@b.example",
+        "https://host.example:8080/path?to=a@b.example",
+        "https://host.example:8080/path#a@b.example",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}
+
+#[test]
+fn a_password_ends_at_the_first_query_or_fragment_mark() {
+    assert_eq!(
+        scrubbed("https://bob:hunter/22x@example.com/a?to=c@d.example"),
+        "https://example.com/a?to=c@d.example"
+    );
+}

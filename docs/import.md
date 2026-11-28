@@ -261,11 +261,14 @@ is redacted and the key is recorded as holding a credential:
   value of fewer than 24 characters such as `Zq8LmPw7RtYv9BnKx3Hd` is kept;
 - the user and password of a URL (`https://user:pass@host`) are removed and
   the URL is kept. When a `:` follows the user, everything up to the last `@`
-  before the next whitespace is removed, so a password holding a `/` or an
-  `@` (`https://bob:hunter/22x@host`, `https://bob:p@ss@host`) goes whole.
-  Accepted over-redaction: a host with a port and an `@` later in the same
-  URL reads as userinfo, so `http://localhost:8080/@scope/pkg` becomes
-  `http://scope/pkg`;
+  before the next whitespace, `?` or `#` is removed, so a password holding a
+  `/` or an `@` (`https://bob:hunter/22x@host`, `https://bob:p@ss@host`) goes
+  whole. A browser ends the authority at the first `/` as well, but a raw `/`
+  in a typed password is a common leak, so the `/` stays inside the password
+  here. An `@` after a `?` or a `#` belongs to the query or the fragment, so
+  `http://h:8080/?to=a@b.example` is kept. Accepted over-redaction: a host
+  with a port and an `@` later in the path reads as userinfo, so
+  `http://localhost:8080/@scope/pkg` becomes `http://scope/pkg`;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
   literal `\uXXXX` escapes decoded once, before the name is split into words
