@@ -103,3 +103,34 @@ fn each_distinct_character_is_folded_once_per_text() {
     let calls = SKELETON_CALLS.with(Cell::get);
     assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
 }
+
+#[test]
+fn a_fullwidth_hyphen_or_full_stop_inside_a_token_is_read_as_ascii() {
+    for text in [
+        "use sk\u{ff0d}Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use glpat\u{ff0d}Zq7LeakMark9RtYv9BnKx now",
+        "use xoxb\u{ff0d}Zq7LeakMark9RtYv9BnKx3Hd now",
+    ] {
+        assert_eq!(scrubbed(text), "use [redacted] now", "{text}");
+    }
+    assert_eq!(
+        scrubbed("use eyJhbGciOiJ\u{ff0e}eyJzdWIiOi\u{ff0e}Zq7Leak\u{ff0d}Mark9 now"),
+        "use [redacted] now"
+    );
+}
+
+#[test]
+fn a_prolonged_sound_mark_inside_a_token_is_read_as_a_hyphen() {
+    for text in [
+        "use sk\u{30fc}Zq7LeakMark9RtYv9BnKx3Hd now",
+        "use sk\u{ff70}Zq7LeakMark9RtYv9BnKx3Hd now",
+    ] {
+        assert_eq!(scrubbed(text), "use [redacted] now", "{text}");
+    }
+    for text in [
+        "\u{30b9}\u{30fc}\u{30d1}\u{30fc} sk\u{30fc}Zq7",
+        "\u{30e9}\u{30fc}\u{30e1}\u{30f3} ghp\u{30fc}",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}

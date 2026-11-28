@@ -346,9 +346,14 @@ is redacted and the key is recorded as holding a credential:
   also found when it is disguised. The text is read through a second view in
   which every Default_Ignorable, Format, Nonspacing Mark or Enclosing Mark code
   point (the zero-width U+200B, U+200C, U+200D, U+2060 and U+FEFF among them)
-  is skipped, and every other non-ASCII character whose confusables skeleton
-  is an ASCII character reads as that character, in the same case when the
-  skeleton has an upper and a lower form. So `ghр_` with a Cyrillic `р`,
+  is skipped, and every other non-ASCII character whose NFKC form is ASCII
+  reads as that form (the fullwidth `－`, `．` and `ｇ`, so `sk－...` and a
+  JWT split by `．` are redacted whole). The katakana prolonged sound mark
+  U+30FC and its halfwidth form U+FF70 read as `-`, so `skー...` is redacted,
+  while `スーパー` is kept since no token shape matches it. Any other
+  character whose confusables skeleton is an ASCII character reads as that
+  character, in the same case when the skeleton has an upper and a lower
+  form. So `ghр_` with a Cyrillic `р`,
   `ｇｈｐ_`, `AKΙA` with a Greek `Ι`, `nрm_`, and `ghp_` or a JWT split by a
   zero-width space are redacted. Only the span of the original text that the
   disguised token covers is replaced, so the characters around it (a Cyrillic

@@ -1,9 +1,11 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::iter;
 use std::sync::LazyLock;
 
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
 use unicode_security::skeleton;
 
 use super::keyed::{cover, is_ignorable, redact_spans};
@@ -181,6 +183,8 @@ fn any_match(_: &str) -> bool {
     true
 }
 
+const PROLONGED_SOUND_MARK: char = '\u{30fc}';
+
 static ASCII_LOOK_ALIKES: LazyLock<AsciiLookAlikes> = LazyLock::new(AsciiLookAlikes::build);
 
 struct AsciiLookAlikes(HashMap<String, Vec<char>>);
@@ -223,6 +227,16 @@ fn same_class(ascii: char, character: char) -> bool {
 fn ascii_fold(character: char) -> Option<String> {
     #[cfg(test)]
     SKELETON_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    let compatible: String = iter::once(character)
+        .nfkc()
+        .filter(|piece| !is_ignorable(*piece))
+        .collect();
+    if compatible.chars().eq([PROLONGED_SOUND_MARK]) {
+        return Some(String::from('-'));
+    }
+    if !compatible.is_empty() && compatible.is_ascii() {
+        return Some(compatible);
+    }
     let prototype: String = skeleton(character.encode_utf8(&mut [0; 4]))
         .filter(|piece| !is_ignorable(*piece))
         .collect();
