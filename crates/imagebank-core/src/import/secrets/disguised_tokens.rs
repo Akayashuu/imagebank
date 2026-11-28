@@ -7,7 +7,7 @@ use regex::Regex;
 use unicode_security::skeleton;
 
 use super::keyed::{cover, is_ignorable, redact_spans};
-use super::reaching_shapes::WHOLE_TOKEN_SHAPES;
+use super::reaching_shapes::{WHOLE_TOKEN_SHAPES, replaced_range};
 use super::{CREDENTIAL_SHAPES, REDACTED};
 
 #[cfg(test)]
@@ -18,6 +18,20 @@ thread_local! {
 struct TokenPattern {
     regex: Regex,
     accepts: fn(&str) -> bool,
+}
+
+impl TokenPattern {
+    fn finds_as_written(&self, text: &str, search_from: usize, span: (usize, usize)) -> bool {
+        let next_end = text
+            .get(span.1..)
+            .and_then(|rest| rest.chars().next())
+            .map_or(span.1, |next| span.1.saturating_add(next.len_utf8()));
+        text.get(..next_end)
+            .and_then(|head| self.regex.captures_at(head, search_from))
+            .as_ref()
+            .and_then(replaced_range)
+            .is_some_and(|(start, end)| start == span.0 && end >= span.1)
+    }
 }
 
 pub(super) struct DisguisedTokens {
@@ -61,9 +75,17 @@ impl DisguisedTokens {
             .flat_map(|pattern| {
                 pattern
                     .regex
-                    .find_iter(&view.text)
-                    .filter(|token| (pattern.accepts)(token.as_str()))
-                    .filter_map(|token| view.disguised_span(text, token.start(), token.end()))
+                    .captures_iter(&view.text)
+                    .filter_map(|captures| Some((captures.get(0)?.start(), replaced_range(&captures)?)))
+                    .filter(|&(_, (start, end))| view.text.get(start..end).is_some_and(pattern.accepts))
+                    .filter_map(|(search_from, (start, end))| {
+                        let span = view.original_span(start, end);
+                        let as_written = text.get(span.0..span.1)? == view.text.get(start..end)?;
+                        let missed = !as_written
+                            || !pattern.finds_as_written(text, view.original_start(search_from), span);
+                        missed.then_some(span)
+                    })
+                    .collect::<Vec<_>>()
             })
             .collect();
         found.sort_unstable();
@@ -123,10 +145,8 @@ impl AsciiView {
         });
     }
 
-    fn disguised_span(&self, original: &str, start: usize, end: usize) -> Option<(usize, usize)> {
-        let span = (self.original_start(start), self.original_end(end));
-        let as_written = original.get(span.0..span.1)?;
-        (Some(as_written) != self.text.get(start..end)).then_some(span)
+    fn original_span(&self, start: usize, end: usize) -> (usize, usize) {
+        (self.original_start(start), self.original_end(end))
     }
 
     fn original_start(&self, position: usize) -> usize {

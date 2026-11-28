@@ -1,7 +1,7 @@
 mod snowflake;
 mod userinfo;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 
 use self::snowflake::EncodedSnowflake;
 use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, holds_a_password_to_redact};
@@ -172,7 +172,7 @@ impl ReachingShapes {
             .flat_map(|shape| {
                 shape.regex.captures_iter(text).filter_map(|captures| {
                     let whole = captures.get(0)?;
-                    let end = captures.name(KEPT_TAIL).map_or(whole.end(), |tail| tail.start());
+                    let (_, end) = replaced_range(&captures)?;
                     let matched = text
                         .get(whole.start()..end)
                         .filter(|matched| (shape.accepts)(matched))?;
@@ -190,6 +190,12 @@ impl ReachingShapes {
         rewrite.place();
         rewrite
     }
+}
+
+pub(super) fn replaced_range(captures: &Captures<'_>) -> Option<(usize, usize)> {
+    let whole = captures.get(0)?;
+    let end = captures.name(KEPT_TAIL).map_or(whole.end(), |tail| tail.start());
+    Some((whole.start(), end))
 }
 
 fn seal(with: &mut String) {
