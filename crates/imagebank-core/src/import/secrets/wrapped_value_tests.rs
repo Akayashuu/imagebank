@@ -35,6 +35,26 @@ const WRAPPED_SECRETS: &[(&str, &str)] = &[
         "Endpoint=sb://art.servicebus.windows.net/;SharedAccessKey=AbCdEf0123456789+/AbCdEf\n    Zq7LeakMark0123456789AbCd=\nnext",
         "Endpoint=sb://art.servicebus.windows.net/;SharedAccessKey=[redacted]\nnext",
     ),
+    (
+        "https://a/c?sig=AbCdEf0123456789\nZq7LeakMark9=\n0123456789abcdef+/ZZ\nnext",
+        "https://a/c?sig=[redacted]\n0123456789abcdef+/ZZ\nnext",
+    ),
+    (
+        "https://a/c?sig=AbCdEf0123456789\nZq7LeakMark9%3D\nnext line",
+        "https://a/c?sig=[redacted]\nnext line",
+    ),
+    (
+        "https://a/c?sig=AbCdEf0123456789\nZq7LeakMark9%3d\nnext line",
+        "https://a/c?sig=[redacted]\nnext line",
+    ),
+    (
+        "https://a/c?sig=AbCdEf0123456789\nZqLeakMarkAbCd+/AbCdEfGh\nnext",
+        "https://a/c?sig=[redacted]\nnext",
+    ),
+    (
+        "https://a/c?sig=AbCdEf0123456789\nZqLeakMarkAbCd;AbCd&AbCdEf\nnext",
+        "https://a/c?sig=[redacted]\nnext",
+    ),
 ];
 
 #[test]
@@ -62,6 +82,7 @@ const PROSE_AFTER_A_VALUE: &[&str] = &[
     "x?sig=abc\nphoto_2024_final_v2_edit",
     "https://a/c?se=2030&sig=abc\nmasterpiece_best_quality_v2",
     "https://a/c?sig=AbCdEf012345678\n0123456789abcdef+/ZZ",
+    "my_long_api_password=abc\n0123456789abcdef+/ZZ",
 ];
 
 #[test]

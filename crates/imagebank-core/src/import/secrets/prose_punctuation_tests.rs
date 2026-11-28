@@ -36,6 +36,8 @@ const PROSE_AFTER_A_SECRET_WORD: &[&str] = &[
     "a mountain pass,\nsnowy peaks",
     "a mountain pass.",
     "a mountain pass,",
+    "a mountain pass\u{fe50} snowy peaks",
+    "a mountain pass\u{fe56} snowy peaks",
 ];
 
 #[test]

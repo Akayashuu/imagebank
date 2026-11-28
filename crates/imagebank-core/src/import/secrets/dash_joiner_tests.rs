@@ -1,3 +1,4 @@
+use super::keyed::as_key_symbol;
 use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
@@ -10,6 +11,24 @@ const DASH_AND_DOT_JOINERS: [char; 15] = [
 const READ_AS_COLON_OR_UNDERSCORE: [char; 2] = ['\u{0589}', '\u{2017}'];
 
 const EM_DASHES: [char; 5] = ['\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}'];
+
+const JOINER_SYMBOLS: [(char, char); 15] = [
+    ('\u{00b7}', '.'),
+    ('\u{02cd}', '_'),
+    ('\u{0589}', '.'),
+    ('\u{05be}', '-'),
+    ('\u{1806}', '-'),
+    ('\u{2014}', '-'),
+    ('\u{2015}', '-'),
+    ('\u{2017}', '_'),
+    ('\u{2027}', '.'),
+    ('\u{2e17}', '-'),
+    ('\u{2e3a}', '-'),
+    ('\u{2e3b}', '-'),
+    ('\u{301c}', '-'),
+    ('\u{30fc}', '-'),
+    ('\u{fe31}', '-'),
+];
 
 fn scrub(text: &str) -> String {
     scrub_text(text, &mut Redaction::default())
@@ -30,6 +49,16 @@ fn a_dash_or_dot_joiner_inside_a_secret_name_does_not_hide_its_value() {
         .filter(|text| scrub(text).contains(MARKER))
         .collect();
     assert_eq!(leaking, Vec::<String>::new());
+}
+
+#[test]
+fn every_joiner_reads_as_the_symbol_it_looks_like() {
+    let wrong: Vec<(String, char)> = JOINER_SYMBOLS
+        .into_iter()
+        .filter(|(joiner, symbol)| as_key_symbol(*joiner) != *symbol)
+        .map(|(joiner, _)| (code_point(joiner), as_key_symbol(joiner)))
+        .collect();
+    assert_eq!(wrong, Vec::<(String, char)>::new());
 }
 
 #[test]
