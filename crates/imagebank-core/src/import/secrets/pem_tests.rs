@@ -23,10 +23,7 @@ fn scrubbed(text: &str) -> String {
 }
 
 fn block(kind: &str, line_end: &str, indent: &str) -> String {
-    let body: String = BODY
-        .iter()
-        .flat_map(|line| [indent, line, line_end])
-        .collect();
+    let body: String = BODY.iter().flat_map(|line| [indent, line, line_end]).collect();
     format!("{indent}-----BEGIN {kind}-----{line_end}{body}{indent}-----END {kind}-----")
 }
 
