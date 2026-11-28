@@ -220,7 +220,6 @@ impl AsciiLookAlikes {
 
 fn same_class(ascii: char, character: char) -> bool {
     (character.is_uppercase() && ascii.is_ascii_uppercase())
-        || (character.is_lowercase() && ascii.is_ascii_lowercase())
         || (character.is_numeric() && ascii.is_ascii_digit())
 }
 
