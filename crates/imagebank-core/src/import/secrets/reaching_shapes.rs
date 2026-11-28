@@ -1,4 +1,8 @@
+mod snowflake;
+
 use regex::Regex;
+
+use self::snowflake::EncodedSnowflake;
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 
@@ -81,11 +85,11 @@ impl Shape {
     }
 }
 
-fn first_part_holds_a_digit(token: &str) -> bool {
+fn first_part_is_a_snowflake(token: &str) -> bool {
     token
         .split('.')
         .next()
-        .is_some_and(|first| first.bytes().any(|byte| byte.is_ascii_digit()))
+        .is_some_and(|first| EncodedSnowflake::of_token(first).is_a_snowflake())
 }
 
 const SHAPES: [Shape; 9] = [
@@ -98,7 +102,7 @@ const SHAPES: [Shape; 9] = [
     Shape {
         pattern: DISCORD_BOT_TOKEN,
         replacement: REDACTED,
-        accepts: first_part_holds_a_digit,
+        accepts: first_part_is_a_snowflake,
     },
     Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
     Shape::always(SAS_SIGNATURE, SAS_SIGNATURE_REPLACEMENT),

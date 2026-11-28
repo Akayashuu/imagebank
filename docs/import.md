@@ -304,7 +304,8 @@ is redacted and the key is recorded as holding a credential:
   and `dor_v1_`, Grafana `glsa_` and `glc_`, the other GitLab tokens (`glrt-`,
   `gldt-`, `glptt-`, `glft-`, `glsoat-`, `glcbt-`, `glimt-`, `glagent-`), a
   Discord bot token (three dotted base64url parts, the first starting with
-  `M`, `N` or `O` and holding a digit, so a dotted file name is kept), Slack
+  `M`, `N` or `O` and decoding from base64 to a snowflake of 17 to 20 digits,
+  so a dotted file name is kept), Slack
   `xapp-`, AWS `ASIA` with exactly 16 more characters, Shopify `shpat_`, `shpca_`,
   `shppa_` and `shpss_`, Square `sq0atp-` and `sq0csp-`, Vault `hvs.` and
   `hvb.`, Doppler `dp.pt.`, Postman `PMAK-`, Linear `lin_api_`, PlanetScale

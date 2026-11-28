@@ -152,3 +152,19 @@ fn a_sas_signature_parameter_loses_only_its_value() {
     );
     assert_eq!(scrubbed("x;sig=Zq7LeakMark9 done"), "x;sig=[redacted] done");
 }
+
+#[test]
+fn a_discord_token_whose_snowflake_encodes_without_a_digit_is_redacted() {
+    for token in [
+        "MTAwMTAwMTAwMTAwMTAwMTAw.GabcDE.abcdefghijklmnopqrstuvwxyz0",
+        "MTAwMTAwMTAwMTAwMTAwMTAwMQ.GabcDE.abcdefghijklmnopqrstuvwxyz0",
+    ] {
+        assert_eq!(scrubbed(&format!("bot {token} up")), "bot [redacted] up");
+    }
+}
+
+#[test]
+fn a_dotted_file_name_with_a_digit_is_not_read_as_a_discord_token() {
+    let text = "Nightcityskylineposter2wide.v2_alt.highresolutionrenderfinalcut.png";
+    assert_eq!(scrubbed(text), text);
+}
