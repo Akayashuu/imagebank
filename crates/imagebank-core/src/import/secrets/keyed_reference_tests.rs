@@ -3,11 +3,10 @@ use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    LineBreaks, PASS_WORDS, SECRET_WORDS, as_key_symbol, cover, hex_character, is_ignorable,
-    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
+    LineBreaks, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable, is_key_character,
+    is_name_separator, is_separator, keyed_spans, value_after,
 };
 use super::keyed_fold::decimal_value;
-use super::prose_break::UNSPACED_PROSE_PUNCTUATION;
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -16,6 +15,84 @@ const TOKENS: &[&str] = &[
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
 ];
+
+const REFERENCE_UNSPACED_PUNCTUATION: [char; 22] = [
+    '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
+    '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
+    '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
+];
+
+const REFERENCE_DASHES: [char; 22] = [
+    '\u{02d7}',
+    '\u{05be}',
+    '\u{06d4}',
+    '\u{1806}',
+    '\u{1bf3}',
+    '\u{2010}',
+    '\u{2011}',
+    '\u{2012}',
+    '\u{2013}',
+    '\u{2014}',
+    '\u{2015}',
+    '\u{2043}',
+    '\u{2212}',
+    '\u{2796}',
+    '\u{2e17}',
+    '\u{2e3a}',
+    '\u{2e3b}',
+    '\u{301c}',
+    '\u{30fc}',
+    '\u{fe31}',
+    '\u{fe58}',
+    '\u{10191}',
+];
+
+const REFERENCE_DOTS: [char; 11] = [
+    '\u{00b7}',
+    '\u{0589}',
+    '\u{0701}',
+    '\u{0702}',
+    '\u{2027}',
+    '\u{3002}',
+    '\u{a60e}',
+    '\u{abec}',
+    '\u{ff61}',
+    '\u{10a50}',
+    '\u{1d16d}',
+];
+
+const REFERENCE_UNDERSCORES: [char; 2] = ['\u{02cd}', '\u{2017}'];
+
+fn reference_look_alike(character: char) -> char {
+    if REFERENCE_DASHES.contains(&character) {
+        '-'
+    } else if REFERENCE_DOTS.contains(&character) {
+        '.'
+    } else if REFERENCE_UNDERSCORES.contains(&character) {
+        '_'
+    } else {
+        character
+    }
+}
+
+fn reference_key_symbol(character: char) -> char {
+    if character.is_ascii() {
+        return character;
+    }
+    let look_alike = reference_look_alike(character);
+    if look_alike != character {
+        return look_alike;
+    }
+    let pieces: Vec<char> = character
+        .nfkd()
+        .filter(|piece| !is_ignorable(*piece))
+        .map(reference_look_alike)
+        .collect();
+    match pieces.as_slice() {
+        [symbol @ ('_' | '-' | '.' | '$' | '@')] => *symbol,
+        _ => character,
+    }
+}
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
@@ -42,7 +119,7 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
     let quoted = before.trim_end().ends_with(['"', '\'']);
     let is_stop = |next: char| {
         let pieces: Vec<char> = next.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
-        as_key_symbol(next) == '.'
+        reference_key_symbol(next) == '.'
             || matches!(
                 pieces.as_slice(),
                 [',' | '.' | '!' | '?' | ')' | ']' | '}' | '"' | '\'']
@@ -50,7 +127,7 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
     };
     let colon_like = |next: char| matches!(skeleton_of(&next.to_string()).as_str(), ":" | "=");
     let closes_a_word =
-        |next: char| !colon_like(next) && (is_stop(next) || UNSPACED_PROSE_PUNCTUATION.contains(&next));
+        |next: char| !colon_like(next) && (is_stop(next) || REFERENCE_UNSPACED_PUNCTUATION.contains(&next));
     let reads_as_prose = |rest: &str| {
         rest.split_whitespace().next().is_none_or(|word| {
             let core = word.trim_end_matches(closes_a_word);
@@ -67,14 +144,14 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
     if quoted || colon_like(character) {
         return false;
     }
-    if UNSPACED_PROSE_PUNCTUATION.contains(&character) {
+    if REFERENCE_UNSPACED_PUNCTUATION.contains(&character) {
         return reference_follows_a_bare_word(before) && reads_as_prose(after);
     }
-    if as_key_symbol(character) == '-' {
-        let before_run = before.trim_end_matches(|previous| as_key_symbol(previous) == '-');
+    if reference_key_symbol(character) == '-' {
+        let before_run = before.trim_end_matches(|previous| reference_key_symbol(previous) == '-');
         return before_run.ends_with(char::is_whitespace)
             && reference_follows_a_bare_word(before_run)
-            && blank_then_prose(after.trim_start_matches(|next| as_key_symbol(next) == '-'));
+            && blank_then_prose(after.trim_start_matches(|next| reference_key_symbol(next) == '-'));
     }
     is_stop(character)
         && reference_follows_a_bare_word(before.trim_end_matches(is_stop))
@@ -179,7 +256,7 @@ fn reference_decode(name: &str) -> String {
         }
     }
     decoded.push_str(rest);
-    decoded.chars().map(as_key_symbol).collect()
+    decoded.chars().map(reference_key_symbol).collect()
 }
 
 fn covers(outer: &[(usize, usize)], inner: &[(usize, usize)]) -> bool {
