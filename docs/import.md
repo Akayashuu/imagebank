@@ -320,8 +320,9 @@ is redacted and the key is recorded as holding a credential:
   Singapore`, `ASIAPACIFICREGION2024`) are kept, because the tail is too
   short, too long or has the wrong charset;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
-  replaced up to the next `&`, `#` or whitespace, and the rest of the URL is
-  kept. A bare `sig` label in prose (`sig: Monet style`) is not a secret;
+  replaced up to the next `&`, `#`, whitespace, quote, angle bracket or
+  square or closing bracket, so the rest of the URL, its closing quote and a
+  second scrub of `sig=[redacted]` are left as they are. A bare `sig` label in prose (`sig: Monet style`) is not a secret;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,

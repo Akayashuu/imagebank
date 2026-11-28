@@ -18,7 +18,7 @@ const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
 
 const DISCORD_BOT_TOKEN: &str = r"\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}";
 
-const SAS_SIGNATURE: &str = r"([?&;]sig=)[^&#\s]+";
+const SAS_SIGNATURE: &str = r#"([?&;]sig=)[^&#\s"'<>)}\[\]]+"#;
 
 const SAS_SIGNATURE_REPLACEMENT: &str = "${1}[redacted]";
 

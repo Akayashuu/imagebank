@@ -168,3 +168,24 @@ fn a_dotted_file_name_with_a_digit_is_not_read_as_a_discord_token() {
     let text = "Nightcityskylineposter2wide.v2_alt.highresolutionrenderfinalcut.png";
     assert_eq!(scrubbed(text), text);
 }
+
+#[test]
+fn a_sas_signature_stops_before_a_closing_quote_or_bracket() {
+    for (text, expected) in [
+        (
+            "open \"https://a/c?sv=1&sig=AbCdEfghIJ\" then a fox",
+            "open \"https://a/c?sv=1&sig=[redacted]\" then a fox",
+        ),
+        (
+            "{\"link\":\"https://a/c?sig=AbCdEfghIJ\"}",
+            "{\"link\":\"https://a/c?sig=[redacted]\"}",
+        ),
+        (
+            "see (https://a/c?sig=AbCdEfghIJ) or <https://a/c?sig=AbCd> or [https://a/c?sig=Ab]",
+            "see (https://a/c?sig=[redacted]) or <https://a/c?sig=[redacted]> or [https://a/c?sig=[redacted]]",
+        ),
+        ("x='a?sig=AbCdEfghIJ' done", "x='a?sig=[redacted]' done"),
+    ] {
+        assert_eq!(scrubbed(text), expected);
+    }
+}
