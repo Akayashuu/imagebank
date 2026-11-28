@@ -284,9 +284,8 @@ is redacted and the key is recorded as holding a credential:
   separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
-  `account_key`, and `pwd`, `pass` or `sig` as whole words, so `db_pass`,
-  Azure `AccountKey=`, `SharedAccessKey=` and a SAS `&sig=` match while
-  `compass` and `signal` do not)
+  `account_key`, and `pwd` or `pass` as whole words, so `db_pass`, Azure
+  `AccountKey=` and `SharedAccessKey=` match while `compass` does not)
   may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
   space before its value. The rest of the line after its separator is
   replaced, whatever its words, so `password: correct horse battery staple`
@@ -319,6 +318,9 @@ is redacted and the key is recorded as holding a credential:
   only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG.
   Singapore`, `ASIAPACIFICREGION2024`) are kept, because the tail is too
   short, too long or has the wrong charset;
+- the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
+  replaced up to the next `&`, `#` or whitespace, and the rest of the URL is
+  kept. A bare `sig` label in prose (`sig: Monet style`) is not a secret;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
 - a Stripe-style key (`sk_live_`, `sk_test_`, `pk_live_`, `pk_test_`,

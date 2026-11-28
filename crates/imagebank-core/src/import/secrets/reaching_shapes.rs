@@ -10,6 +10,10 @@ const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
 
 const DISCORD_BOT_TOKEN: &str = r"\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}";
 
+const SAS_SIGNATURE: &str = r"([?&;]sig=)[^&#\s]+";
+
+const SAS_SIGNATURE_REPLACEMENT: &str = "${1}[redacted]";
+
 const TELEGRAM_BOT_TOKEN: &str = r"[0-9]{8,10}:AA[A-Za-z0-9_-]{33,}";
 
 const PREFIXED_TOKENS: &str = concat!(
@@ -80,7 +84,7 @@ fn first_part_holds_a_digit(token: &str) -> bool {
         .is_some_and(|first| first.bytes().any(|byte| byte.is_ascii_digit()))
 }
 
-const SHAPES: [Shape; 6] = [
+const SHAPES: [Shape; 7] = [
     Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
     Shape::always(URL_USERINFO, "$1"),
@@ -91,6 +95,7 @@ const SHAPES: [Shape; 6] = [
         accepts: first_part_holds_a_digit,
     },
     Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
+    Shape::always(SAS_SIGNATURE, SAS_SIGNATURE_REPLACEMENT),
 ];
 
 struct CompiledShape {
@@ -276,6 +281,12 @@ fn union(first: &[(usize, usize)], second: &[(usize, usize)]) -> Vec<(usize, usi
         };
         cover(&mut merged, span);
     }
+}
+
+#[cfg(test)]
+#[test]
+fn the_sas_replacement_ends_with_the_redaction_marker() {
+    assert!(SAS_SIGNATURE_REPLACEMENT.ends_with(REDACTED));
 }
 
 #[cfg(test)]

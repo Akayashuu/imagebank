@@ -22,7 +22,7 @@ pub(super) const SECRET_WORDS: &[&str] = &[
     "accountkey",
 ];
 
-pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd", "sig"];
+pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     redact_spans(text, &keyed_spans(text))

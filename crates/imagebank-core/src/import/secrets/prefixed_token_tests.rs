@@ -137,3 +137,18 @@ fn a_dotted_file_name_is_not_read_as_a_discord_token() {
     let text = "Nightcityskylineposterwide.v2_alt.highresolutionrenderfinalcut.png";
     assert_eq!(scrubbed(text), text);
 }
+
+#[test]
+fn sig_as_a_prose_label_keeps_its_line() {
+    let text = "sig: Monet style signature, signal flare";
+    assert_eq!(scrubbed(text), text);
+}
+
+#[test]
+fn a_sas_signature_parameter_loses_only_its_value() {
+    assert_eq!(
+        scrubbed("https://a.blob.core.windows.net/c?sv=2022&sig=Zq7Le%2BakMark9%3D&se=2030 now"),
+        "https://a.blob.core.windows.net/c?sv=2022&sig=[redacted]&se=2030 now"
+    );
+    assert_eq!(scrubbed("x;sig=Zq7LeakMark9 done"), "x;sig=[redacted] done");
+}
