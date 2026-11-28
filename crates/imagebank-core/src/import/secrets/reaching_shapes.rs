@@ -7,7 +7,7 @@ use std::cell::Cell;
 use regex::{Captures, Regex};
 
 use self::snowflake::EncodedSnowflake;
-use self::userinfo::{SCHEMELESS_USERINFO, SCHEMELESS_USERINFO_REPLACEMENT, holds_a_user_to_redact};
+use self::userinfo::{SCHEMELESS_USERINFO, holds_a_user_to_redact};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 
@@ -99,6 +99,8 @@ fn first_part_is_a_snowflake(token: &str) -> bool {
 
 const KEPT_TAIL: &str = "tail";
 
+const REPLACED: &str = "replaced";
+
 #[cfg(test)]
 thread_local! {
     pub(super) static APPLIED_REWRITES: Cell<usize> = const { Cell::new(0) };
@@ -114,7 +116,14 @@ const DISCORD_BOT_TOKEN_SHAPE: Shape = Shape {
 
 const TELEGRAM_BOT_TOKEN_SHAPE: Shape = Shape::always(TELEGRAM_BOT_TOKEN, REDACTED);
 
-pub(super) const WHOLE_TOKEN_SHAPES: [Shape; 3] = [
+const SCHEMELESS_USERINFO_SHAPE: Shape = Shape {
+    pattern: SCHEMELESS_USERINFO,
+    replacement: REDACTED,
+    accepts: holds_a_user_to_redact,
+};
+
+pub(super) const DISGUISABLE_SHAPES: [Shape; 4] = [
+    SCHEMELESS_USERINFO_SHAPE,
     PREFIXED_TOKEN_SHAPE,
     DISCORD_BOT_TOKEN_SHAPE,
     TELEGRAM_BOT_TOKEN_SHAPE,
@@ -126,11 +135,7 @@ const SHAPES: [Shape; 10] = [
     Shape::always(PUTTY_KEY_FILE, REDACTED),
     Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
     Shape::always(URL_USERINFO, "$1"),
-    Shape {
-        pattern: SCHEMELESS_USERINFO,
-        replacement: SCHEMELESS_USERINFO_REPLACEMENT,
-        accepts: holds_a_user_to_redact,
-    },
+    SCHEMELESS_USERINFO_SHAPE,
     PREFIXED_TOKEN_SHAPE,
     DISCORD_BOT_TOKEN_SHAPE,
     TELEGRAM_BOT_TOKEN_SHAPE,
@@ -181,14 +186,11 @@ impl ReachingShapes {
             .iter()
             .flat_map(|shape| {
                 shape.regex.captures_iter(text).filter_map(|captures| {
-                    let whole = captures.get(0)?;
-                    let (_, end) = replaced_range(&captures)?;
-                    let matched = text
-                        .get(whole.start()..end)
-                        .filter(|matched| (shape.accepts)(matched))?;
+                    let (start, end) = replaced_range(&captures)?;
+                    let matched = text.get(start..end).filter(|matched| (shape.accepts)(matched))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    Some(Replacement::new(whole.start(), end, matched, with))
+                    Some(Replacement::new(start, end, matched, with))
                 })
             })
             .collect();
@@ -204,8 +206,11 @@ impl ReachingShapes {
 
 pub(super) fn replaced_range(captures: &Captures<'_>) -> Option<(usize, usize)> {
     let whole = captures.get(0)?;
+    let start = captures
+        .name(REPLACED)
+        .map_or(whole.start(), |replaced| replaced.start());
     let end = captures.name(KEPT_TAIL).map_or(whole.end(), |tail| tail.start());
-    Some((whole.start(), end))
+    Some((start, end))
 }
 
 fn seal(with: &mut String) {
@@ -338,12 +343,6 @@ fn union(first: &[(usize, usize)], second: &[(usize, usize)]) -> Vec<(usize, usi
 #[test]
 fn the_sas_replacement_ends_with_the_redaction_marker() {
     assert!(SAS_SIGNATURE_REPLACEMENT.ends_with(REDACTED));
-}
-
-#[cfg(test)]
-#[test]
-fn the_schemeless_userinfo_replacement_ends_with_the_redaction_marker() {
-    assert!(SCHEMELESS_USERINFO_REPLACEMENT.ends_with(REDACTED));
 }
 
 #[cfg(test)]

@@ -91,3 +91,40 @@ fn a_second_scrub_rewrites_no_redacted_shape_again() {
     assert_eq!(scrubbed(&once), once);
     assert_eq!(APPLIED_REWRITES.with(Cell::get), 0);
 }
+
+#[test]
+fn a_disguised_user_separator_or_host_does_not_hide_a_password() {
+    let cases = [
+        ("ssh jos\u{e9}:hunter2@10.0.0.5", "ssh [redacted]@10.0.0.5"),
+        ("ssh admin\u{200b}:hunter2@10.0.0.5", "ssh [redacted]@10.0.0.5"),
+        ("admin:hunter2@10\u{200b}.0.0.5", "[redacted]@10\u{200b}.0.0.5"),
+        (
+            "admin:hunter2@db.ex\u{430}mple.com",
+            "[redacted]@db.ex\u{430}mple.com",
+        ),
+        ("admin:hunter2\u{ff20}10.0.0.5", "[redacted]\u{ff20}10.0.0.5"),
+        ("admin\u{ff1a}hunter2@10.0.0.5", "[redacted]@10.0.0.5"),
+        (
+            "admin:hunter2@\u{ff11}\u{ff10}.0.0.5",
+            "[redacted]@\u{ff11}\u{ff10}.0.0.5",
+        ),
+        ("\u{200d}admin:hunter2@10.0.0.5", "\u{200d}[redacted]@10.0.0.5"),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(scrubbed(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn prose_in_other_scripts_around_a_ratio_or_a_mail_label_is_kept() {
+    for text in [
+        "caf\u{e9} 3:2@60fps",
+        "\u{432}\u{440}\u{435}\u{43c}\u{44f} 10:30@home",
+        "mailto:jos\u{e9}@example.com",
+        "email\u{ff1a}bob@example.com",
+        "na\u{ef}ve user@host.example",
+        "\u{6771}\u{4eac} 16:9@1080p",
+    ] {
+        assert_eq!(scrubbed(text), text);
+    }
+}

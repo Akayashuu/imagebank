@@ -360,7 +360,12 @@ is redacted and the key is recorded as holding a credential:
   rules above, so the token is redacted from the view and the glued character
   is kept: `-\u{200D}ghp_...` becomes `-\u{200D}[redacted]`. Words in other
   scripts are kept because a match still needs the provider's
-  prefix, charset and length (`ск-мостовая` is kept). Each distinct character
+  prefix, charset and length (`ск-мостовая` is kept). The schemeless
+  `user:password@host` shape above is read through the same view, so
+  `ssh josé:hunter2@10.0.0.5`, a zero-width character in the user or the
+  host, a fullwidth `＠` or `：`, fullwidth digits or a Cyrillic `а` in the
+  host do not hide a password, while `café 3:2@60fps` and
+  `mailto:josé@example.com` are kept. Each distinct character
   is folded at most once per pass over the text;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square

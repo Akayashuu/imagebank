@@ -7,7 +7,7 @@ use regex::Regex;
 use unicode_security::skeleton;
 
 use super::keyed::{cover, is_ignorable, redact_spans};
-use super::reaching_shapes::{WHOLE_TOKEN_SHAPES, replaced_range};
+use super::reaching_shapes::{DISGUISABLE_SHAPES, replaced_range};
 use super::{CREDENTIAL_SHAPES, REDACTED};
 
 #[cfg(test)]
@@ -21,13 +21,13 @@ struct TokenPattern {
 }
 
 impl TokenPattern {
-    fn finds_as_written(&self, text: &str, search_from: usize, span: (usize, usize)) -> bool {
+    fn finds_as_written(&self, text: &str, searched: (usize, usize), span: (usize, usize)) -> bool {
         let next_end = text
-            .get(span.1..)
+            .get(searched.1..)
             .and_then(|rest| rest.chars().next())
-            .map_or(span.1, |next| span.1.saturating_add(next.len_utf8()));
+            .map_or(searched.1, |next| searched.1.saturating_add(next.len_utf8()));
         text.get(..next_end)
-            .and_then(|head| self.regex.captures_at(head, search_from))
+            .and_then(|head| self.regex.captures_at(head, searched.0))
             .as_ref()
             .and_then(replaced_range)
             .is_some_and(|(start, end)| start == span.0 && end >= span.1)
@@ -47,11 +47,11 @@ impl DisguisedTokens {
                 let accepts: fn(&str) -> bool = any_match;
                 (*pattern, accepts)
             });
-        let whole_tokens = WHOLE_TOKEN_SHAPES
+        let disguisable = DISGUISABLE_SHAPES
             .iter()
             .map(|shape| (shape.pattern, shape.accepts));
         let patterns = credential_tokens
-            .chain(whole_tokens)
+            .chain(disguisable)
             .filter_map(|(pattern, accepts)| {
                 Regex::new(pattern)
                     .ok()
@@ -76,13 +76,13 @@ impl DisguisedTokens {
                 pattern
                     .regex
                     .captures_iter(&view.text)
-                    .filter_map(|captures| Some((captures.get(0)?.start(), replaced_range(&captures)?)))
-                    .filter(|&(_, (start, end))| view.text.get(start..end).is_some_and(pattern.accepts))
-                    .filter_map(|(search_from, (start, end))| {
+                    .filter_map(|captures| Some((captures.get(0)?.range(), replaced_range(&captures)?)))
+                    .filter(|(_, (start, end))| view.text.get(*start..*end).is_some_and(pattern.accepts))
+                    .filter_map(|(whole, (start, end))| {
                         let span = view.original_span(start, end);
                         let as_written = text.get(span.0..span.1)? == view.text.get(start..end)?;
-                        let missed = !as_written
-                            || !pattern.finds_as_written(text, view.original_start(search_from), span);
+                        let searched = view.original_span(whole.start, whole.end);
+                        let missed = !as_written || !pattern.finds_as_written(text, searched, span);
                         missed.then_some(span)
                     })
                     .collect::<Vec<_>>()
