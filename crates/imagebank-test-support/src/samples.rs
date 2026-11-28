@@ -191,6 +191,14 @@ impl ErrorSamples {
             BankError::Integrity {
                 path: HostText::path("blobs/ab/hash.png").into(),
             },
+            BankError::Integrity {
+                path: HostText::relative_path("blobs/ab/hash.png").into(),
+            },
+            BankError::Io {
+                action: FileAction::Write,
+                path: HostText::relative_path("blobs/ab/hash.png").into(),
+                source: Self::os_failure(),
+            },
             BankError::Refused {
                 path: HostText::path("allowed/casino.png").into(),
                 refusal: Refusal::NotADirectory,

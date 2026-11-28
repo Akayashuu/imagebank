@@ -54,12 +54,29 @@ fn named(file: &str) -> ErrorPath {
     ErrorPath::from(HostText::path(file))
 }
 
+fn named_relative(file: &str) -> ErrorPath {
+    ErrorPath::from(HostText::relative_path(file))
+}
+
+fn named_relative_then_rebased(file: &str) -> ErrorPath {
+    named_relative(file).rebased(Path::new(ELSEWHERE), Path::new("allowed"))
+}
+
 fn typed_then_rebased(file: &str) -> ErrorPath {
     typed(file).rebased(Path::new(ELSEWHERE), Path::new("."))
 }
 
 fn named_then_rebased(file: &str) -> ErrorPath {
     named(file).rebased(Path::new(ELSEWHERE), Path::new("allowed"))
+}
+
+#[test]
+fn a_relative_host_path_renders_without_the_host_directory() {
+    assert_no_host_text("from relative", path_errors(named_relative));
+    assert_no_host_text(
+        "from relative then rebased",
+        path_errors(named_relative_then_rebased),
+    );
 }
 
 #[test]
@@ -75,7 +92,7 @@ fn a_path_rebased_on_a_base_it_is_not_under_renders_without_the_host_directory()
 
 #[test]
 fn an_error_rebased_on_a_base_it_is_not_under_renders_without_the_host_directory() {
-    let makers: [fn(&str) -> ErrorPath; 2] = [typed, named];
+    let makers: [fn(&str) -> ErrorPath; 3] = [typed, named, named_relative];
     for make in makers {
         let rebased = path_errors(make)
             .into_iter()
