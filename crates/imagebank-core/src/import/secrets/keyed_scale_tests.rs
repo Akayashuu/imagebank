@@ -14,11 +14,26 @@ fn scrub_duration(text: &str) -> Duration {
     start.elapsed()
 }
 
+fn fastest_scrub_duration(text: &str) -> Duration {
+    (0..TIMED_RUNS)
+        .map(|_| scrub_duration(text))
+        .min()
+        .unwrap_or_default()
+}
+
 fn hostile(unit: &str, bytes: usize) -> String {
     unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
 }
 
 const FORKING_COST_RATIO: u32 = 10;
+
+const PROSE_COST_RATIO: u32 = 15;
+
+const DOUBLED_COST_RATIO: u32 = 3;
+
+const TIMED_RUNS: usize = 3;
+
+const PROSE: &str = "a red fox jumps over the lazy dog, ";
 
 const FORKING_UNITS: [&str; 10] = [
     "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
@@ -26,24 +41,14 @@ const FORKING_UNITS: [&str; 10] = [
 
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]
-fn a_sixty_four_kib_separated_key_scrubs_within_one_second() {
-    for unit in ["a_", "a.", "a-", "_", ".", "-"] {
-        let text = hostile(unit, 64 * KIB);
-        let elapsed = scrub_duration(&text);
-        assert!(
-            elapsed < Duration::from_secs(1),
-            "64 KiB of {unit:?} took {elapsed:?}"
-        );
-    }
-}
-
-#[test]
-#[ignore = "release budget: run with --release --include-ignored"]
-fn hostile_shapes_scale_linearly_and_stay_in_budget() {
+fn hostile_shapes_scale_linearly() {
     let shapes = [
         ("a_", hostile("a_", MIB)),
         ("a.", hostile("a.", MIB)),
         ("a-", hostile("a-", MIB)),
+        ("_", hostile("_", MIB)),
+        (".", hostile(".", MIB)),
+        ("-", hostile("-", MIB)),
         (
             "long key then separators",
             format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
@@ -61,10 +66,10 @@ fn hostile_shapes_scale_linearly_and_stay_in_budget() {
     .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))));
     for (name, small) in shapes {
         let doubled = format!("{small}{small}");
-        let first = scrub_duration(&small);
-        let second = scrub_duration(&doubled);
+        let first = fastest_scrub_duration(&small);
+        let second = fastest_scrub_duration(&doubled);
         assert!(
-            second <= first * 3 + Duration::from_millis(50),
+            second <= first * DOUBLED_COST_RATIO,
             "{name}: 1 MiB {first:?}, 2 MiB {second:?}"
         );
     }
@@ -72,8 +77,9 @@ fn hostile_shapes_scale_linearly_and_stay_in_budget() {
 
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]
-fn sixteen_mib_of_each_shape_finishes_within_budget() {
-    for (name, text) in [
+fn sixteen_mib_of_each_shape_costs_at_most_a_few_prose_texts() {
+    let prose = scrub_duration(&hostile(PROSE, 16 * MIB));
+    let slow: Vec<(&str, Duration)> = [
         ("a_", hostile("a_", 16 * MIB)),
         ("a.", hostile("a.", 16 * MIB)),
         ("a-", hostile("a-", 16 * MIB)),
@@ -92,10 +98,13 @@ fn sixteen_mib_of_each_shape_finishes_within_budget() {
     ]
     .into_iter()
     .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, 16 * MIB))))
-    {
-        let elapsed = scrub_duration(&text);
-        assert!(elapsed < Duration::from_secs(5), "{name} 16 MiB took {elapsed:?}");
-    }
+    .map(|(name, text)| (name, scrub_duration(&text)))
+    .filter(|(_, elapsed)| *elapsed > prose * PROSE_COST_RATIO)
+    .collect();
+    assert!(
+        slow.is_empty(),
+        "16 MiB of prose took {prose:?}, these shapes took more than {PROSE_COST_RATIO} times that: {slow:?}"
+    );
 }
 
 #[test]
