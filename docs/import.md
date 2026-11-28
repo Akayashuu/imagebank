@@ -370,7 +370,14 @@ U+2015, U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
 bracket, `!` or `?`. So `a mountain pass, snowy peaks`, `the token. A gold coin`,
 `(a secret) door`, `a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy
 peaks` and `pass` U+3001 `snowy` keep their line. The same punctuation is still a
-separator when a quote opens next on the line (`pass, "x"`), when the secret word
+separator when the next word, on the same line or a later one, is not a plain
+word: a plain word starts with a letter, has no capital letter after its first
+one, no digit and no symbol, is at most 64 letters long and may end with up to
+8 of the punctuation marks above. So a quote of any script opens a value
+(`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,` U+FF02 `x` U+FF02, `` pass, `x` ``,
+`pass` U+3001 U+300C `x` U+300D), and so do `pass, hunter2`, `pass, Zq7Leak`,
+`pass, : x` and `pass,` then a line holding `"x"`. The punctuation is also a
+separator when the secret word
 is quoted (`"password", "x"`, `'token', x`), and when no whitespace follows it
 (`pass,x`, `token.value = x`, `pass-through`, `pass -> x`). A colon or equals
 look-alike is always a separator, and so is any other punctuation, such as an

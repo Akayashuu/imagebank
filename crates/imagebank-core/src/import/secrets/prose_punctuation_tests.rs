@@ -92,6 +92,57 @@ fn a_secret_word_before_an_assignment_separator_still_loses_its_value() {
     assert_eq!(leaking, Vec::<(&str, String)>::new());
 }
 
+const QUOTE_MARKS: [(char, char); 16] = [
+    ('\u{201c}', '\u{201d}'),
+    ('\u{201e}', '\u{201c}'),
+    ('\u{201f}', '\u{201d}'),
+    ('\u{2018}', '\u{2019}'),
+    ('\u{201a}', '\u{2018}'),
+    ('\u{201b}', '\u{2019}'),
+    ('\u{00ab}', '\u{00bb}'),
+    ('\u{00bb}', '\u{00ab}'),
+    ('\u{2039}', '\u{203a}'),
+    ('\u{ff02}', '\u{ff02}'),
+    ('\u{ff07}', '\u{ff07}'),
+    ('`', '`'),
+    ('\u{300c}', '\u{300d}'),
+    ('\u{300e}', '\u{300f}'),
+    ('\u{301d}', '\u{301e}'),
+    ('\u{ff62}', '\u{ff63}'),
+];
+
+#[test]
+fn a_quote_of_any_script_after_prose_punctuation_still_opens_a_value() {
+    let leaking: Vec<String> = QUOTE_MARKS
+        .iter()
+        .flat_map(|(open, close)| {
+            [", ", " - ", ". ", "\u{3001}", "\u{ff0c}"]
+                .map(|punctuation| format!("password{punctuation}{open}{MARKER}{close}"))
+        })
+        .filter(|text| scrub(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<String>::new());
+}
+
+#[test]
+fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() {
+    let leaking: Vec<&str> = [
+        "password, Zq7LeakMark",
+        "password, zq7leakmark2 Zq7LeakMark",
+        "password, sk_live_Zq7LeakMark",
+        "password - Zq7LeakMark",
+        "password\u{ff0c}Zq7LeakMark",
+        "password, : Zq7LeakMark",
+        "password, = Zq7LeakMark",
+        "password,\n\"Zq7LeakMark\"",
+        "password,\nZq7LeakMark",
+    ]
+    .into_iter()
+    .filter(|text| scrub(text).contains(MARKER))
+    .collect();
+    assert_eq!(leaking, Vec::<&str>::new());
+}
+
 #[test]
 fn whitespace_alone_after_a_secret_word_is_still_not_a_separator() {
     assert_eq!(scrub("my db password is hunter2"), "my db password is hunter2");
@@ -113,7 +164,7 @@ fn scrubbing_prose_and_assignments_twice_is_the_same_as_once() {
 
 #[test]
 fn a_long_run_of_full_stops_after_a_secret_word_ends_a_sentence_only_before_a_space() {
-    let text = format!("pass{} {MARKER}", ".".repeat(4096));
+    let text = format!("pass{} snowy peaks", ".".repeat(4096));
     assert_eq!(scrub(&text), text);
     let joined = format!("pass{}{MARKER}", ".".repeat(4096));
     assert!(!scrub(&joined).contains(MARKER));

@@ -31,40 +31,42 @@ impl Punctuation {
     }
 }
 
+const LONGEST_PROSE_WORD: usize = 64;
+
+const LONGEST_CLOSING_RUN: usize = 8;
+
 #[derive(Default)]
 pub(super) struct ProseBreaks {
-    run_start: usize,
-    run_end: usize,
+    start: usize,
+    end: usize,
+    ends_with_prose: bool,
 }
 
 impl ProseBreaks {
     pub(super) fn ends_a_sentence(&mut self, text: &str, separator: usize, character: char) -> bool {
-        let after_run = match Punctuation::of(character) {
-            None => return false,
-            Some(Punctuation::Unspaced) => text
-                .get(separator.saturating_add(character.len_utf8())..)
-                .unwrap_or_default(),
+        match Punctuation::of(character) {
+            None => false,
+            Some(Punctuation::Unspaced) => next_word_reads_as_prose(
+                text.get(separator.saturating_add(character.len_utf8())..)
+                    .unwrap_or_default(),
+            ),
             Some(kind) => {
-                let (start, end) = self.run_around(text, separator, kind);
-                let rest = text.get(end..).unwrap_or_default();
-                let spaced = kind != Punctuation::Dash || follows_whitespace(text, start);
-                if !spaced || !rest.chars().next().is_none_or(char::is_whitespace) {
-                    return false;
+                if !(self.start..self.end).contains(&separator) {
+                    self.measure_run(text, separator, kind);
                 }
-                rest
+                self.ends_with_prose
             }
-        };
-        !opens_a_quote_on_its_line(after_run)
+        }
     }
 
-    fn run_around(&mut self, text: &str, separator: usize, kind: Punctuation) -> (usize, usize) {
-        if !(self.run_start..self.run_end).contains(&separator) {
-            let run = text.get(separator..).unwrap_or_default();
-            let rest = run.trim_start_matches(|character| Punctuation::of(character) == Some(kind));
-            self.run_start = separator;
-            self.run_end = separator.saturating_add(run.len().saturating_sub(rest.len()));
-        }
-        (self.run_start, self.run_end)
+    fn measure_run(&mut self, text: &str, separator: usize, kind: Punctuation) {
+        let run = text.get(separator..).unwrap_or_default();
+        let rest = run.trim_start_matches(|character| Punctuation::of(character) == Some(kind));
+        self.start = separator;
+        self.end = separator.saturating_add(run.len().saturating_sub(rest.len()));
+        let spaced = kind != Punctuation::Dash || follows_whitespace(text, separator);
+        self.ends_with_prose =
+            spaced && rest.chars().next().is_none_or(char::is_whitespace) && next_word_reads_as_prose(rest);
     }
 }
 
@@ -93,8 +95,37 @@ fn ascii_form(character: char) -> Option<char> {
     }
 }
 
-fn opens_a_quote_on_its_line(rest: &str) -> bool {
-    rest.chars()
-        .find(|character| !character.is_whitespace() || matches!(character, '\n' | '\r'))
-        .is_some_and(|character| matches!(character, '"' | '\''))
+fn next_word_reads_as_prose(rest: &str) -> bool {
+    let mut characters = rest.trim_start().chars();
+    let Some(first) = characters.next() else {
+        return true;
+    };
+    if !first.is_alphabetic() {
+        return false;
+    }
+    let mut letters = 1_usize;
+    let mut closing = 0_usize;
+    for character in characters {
+        if character.is_whitespace() {
+            return true;
+        }
+        if closing == 0 && character.is_alphabetic() && !character.is_uppercase() {
+            letters = letters.saturating_add(1);
+        } else if closes_a_word(character) {
+            closing = closing.saturating_add(1);
+        } else {
+            return false;
+        }
+        if letters > LONGEST_PROSE_WORD || closing > LONGEST_CLOSING_RUN {
+            return false;
+        }
+    }
+    true
+}
+
+fn closes_a_word(character: char) -> bool {
+    matches!(
+        Punctuation::of(character),
+        Some(Punctuation::Unspaced | Punctuation::Stop)
+    )
 }

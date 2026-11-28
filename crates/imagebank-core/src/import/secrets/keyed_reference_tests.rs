@@ -38,26 +38,6 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
         .get(separator.saturating_add(character.len_utf8())..)
         .unwrap_or_default();
     let quoted = before.trim_end().ends_with(['"', '\'']);
-    let next_on_line = |rest: &str| {
-        rest.chars()
-            .find(|next| !next.is_whitespace() || matches!(next, '\n' | '\r'))
-    };
-    let blank_then_no_quote = |rest: &str| {
-        rest.chars().next().is_none_or(char::is_whitespace) && !matches!(next_on_line(rest), Some('"' | '\''))
-    };
-    let colon_like = matches!(skeleton_of(&character.to_string()).as_str(), ":" | "=");
-    if quoted || colon_like {
-        return false;
-    }
-    if UNSPACED_PROSE_PUNCTUATION.contains(&character) {
-        return !matches!(next_on_line(after), Some('"' | '\''));
-    }
-    if as_key_symbol(character) == '-' {
-        return before
-            .trim_end_matches(|previous| as_key_symbol(previous) == '-')
-            .ends_with(char::is_whitespace)
-            && blank_then_no_quote(after.trim_start_matches(|next| as_key_symbol(next) == '-'));
-    }
     let is_stop = |next: char| {
         let pieces: Vec<char> = next.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
         as_key_symbol(next) == '.'
@@ -66,7 +46,35 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
                 [',' | '.' | '!' | '?' | ')' | ']' | '}' | '"' | '\'']
             )
     };
-    is_stop(character) && blank_then_no_quote(after.trim_start_matches(is_stop))
+    let colon_like = |next: char| matches!(skeleton_of(&next.to_string()).as_str(), ":" | "=");
+    let closes_a_word =
+        |next: char| !colon_like(next) && (is_stop(next) || UNSPACED_PROSE_PUNCTUATION.contains(&next));
+    let reads_as_prose = |rest: &str| {
+        rest.split_whitespace().next().is_none_or(|word| {
+            let core = word.trim_end_matches(closes_a_word);
+            let closing = word.chars().count().saturating_sub(core.chars().count());
+            let mut letters = core.chars();
+            letters.next().is_some_and(char::is_alphabetic)
+                && letters.all(|letter| letter.is_alphabetic() && !letter.is_uppercase())
+                && core.chars().count() <= 64
+                && closing <= 8
+        })
+    };
+    let blank_then_prose =
+        |rest: &str| rest.chars().next().is_none_or(char::is_whitespace) && reads_as_prose(rest);
+    if quoted || colon_like(character) {
+        return false;
+    }
+    if UNSPACED_PROSE_PUNCTUATION.contains(&character) {
+        return reads_as_prose(after);
+    }
+    if as_key_symbol(character) == '-' {
+        return before
+            .trim_end_matches(|previous| as_key_symbol(previous) == '-')
+            .ends_with(char::is_whitespace)
+            && blank_then_prose(after.trim_start_matches(|next| as_key_symbol(next) == '-'));
+    }
+    is_stop(character) && blank_then_prose(after.trim_start_matches(is_stop))
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {
