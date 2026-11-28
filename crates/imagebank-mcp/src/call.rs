@@ -259,12 +259,25 @@ fn file_name_of(path: &Path) -> String {
 }
 
 #[cfg(test)]
+#[path = "../../imagebank-core/tests/support/every_error.rs"]
+mod every_error;
+
+#[cfg(test)]
 mod tests {
     use std::io;
 
     use imagebank_core::FileAction;
 
+    use super::every_error::{assert_no_host_text, every_error};
     use super::*;
+
+    #[test]
+    fn no_failure_reply_carries_a_host_path_or_os_text() {
+        for error in every_error() {
+            let reply = failure(&ToolError::Bank(error)).to_string();
+            assert_no_host_text("an MCP failure", &reply);
+        }
+    }
 
     #[test]
     fn a_bank_io_failure_names_the_file_without_its_directory() {

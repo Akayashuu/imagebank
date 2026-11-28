@@ -622,6 +622,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "imagebank-core",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",
@@ -636,6 +637,7 @@ dependencies = [
  "futures-util",
  "hyper-util",
  "imagebank-core",
+ "rusqlite",
  "rustix",
  "serde",
  "serde_json",
