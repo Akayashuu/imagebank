@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use super::support::*;
 
@@ -46,7 +47,8 @@ async fn an_image_streams_with_its_hash_as_etag_and_answers_304() {
     assert_eq!(send(&app, stale).await.0, StatusCode::OK);
 }
 
-fn stored_blob(blobs: &std::path::Path, hash: &str) -> std::path::PathBuf {
+#[cfg(test)]
+fn stored_blob(blobs: &Path, hash: &str) -> PathBuf {
     fs::read_dir(blobs)
         .unwrap()
         .flat_map(|shard| fs::read_dir(shard.unwrap().path()).unwrap())
