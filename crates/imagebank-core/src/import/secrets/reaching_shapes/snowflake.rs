@@ -1,6 +1,8 @@
+use std::ops::RangeInclusive;
+
 const STANDARD_ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-const SNOWFLAKE_DIGITS: std::ops::RangeInclusive<usize> = 17..=20;
+const SNOWFLAKE_DIGITS: RangeInclusive<usize> = 17..=20;
 
 pub(super) struct EncodedSnowflake<'text>(&'text str);
 
