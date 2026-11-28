@@ -232,3 +232,25 @@ async fn an_upload_whose_prepay_is_refused_gives_its_whole_charge_back() {
     let (_status, left) = budget_left_after(&body, declared, limit, None).await;
     assert_eq!(left, limit, "an upload refused its prepay left budget charged");
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_body_cut_by_pacing_for_silence_gives_its_whole_charge_back() {
+    let body = upload_body(ENTRY);
+    let half = body.len() / 2;
+    let mut server = FedServer::start(body.len(), MAX_IN_FLIGHT_BODY_BYTES);
+    server.send_all(&body[..half]).await;
+    assert!(
+        server.charged(MAX_IN_FLIGHT_BODY_BYTES) > 0,
+        "the half-sent body was never charged"
+    );
+
+    let response = (&mut server.answer).await.unwrap();
+
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(
+        server.bodies.available(),
+        MAX_IN_FLIGHT_BODY_BYTES,
+        "a body cut for silence left budget charged"
+    );
+    drop(server.frames);
+}
