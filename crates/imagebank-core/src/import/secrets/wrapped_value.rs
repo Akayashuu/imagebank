@@ -1,10 +1,23 @@
 const MIN_WRAPPED_PIECE: usize = 16;
 
+#[derive(Clone, Copy)]
+struct Chain {
+    start: usize,
+    end: usize,
+    closed: bool,
+}
+
+impl Chain {
+    fn covers(&self, line_end: usize) -> bool {
+        (self.start..self.end).contains(&line_end) || (line_end == self.end && !self.closed)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct WrappedValue {
     line_end: Option<usize>,
     run_start: usize,
-    chain: Option<(usize, usize)>,
+    chain: Option<Chain>,
 }
 
 impl WrappedValue {
@@ -18,28 +31,38 @@ impl WrappedValue {
         if tail < MIN_WRAPPED_PIECE {
             return line_end;
         }
+        self.end_of_chain_from(text, line_end)
+    }
+
+    pub(super) fn end_of_parameter(&mut self, text: &str, value_end: usize) -> usize {
+        self.end_of_chain_from(text, value_end)
+    }
+
+    fn end_of_chain_from(&mut self, text: &str, line_end: usize) -> usize {
         match self.chain {
-            Some((chain_start, chain_end)) if (chain_start..=chain_end).contains(&line_end) => chain_end,
+            Some(chain) if chain.covers(line_end) => chain.end,
             _ => {
-                let chain_end = Self::end_of_continuations(text, line_end);
-                self.chain = Some((line_end, chain_end));
-                chain_end
+                let chain = Self::continuations_after(text, line_end);
+                self.chain = Some(chain);
+                chain.end
             }
         }
     }
 
-    pub(super) fn end_of_parameter(text: &str, value_end: usize) -> usize {
-        Self::end_of_continuations(text, value_end)
-    }
-
-    fn end_of_continuations(text: &str, mut end: usize) -> usize {
-        while let Some(next) = Continuation::after(text, end) {
-            end = next.end;
+    fn continuations_after(text: &str, start: usize) -> Chain {
+        let mut chain = Chain {
+            start,
+            end: start,
+            closed: false,
+        };
+        while let Some(next) = Continuation::after(text, chain.end) {
+            chain.end = next.end;
             if next.closes_the_value {
+                chain.closed = true;
                 break;
             }
         }
-        end
+        chain
     }
 }
 

@@ -108,6 +108,30 @@ fn hostile_shapes_scale_linearly() {
     }
 }
 
+const SIGNATURE_CHAIN_BYTES: usize = 512 * KIB;
+
+const SIGNATURE_CHAIN_UNITS: [&str; 4] = [
+    "&sig=0123456789abcdef+/\n",
+    ";sig=0123456789abcdef+/\n",
+    "token=0123456789abcdef+/\n&sig=0123456789abcdef+/\n",
+    "&sig=0123456789abcdef+/\n0123456789abcdef+/\n",
+];
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn a_chain_of_signature_lines_scales_linearly() {
+    for unit in SIGNATURE_CHAIN_UNITS {
+        let small = format!("x?{}", hostile(unit, SIGNATURE_CHAIN_BYTES));
+        let doubled = format!("x?{}", hostile(unit, 2 * SIGNATURE_CHAIN_BYTES));
+        let first = fastest_scrub_duration(&small);
+        let second = fastest_scrub_duration(&doubled);
+        assert!(
+            second <= first * DOUBLED_COST_RATIO,
+            "{unit:?}: {first:?}, then {second:?} on twice the lines"
+        );
+    }
+}
+
 #[test]
 #[ignore = "release budget: run with --release --include-ignored"]
 fn sixteen_mib_of_each_shape_costs_at_most_a_few_prose_texts() {

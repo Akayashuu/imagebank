@@ -74,7 +74,22 @@ struct Shape {
     pattern: &'static str,
     replacement: &'static str,
     accepts: fn(&str) -> bool,
-    reaches: fn(&str, usize) -> usize,
+    reach: Reach,
+}
+
+#[derive(Clone, Copy)]
+enum Reach {
+    MatchEnd,
+    WrappedLines,
+}
+
+impl Reach {
+    fn end(self, wrapped: &mut WrappedValue, text: &str, match_end: usize) -> usize {
+        match self {
+            Self::MatchEnd => match_end,
+            Self::WrappedLines => wrapped.end_of_parameter(text, match_end),
+        }
+    }
 }
 
 impl Shape {
@@ -83,13 +98,9 @@ impl Shape {
             pattern,
             replacement,
             accepts: |_| true,
-            reaches: |_, end| end,
+            reach: Reach::MatchEnd,
         }
     }
-}
-
-fn through_wrapped_lines(text: &str, end: usize) -> usize {
-    WrappedValue::end_of_parameter(text, end)
 }
 
 fn first_part_is_a_snowflake(token: &str) -> bool {
@@ -110,14 +121,14 @@ const SHAPES: [Shape; 9] = [
         pattern: DISCORD_BOT_TOKEN,
         replacement: REDACTED,
         accepts: first_part_is_a_snowflake,
-        reaches: |_, end| end,
+        reach: Reach::MatchEnd,
     },
     Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
     Shape {
         pattern: SAS_SIGNATURE,
         replacement: SAS_SIGNATURE_REPLACEMENT,
         accepts: |_| true,
-        reaches: through_wrapped_lines,
+        reach: Reach::WrappedLines,
     },
 ];
 
@@ -125,7 +136,7 @@ struct CompiledShape {
     regex: Regex,
     replacement: &'static str,
     accepts: fn(&str) -> bool,
-    reaches: fn(&str, usize) -> usize,
+    reach: Reach,
 }
 
 pub(super) struct ReachingShapes {
@@ -141,7 +152,7 @@ impl ReachingShapes {
                     regex,
                     replacement: shape.replacement,
                     accepts: shape.accepts,
-                    reaches: shape.reaches,
+                    reach: shape.reach,
                 })
             })
             .collect();
@@ -164,11 +175,12 @@ impl ReachingShapes {
             .patterns
             .iter()
             .flat_map(|shape| {
-                shape.regex.captures_iter(text).filter_map(|captures| {
+                let mut wrapped = WrappedValue::default();
+                shape.regex.captures_iter(text).filter_map(move |captures| {
                     let whole = captures.get(0).filter(|whole| (shape.accepts)(whole.as_str()))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    let end = (shape.reaches)(text, whole.end());
+                    let end = shape.reach.end(&mut wrapped, text, whole.end());
                     let matched = text.get(whole.start()..end).unwrap_or_default();
                     Some(Replacement::new(whole.start(), end, matched, with))
                 })
