@@ -392,6 +392,17 @@ opening bracket: `pass (the ball), stadium` still becomes `pass ([redacted]`.
 Whitespace alone is still not a separator, so `my db password is hunter2` is
 kept as written.
 
+The prose rule has a leak side, accepted by design: a real secret that is a
+plain word and follows a bare secret word and prose punctuation is kept, with
+the rest of its line. `password, hunter`, `password - hunter`, `my token. Swordfish`,
+`the secret! hunter` and `(pass) hunter` stay as written, and so do the same
+shapes with an em dash (`password` U+2014 `hunter`, spaced or not) or a CJK
+comma or full stop (`password` U+FF0C `hunter`). The importer cannot tell such a
+word from prose, and redacting it would cut every prompt where a secret word
+ends a clause. A value with a digit, a symbol, a quote of any script or a
+capital letter after its first letter is still redacted after the same
+punctuation, and so is any value after an identifier name or a quoted name.
+
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
 over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,

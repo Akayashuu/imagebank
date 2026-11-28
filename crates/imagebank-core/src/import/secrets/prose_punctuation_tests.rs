@@ -2,6 +2,8 @@ use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
 
+const IMPORT_DOC: &str = include_str!("../../../../../docs/import.md");
+
 fn scrub(text: &str) -> String {
     scrub_text(text, &mut Redaction::default())
 }
@@ -184,6 +186,32 @@ fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
         .filter(|text| scrub(text).contains(MARKER))
         .collect();
     assert_eq!(leaking, Vec::<String>::new());
+}
+
+const KEPT_BY_DESIGN: [&str; 5] = [
+    "password, hunter",
+    "password - hunter",
+    "my token. Swordfish",
+    "the secret! hunter",
+    "(pass) hunter",
+];
+
+#[test]
+fn every_value_kept_as_prose_by_design_is_kept_and_documented() {
+    let redacted: Vec<&str> = KEPT_BY_DESIGN
+        .into_iter()
+        .filter(|text| scrub(text) != *text)
+        .collect();
+    assert_eq!(redacted, Vec::<&str>::new());
+    let undocumented: Vec<&str> = KEPT_BY_DESIGN
+        .into_iter()
+        .filter(|text| !IMPORT_DOC.contains(&format!("`{text}`")))
+        .collect();
+    assert_eq!(
+        undocumented,
+        Vec::<&str>::new(),
+        "docs/import.md does not list these leaks"
+    );
 }
 
 #[test]
