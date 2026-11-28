@@ -205,6 +205,17 @@ Every request is checked before its route runs
 | `GET /v1/entries/{id}/history` | | `[JournalRow]`, oldest first |
 | `GET /v1/images/{hash}` | | the bytes, streamed, with the image's content type, `Content-Length`, `ETag` (the hash, quoted), `Cache-Control: public, max-age=31536000, immutable`; `If-None-Match` equal to the ETag (or `*`) answers 304 with no body; `Accept-Ranges: bytes` on every response. A single `Range: bytes=a-b`, `bytes=a-` or `bytes=-n` answers 206 with `Content-Range: bytes a-b/length` and only those bytes (`Content-Length` is the part length; `b` past the end is clamped). A start at or past the end, or a suffix of `-0`, answers 416 with `Content-Range: bytes */length` and no body. Several ranges, or a malformed `Range`, are ignored and the whole image answers 200 |
 
+Every image GET, a `Range` one included, hashes the whole blob and checks it
+against the requested hash before it sends the first byte, so `bytes=0-0` on
+a 31 MiB blob costs the same read as the whole image. This is on purpose:
+the hash is the image's name and its `ETag`, and a part cut from a blob that
+was corrupted on disk, or swapped for another file under the same name, would
+be served as a verified part of that image. A blob that fails the check
+answers an error and no bytes. No verified hash is cached, since a cache
+would let a blob changed after its first check be served unchecked. The
+cost is bounded by count: at most 128 image responses run at once, and a
+request past that answers 503 `busy`.
+
 ### Search query
 
 All parameters are optional and combine with AND.
