@@ -28,6 +28,7 @@ unicode-security.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+imagebank-test-support.workspace = true
 rusqlite = { workspace = true, features = ["trace"] }
 
 [lints]

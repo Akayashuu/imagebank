@@ -594,6 +594,7 @@ dependencies = [
  "imagebank-core",
  "imagebank-mcp",
  "imagebank-server",
+ "imagebank-test-support",
  "serde",
  "serde_json",
  "tempfile",
@@ -609,6 +610,7 @@ version = "0.1.0"
 dependencies = [
  "crc32fast",
  "icu_properties",
+ "imagebank-test-support",
  "imagesize",
  "jiff",
  "libc",
@@ -632,6 +634,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "imagebank-core",
+ "imagebank-test-support",
  "serde",
  "serde_json",
  "tempfile",
@@ -646,6 +649,7 @@ dependencies = [
  "futures-util",
  "hyper-util",
  "imagebank-core",
+ "imagebank-test-support",
  "rustix",
  "serde",
  "serde_json",
@@ -656,6 +660,10 @@ dependencies = [
  "tower-http",
  "tracing",
 ]
+
+[[package]]
+name = "imagebank-test-support"
+version = "0.1.0"
 
 [[package]]
 name = "imagesize"
