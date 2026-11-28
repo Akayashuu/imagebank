@@ -112,12 +112,15 @@ The `image` part keeps its received chunks until they reach half of the request'
 copies the chunks into it and releases them, and copies each later chunk in as
 it arrives, so the part is copied once, and its peak is about one declared
 length instead of two copies. The reservation is made only once it is at most
-twice the bytes already received, and those bytes are charged to the budget.
-That is its commit cost: the whole length counts as committed address space
-(against `ulimit -v`, or the host commit limit under
-`vm.overcommit_memory=2`) even though only written pages are resident. It is at
-most 40 MiB per upload and at most twice the bytes charged, so all uploads
-together commit at most 256 MiB beyond the 128 MiB budget. When the reservation is refused, the request has no
+twice the bytes already received, and its unfilled part is charged to the
+budget when it is made. The chunks that later fill it draw on that prepaid
+charge instead of being charged again, so an upload's total charge is the same
+as without the reservation, only earlier. The whole length counts as committed
+address space (against `ulimit -v`, or the host commit limit under
+`vm.overcommit_memory=2`) even though only written pages are resident, and that
+commit is held inside the 128 MiB budget: a reservation that does not fit is
+not made. During the write the upload keeps the whole reserved length charged.
+When the reservation is refused, the request has no
 `Content-Length`, or the part ends first, the chunks are joined once at the end.
 A part that arrives in a single chunk is passed on without a copy. The burst
 figures above predate this change.

@@ -17,7 +17,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use imagebank_core::{
     Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Entry, EntryId, FileAction,
@@ -34,7 +34,7 @@ use tower_http::trace::TraceLayer;
 
 use crate::error::ApiError;
 use crate::guard::{Guard, enforce};
-use crate::progress::{Activity, BodyBudget, paced};
+use crate::progress::{Activity, BodyBudget, PrepaidBytes, Prepayment, paced};
 use crate::range::{Delivery, delivery};
 use crate::search::search_query;
 use crate::upload::read_upload;
@@ -261,7 +261,17 @@ async fn deadline(State(limits): State<Limits>, request: Request, next: Next) ->
     let _working = request.extensions().get::<Activity>().map(Activity::work);
     let activity = request.extensions().get::<Activity>().cloned();
     let exempt = is_add(&request);
-    let request = request.map(|body| paced(body, limits.limit, limits.bodies.clone(), activity));
+    let prepaid = PrepaidBytes::default();
+    let mut request = request.map(|body| {
+        paced(
+            body,
+            limits.limit,
+            limits.bodies.clone(),
+            prepaid.clone(),
+            activity,
+        )
+    });
+    request.extensions_mut().insert(prepaid);
     if exempt {
         return next.run(request).await;
     }
@@ -285,14 +295,15 @@ async fn admit(writes: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, ApiError
 async fn add(
     State(state): State<AppState>,
     headers: HeaderMap,
+    prepaid: Option<Extension<PrepaidBytes>>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<Response, ApiError> {
     let actor = actor(&headers)?;
     let multipart = multipart?;
-    let upload = read_upload(multipart, declared_body_length(&headers)).await?;
-    let held = state
-        .bodies
-        .charge(upload.bytes.len())
+    let prepayment = prepaid.map(|Extension(prepaid)| Prepayment::new(state.bodies.clone(), prepaid));
+    let mut upload = read_upload(multipart, declared_body_length(&headers), prepayment).await?;
+    let held = upload
+        .charged(&state.bodies)
         .map_err(|_over_budget| ApiError::Saturated)?;
     let permit = admit(&state.writes).await?;
     let bank = state.bank;

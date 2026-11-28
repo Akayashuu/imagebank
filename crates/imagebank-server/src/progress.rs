@@ -215,8 +215,12 @@ pub(crate) struct BodyBudget {
 
 impl BodyBudget {
     pub(crate) fn new() -> Self {
+        Self::limited_to(MAX_IN_FLIGHT_BODY_BYTES)
+    }
+
+    pub(crate) fn limited_to(bytes: usize) -> Self {
         Self {
-            bytes: Arc::new(Semaphore::new(MAX_IN_FLIGHT_BODY_BYTES)),
+            bytes: Arc::new(Semaphore::new(bytes)),
         }
     }
 
@@ -232,14 +236,54 @@ impl BodyBudget {
 #[error("the request bodies in flight exceed the server budget")]
 pub(crate) struct BodyBudgetExceeded;
 
-pub(crate) fn paced(body: Body, budget: Duration, bodies: BodyBudget, activity: Option<Activity>) -> Body {
+#[derive(Clone, Default)]
+pub(crate) struct PrepaidBytes {
+    unfilled: Arc<AtomicUsize>,
+}
+
+impl PrepaidBytes {
+    fn draw(&self, amount: usize) -> usize {
+        let previous = self
+            .unfilled
+            .update(Ordering::AcqRel, Ordering::Acquire, |unfilled| {
+                unfilled.saturating_sub(amount)
+            });
+        previous.min(amount)
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Prepayment {
+    bodies: BodyBudget,
+    prepaid: PrepaidBytes,
+}
+
+impl Prepayment {
+    pub(crate) fn new(bodies: BodyBudget, prepaid: PrepaidBytes) -> Self {
+        Self { bodies, prepaid }
+    }
+
+    pub(crate) fn prepay(&self, amount: usize) -> Option<OwnedSemaphorePermit> {
+        let permit = self.bodies.charge(amount).ok()?;
+        self.prepaid.unfilled.fetch_add(amount, Ordering::AcqRel);
+        Some(permit)
+    }
+}
+
+pub(crate) fn paced(
+    body: Body,
+    budget: Duration,
+    bodies: BodyBudget,
+    prepaid: PrepaidBytes,
+    activity: Option<Activity>,
+) -> Body {
     let started = Instant::now();
     let ends = started.checked_add(budget).unwrap_or(started);
     Body::from_stream(paced_chunks(
         body.into_data_stream(),
         started,
         ends,
-        bodies,
+        Charging { bodies, prepaid },
         activity,
     ))
 }
@@ -250,16 +294,28 @@ struct Pacing<S> {
     ends: Instant,
     arrivals: VecDeque<(u64, u64)>,
     quiet_since: Option<Instant>,
-    bodies: BodyBudget,
+    charging: Charging,
     activity: Option<Activity>,
     charged: Option<OwnedSemaphorePermit>,
+}
+
+struct Charging {
+    bodies: BodyBudget,
+    prepaid: PrepaidBytes,
+}
+
+impl Charging {
+    fn charge(&self, arrived: usize) -> Result<OwnedSemaphorePermit, BodyBudgetExceeded> {
+        let covered = self.prepaid.draw(arrived);
+        self.bodies.charge(arrived.saturating_sub(covered))
+    }
 }
 
 fn paced_chunks<S>(
     chunks: S,
     started: Instant,
     ends: Instant,
-    bodies: BodyBudget,
+    charging: Charging,
     activity: Option<Activity>,
 ) -> impl Stream<Item = Result<Bytes, axum::Error>>
 where
@@ -271,7 +327,7 @@ where
         ends,
         arrivals: VecDeque::new(),
         quiet_since: None,
-        bodies,
+        charging,
         activity,
         charged: None,
     };
@@ -333,7 +389,7 @@ where
         match timeout_at(due.into(), pacing.chunks.next()).await {
             Ok(Some(Ok(chunk))) => {
                 pacing.quiet_since = None;
-                return match pacing.bodies.charge(chunk.len()) {
+                return match pacing.charging.charge(chunk.len()) {
                     Ok(permit) => {
                         pacing.record(chunk.len(), Instant::now());
                         match pacing.charged.as_mut() {
