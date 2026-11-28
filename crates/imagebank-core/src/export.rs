@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 
 use crate::annotation::Annotation;
 use crate::bank::Bank;
@@ -30,10 +30,15 @@ const EXPORT_PAGE_ENTRIES: usize = 500;
 /// What an export wrote.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExportReport {
-    /// The directory written.
+    /// The directory written; a document shows only the last component of an absolute one.
+    #[serde(serialize_with = "serialize_client_view")]
     pub directory: PathBuf,
     /// Images copied under `sources/`.
     pub images: u64,
+}
+
+fn serialize_client_view<S: Serializer>(path: &Path, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_str(&ErrorPath::client_view_of(path).display())
 }
 
 #[derive(Serialize)]

@@ -42,14 +42,17 @@ impl From<PathBuf> for ErrorPath {
 }
 
 impl ErrorPath {
-    fn client_view(&self) -> &Path {
-        if !self.shown.has_root() {
-            return &self.shown;
+    pub(crate) fn client_view_of(path: &Path) -> &Path {
+        if !path.has_root() {
+            return path;
         }
-        self.shown
-            .components()
+        path.components()
             .next_back()
             .map_or_else(|| Path::new("."), |last| Path::new(last.as_os_str()))
+    }
+
+    fn client_view(&self) -> &Path {
+        Self::client_view_of(&self.shown)
     }
 }
 
