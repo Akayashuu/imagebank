@@ -27,8 +27,8 @@ terminal. `--actor` defaults to `owner`.
 
 `search` ends with `n of total entries` on a first page and `n entries` on a
 page read with `--after`, which does not count the matches again. It prints a
-`next<TAB><cursor>` line after the entries when the page is full. Pass that cursor to `--after` to read the following page. A malformed
-cursor exits 65.
+`next<TAB><cursor>` line after the entries when the page is full. Pass that
+cursor to `--after` to read the following page. A malformed cursor exits 65.
 
 `export` refuses, before it writes anything, a target that names no folder of
 its own: `.`, `..`, a path ending in `/.` or `/..`, and the filesystem root.
