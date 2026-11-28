@@ -349,8 +349,13 @@ is redacted and the key is recorded as holding a credential:
   zero-width space are redacted. Only the span of the original text that the
   disguised token covers is replaced, so the characters around it (a Cyrillic
   word, `東京`, `café`, a zero-width joiner outside the token) are kept as
-  written. A match whose span is plain ASCII is left to the rules above, and
-  words in other scripts are kept because a match still needs the provider's
+  written. A match whose span is plain ASCII is left to the rules above only
+  when the same rule, run on the text as written, finds that exact token. A
+  zero-width joiner, a combining mark or a variation selector glued before a
+  token, or after an `AKIA` or `ASIA` key, hides the word boundary from the
+  rules above, so the token is redacted from the view and the glued character
+  is kept: `-\u{200D}ghp_...` becomes `-\u{200D}[redacted]`. Words in other
+  scripts are kept because a match still needs the provider's
   prefix, charset and length (`ск-мостовая` is kept). Each distinct character
   is folded at most once per pass over the text;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
