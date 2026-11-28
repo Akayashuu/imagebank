@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::{Body, Bytes};
-use axum::http::Request;
+use axum::http::{Request, StatusCode};
 use axum::response::Response;
 use futures_util::stream;
 use imagebank_core::Bank;
@@ -13,6 +13,7 @@ use tokio::task::{self, JoinHandle};
 use tower::ServiceExt;
 
 use super::super::router_with_limits;
+use super::png_chunk;
 use crate::progress::{BodyBudget, MAX_IN_FLIGHT_BODY_BYTES};
 
 const BOUNDARY: &str = "imagebank-budget";
@@ -75,6 +76,11 @@ impl FedServer {
         }
     }
 
+    async fn answered(self) -> (Response, BodyBudget) {
+        drop(self.frames);
+        (self.answer.await.unwrap(), self.bodies)
+    }
+
     fn charged(&self, limit: usize) -> usize {
         limit.checked_sub(self.bodies.available()).unwrap()
     }
@@ -133,4 +139,101 @@ async fn a_second_image_after_a_short_one_is_charged_beside_the_reserved_buffer(
         committed <= charged,
         "the stalled upload commits {committed} bytes but only {charged} are charged"
     );
+}
+
+const PADDED_PNG: usize = 600 * 1024;
+const ENTRY: &str = r#"{"project":"enderbot","collection":"pets"}"#;
+
+fn padded_png(length: usize) -> Vec<u8> {
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    png.extend(png_chunk(*b"IHDR", &[0, 0, 0, 24, 0, 0, 0, 12, 8, 6, 0, 0, 0]));
+    let mut text = b"Comment\0".to_vec();
+    text.extend(vec![b'x'; length]);
+    png.extend(png_chunk(*b"tEXt", &text));
+    png.extend(png_chunk(*b"IDAT", &[1]));
+    png.extend(png_chunk(*b"IEND", &[]));
+    png
+}
+
+fn upload_body(entry: &str) -> Vec<u8> {
+    let mut body = part_head("image");
+    body.extend(padded_png(PADDED_PNG));
+    body.extend(part_tail());
+    body.extend(part_head("entry"));
+    body.extend(entry.as_bytes());
+    body.extend(part_tail());
+    body.extend(format!("--{BOUNDARY}--\r\n").into_bytes());
+    body
+}
+
+async fn budget_left_after(
+    body: &[u8],
+    declared: usize,
+    limit: usize,
+    failure: Option<Frame>,
+) -> (StatusCode, usize) {
+    let server = FedServer::start(declared, limit);
+    server.send_all(body).await;
+    if let Some(failure) = failure {
+        server.frames.send(failure).await.unwrap();
+    }
+    let (response, bodies) = server.answered().await;
+    (response.status(), bodies.available())
+}
+
+#[tokio::test]
+async fn a_completed_upload_gives_its_whole_charge_back() {
+    let body = upload_body(ENTRY);
+    let (status, left) = budget_left_after(&body, body.len(), MAX_IN_FLIGHT_BODY_BYTES, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(
+        left, MAX_IN_FLIGHT_BODY_BYTES,
+        "a completed upload left budget charged"
+    );
+}
+
+#[tokio::test]
+async fn a_body_ending_before_its_closing_boundary_gives_its_whole_charge_back() {
+    let body = upload_body(ENTRY);
+    let cut = body.len().checked_sub(BOUNDARY.len()).unwrap();
+    let (status, left) = budget_left_after(&body[..cut], body.len(), MAX_IN_FLIGHT_BODY_BYTES, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        left, MAX_IN_FLIGHT_BODY_BYTES,
+        "an upload ending early left budget charged"
+    );
+}
+
+#[tokio::test]
+async fn a_malformed_entry_gives_its_whole_charge_back() {
+    let body = upload_body("{not json");
+    let (status, left) = budget_left_after(&body, body.len(), MAX_IN_FLIGHT_BODY_BYTES, None).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        left, MAX_IN_FLIGHT_BODY_BYTES,
+        "a refused entry left budget charged"
+    );
+}
+
+#[tokio::test]
+async fn a_client_disconnecting_mid_image_gives_its_whole_charge_back() {
+    let body = upload_body(ENTRY);
+    let half = body.len() * 3 / 4;
+    let reset = Err(io::Error::from(io::ErrorKind::ConnectionReset));
+    let (status, left) =
+        budget_left_after(&body[..half], body.len(), MAX_IN_FLIGHT_BODY_BYTES, Some(reset)).await;
+    assert!(status.is_client_error(), "a reset body was answered {status}");
+    assert_eq!(
+        left, MAX_IN_FLIGHT_BODY_BYTES,
+        "a disconnected upload left budget charged"
+    );
+}
+
+#[tokio::test]
+async fn an_upload_whose_prepay_is_refused_gives_its_whole_charge_back() {
+    let body = upload_body(ENTRY);
+    let declared = body.len() * 3 / 2;
+    let limit = body.len() * 5 / 4;
+    let (_status, left) = budget_left_after(&body, declared, limit, None).await;
+    assert_eq!(left, limit, "an upload refused its prepay left budget charged");
 }
