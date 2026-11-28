@@ -134,3 +134,22 @@ fn a_prolonged_sound_mark_inside_a_token_is_read_as_a_hyphen() {
         assert_eq!(scrubbed(text), text);
     }
 }
+
+#[test]
+fn each_look_alike_reading_keeps_a_token_whole() {
+    for (reading, text) in [
+        (
+            "numeric class",
+            "use 12345678\u{661}:AAZq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc now",
+        ),
+        ("marks dropped", "use gh\u{1e55}_Zq7LeakMark9RtYv9BnKx3Hd now"),
+        ("identity", "use g\u{142}pat-Zq7LeakMark9RtYv9BnKx now"),
+        (
+            "several ASCII characters",
+            "use ghp_Zq7Leak\u{e6}Mark9RtYv9BnKx3Hd now",
+        ),
+        ("only candidate", "use ghp_Zq7Leak\u{1e3f}ark9RtYv9BnKx3Hd now"),
+    ] {
+        assert_eq!(scrubbed(text), "use [redacted] now", "{reading}: {text}");
+    }
+}
