@@ -125,6 +125,9 @@ run_rules() {
     if ! grep_rule "lints are fixed, never silenced" -rnE '#!?\[(allow|expect)\(' crates --include='*.rs'; then
         status=1
     fi
+    if ! grep_rule "the upload reader depends on nothing in routes, routes depends on it" -rnw 'routes' crates/imagebank-server/src/upload.rs crates/imagebank-server/src/upload; then
+        status=1
+    fi
     if ! dash_rule; then
         status=1
     fi

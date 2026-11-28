@@ -24,7 +24,7 @@ tracing.workspace = true
 [dev-dependencies]
 imagebank-test-support.workspace = true
 tempfile.workspace = true
-tokio = { workspace = true, features = ["io-util"] }
+tokio = { workspace = true, features = ["io-util", "test-util"] }
 tower.workspace = true
 
 [lints]
