@@ -15,10 +15,10 @@ Resolved in this order: `--data <dir>`, then `IMAGEBANK_DATA`, then
 
 The directory is created with mode `0700` on first use.
 
-Links inside the data directory are never followed. A symbolic link at the
-root, at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`) is refused with a link refusal, and so is a path that is not the
-folder or file the bank needs, or a folder owned by another user. Nothing is
-read or written through a link.
+Links inside the data directory are never followed. A symbolic link at the root,
+at `blobs/`, at `imagebank.db` (or its `-wal` and `-shm`) is refused with a link
+refusal, and so is a path that is not the folder or file the bank needs, or a
+folder owned by another user. Nothing is read or written through a link.
 
 The bank opens the root folder once, checks its owner on that open folder, and
 opens `blobs/` from it. Each add and each collection takes the lock on that
@@ -55,9 +55,11 @@ one by one.
 
 - The name is the lowercase hex SHA-256 of the bytes, the extension is the
   sniffed format. Two adds of the same bytes write one file.
-- A write goes to a temporary file `.tmpXXXXXX` (six random characters after
-  `.tmp`) in the shard directory `blobs/ab/`, is synced, then renamed to
-  `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a truncated blob.
+- A write goes to a temporary file `.tmp<pid>-<counter>` (the writing process id
+  and a counter local to it) in the shard directory `blobs/ab/`, created with
+  `O_EXCL` so it never reuses a name another writer holds, then synced and
+  renamed to `<hash>.<ext>`. A crash leaves at worst a `.tmp` file, never a
+  truncated blob.
 - Blobs are never modified. `imagebank gc` deletes blobs and `.tmp` files no
   image row refers to.
 - An add writes its blob before its catalog row. When the row write fails (a
@@ -112,11 +114,11 @@ one by one.
 - A blob path that is a symlink is refused on read. On write it is replaced by
   the new file, never written through, so the link's target is left alone.
 - Before a new blob is written, and before each entry of an export, the bank
-  checks that the filesystem has at least 512 MiB plus the size of the
-  pending write free. For an export entry the pending write is the image file
-  plus its manifest line, checked with one `fstatvfs` call before either is
-  written. The check stays per entry rather than once per export, so a disk
-  that fills while the export runs is still caught before the next write. Below that the write is
+  checks that the filesystem has at least 512 MiB plus the size of the pending
+  write free. For an export entry the pending write is the image file plus its
+  manifest line, checked with one `fstatvfs` call before either is written. The
+  check stays per entry rather than once per export, so a disk that fills while
+  the export runs is still caught before the next write. Below that the write is
   refused with an I/O error of kind storage-full, and no partial file is left
   behind.
 - SQLite WAL growth is not covered by this reserve. The reserve gates blob and
@@ -186,25 +188,25 @@ one by one.
 
 `imagebank export` writes a collection into an empty target directory. Each
 exported file and the manifest are created owner-only (mode `0600`) with
-`O_EXCL` and `O_NOFOLLOW`: a file that already exists, or a link at its path,
-is refused and never overwritten or written through. Names that differ only
-by case get different files, so a case-insensitive filesystem cannot hold two
-images under one name. The files go first into a staging folder
-`.imagebank-export-*` beside the target, which is renamed to the target only once complete. The staging folder is
-created and written through a descriptor the bank holds open, and before the
-rename the bank checks that its name still refers to that folder. The rename
-is `renameat2` with `RENAME_NOREPLACE` on the two held descriptors, so it never replaces
-an existing target. A filesystem without that flag refuses the export: there is no plain-rename fallback. A failed export removes the staging folder
-and leaves no target behind. The parent folder of the target is taken as the
-user named it: links among its components are followed, as for any path the
-user gives. Each image is written under
-`sources/` at the path its name gives, `:` making sub-folders. Two names that
-would give one file get a counter (`_2`), and a file name longer than 255
-bytes is shortened at a character boundary; the manifest's `source` field
-records the path each entry got. The staging folder is
-created with mode `0700`, and the exported folder keeps that mode. A missing
-parent of the target is created with the default mode of the process (the
-umask applies), not `0700`: only the exported folder is private.
+`O_EXCL` and `O_NOFOLLOW`: a file that already exists, or a link at its path, is
+refused and never overwritten or written through. Names that differ only by case
+get different files, so a case-insensitive filesystem cannot hold two images
+under one name. The files go first into a staging folder `.imagebank-export-*`
+beside the target, which is renamed to the target only once complete. The
+staging folder is created and written through a descriptor the bank holds open,
+and before the rename the bank checks that its name still refers to that folder.
+The rename is `renameat2` with `RENAME_NOREPLACE` on the two held descriptors,
+so it never replaces an existing target. A filesystem without that flag refuses
+the export: there is no plain-rename fallback. A failed export removes the
+staging folder and leaves no target behind. The parent folder of the target is
+taken as the user named it: links among its components are followed, as for any
+path the user gives. Each image is written under `sources/` at the path its name
+gives, `:` making sub-folders. Two names that would give one file get a counter
+(`_2`), and a file name longer than 255 bytes is shortened at a character
+boundary; the manifest's `source` field records the path each entry got. The
+staging folder is created with mode `0700`, and the exported folder keeps that
+mode. A missing parent of the target is created with the default mode of the
+process (the umask applies), not `0700`: only the exported folder is private.
 
 `manifest.json` is one valid JSON object that is not pretty-printed: its header
 fields (`project`, `collection`, `purpose`, `metadata`, `exported_at`) open the
@@ -313,8 +315,9 @@ above), so a long reading phase on a busy bank is the case to watch.
   `SearchPage::next` of the previous page, and the page query then reads from
   that position instead of skipping rows. On the 200,000-entry fixture, a text
   page at offset 40,000 took 0.17 to 0.19 s and the same page from its cursor
-  took under 1 ms. The total is still a full count, which costs the same scan
-  on every page. The HTTP API, the MCP server and the CLI all pass that cursor
+  took under 1 ms. The total is counted on the first page only: a page read
+  from a cursor leaves it out (`null` over HTTP and MCP), so later pages pay
+  no full count. The HTTP API, the MCP server and the CLI all pass that cursor
   as `after`, so every door pages the same way.
 
 ### Residual: SQLite opens the database by path
@@ -360,10 +363,9 @@ uploads run at once; further uploads wait up to 10 seconds for a slot and then
 answer 503 `busy`. A request that runs past the 60-second timeout answers 408,
 but the timeout cannot stop a blocking closure that is already running, so an
 abandoned slow call keeps its thread until it ends. On SIGTERM the server stops
-accepting and drains open requests, each bounded by its request limits (an add by its own phases,
-see [http-api](http-api.md)); blocking work
-still running 15 seconds later is abandoned, so a parked lock wait cannot keep
-the process alive.
+accepting and drains open requests, each bounded by its request limits (an add
+by its own phases, see [http-api](http-api.md)); blocking work still running 15
+seconds later is abandoned, so a parked lock wait cannot keep the process alive.
 
 Pooled connections must never be used across a `fork`. A forked child inherits
 the parent's open file descriptors, but SQLite's unix VFS keeps its lock and
@@ -375,8 +377,9 @@ never reuses an idle connection from the pool the parent holds.
 
 Under 1,000 text searches at 256 concurrent clients on the 200,000-entry
 fixture, the default pool of 512 threads grew to 289 threads and a peak resident
-size of 656 to 678 MB, with p95 at 4.0 to 5.2 s. The cap of 32 kept 65 threads and peaked at 98 MB, with p95 at 2.1 s and
-the same throughput (8.1 s wall against 8.9 to 10.4 s).
+size of 656 to 678 MB, with p95 at 4.0 to 5.2 s. The cap of 32 kept 65 threads
+and peaked at 98 MB, with p95 at 2.1 s and the same throughput (8.1 s wall
+against 8.9 to 10.4 s).
 
 A single add costs about 13 ms on the SSD that holds the bank, against 2.2 ms on
 tmpfs over the same 300 adds, so about 11 ms of each add is the durable write of

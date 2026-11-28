@@ -4,46 +4,16 @@ use std::fs;
 use std::path::Path;
 
 use imagebank_core::{Actor, Bank, ImportOptions, MAX_PAGE, SearchQuery, Slug};
+use imagebank_test_support::TestPng;
 use tempfile::TempDir;
 
 const FILES_SPANNING_TWO_IMPORT_CHUNKS: u32 = 257;
 
 #[cfg(test)]
 fn png(width: u8, height: u8, salt: u8) -> Vec<u8> {
-    let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
-    png_chunk(
-        &mut bytes,
-        *b"IHDR",
-        &[0, 0, 0, width, 0, 0, 0, height, 8, 6, 0, 0, 0],
-    );
-    png_chunk(&mut bytes, *b"tEXt", &[b's', b'a', b'l', b't', 0, salt]);
-    png_chunk(&mut bytes, *b"IDAT", &[1]);
-    png_chunk(&mut bytes, *b"IEND", &[]);
-    bytes
-}
-
-#[cfg(test)]
-fn png_chunk(bytes: &mut Vec<u8>, kind: [u8; 4], data: &[u8]) {
-    bytes.extend_from_slice(&u32::try_from(data.len()).unwrap().to_be_bytes());
-    bytes.extend_from_slice(&kind);
-    bytes.extend_from_slice(data);
-    bytes.extend_from_slice(&crc32(&kind, data).to_be_bytes());
-}
-
-#[cfg(test)]
-fn crc32(kind: &[u8], data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in kind.iter().chain(data) {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xedb8_8320
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
+    TestPng::new(u32::from(width), u32::from(height))
+        .salted(salt)
+        .finish()
 }
 
 #[cfg(test)]
@@ -96,7 +66,7 @@ fn an_import_spanning_several_chunks_stores_each_image_with_its_bytes() {
             ..SearchQuery::default()
         })
         .unwrap();
-    assert_eq!(page.total, u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS));
+    assert_eq!(page.total, Some(u64::from(FILES_SPANNING_TWO_IMPORT_CHUNKS)));
     for entry in &page.entries {
         let expected = fs::read(incoming.join(entry.source_path.as_deref().unwrap())).unwrap();
         let (_, stored) = bank.image(&entry.image.hash).unwrap();

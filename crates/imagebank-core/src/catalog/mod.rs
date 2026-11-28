@@ -3,8 +3,11 @@ mod migrate;
 mod plan;
 mod read;
 mod row;
+mod summary;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) mod work;
 mod write;
 
 use std::path::Path;
@@ -14,6 +17,8 @@ use std::time::Duration;
 use jiff::Timestamp;
 use rusqlite::ffi::SQLITE_CANTOPEN_SYMLINK;
 use rusqlite::functions::FunctionFlags;
+#[cfg(test)]
+use rusqlite::trace::{TraceEvent, TraceEventCodes};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 
 use self::held::HeldDatabase;
@@ -31,6 +36,8 @@ const IDLE_CONNECTIONS: usize = 4;
 pub(crate) struct Catalog {
     held: Arc<HeldDatabase>,
     idle: Arc<Mutex<Vec<Connection>>>,
+    #[cfg(test)]
+    work: Arc<work::QueryWork>,
 }
 
 impl Catalog {
@@ -38,6 +45,8 @@ impl Catalog {
         let catalog = Self {
             held: Arc::new(HeldDatabase::open(root, name)?),
             idle: Arc::default(),
+            #[cfg(test)]
+            work: Arc::default(),
         };
         let mut connection = catalog.connect()?;
         migrate(&mut connection)?;
@@ -91,7 +100,24 @@ impl Catalog {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         register_functions(&connection)?;
         connection.pragma_update(None, "synchronous", "NORMAL")?;
+        #[cfg(test)]
+        let connection = self.traced(connection)?;
         Ok(connection)
+    }
+
+    #[cfg(test)]
+    fn traced(&self, mut connection: Connection) -> Result<Connection, BankError> {
+        let work = Arc::clone(&self.work);
+        connection.trace_v2(
+            TraceEventCodes::SQLITE_TRACE_PROFILE,
+            Some(move |event: TraceEvent<'_>| work.record(&event)),
+        )?;
+        Ok(connection)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn work(&self) -> &work::QueryWork {
+        &self.work
     }
 
     pub(crate) fn read<T>(

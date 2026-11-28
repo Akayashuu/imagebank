@@ -57,7 +57,7 @@ fn a_folder_swapped_for_a_link_after_admission_is_refused_and_nothing_behind_it_
         ),
         "{outcome:?}"
     );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(0));
 }
 
 #[test]

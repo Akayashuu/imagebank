@@ -37,7 +37,7 @@ fn a_note_written_after_the_add_is_found_by_text_ignoring_case() {
         text: Some("blue cat".to_owned()),
         ..SearchQuery::default()
     };
-    assert_eq!(bank.search(&query).unwrap().total, 1);
+    assert_eq!(bank.search(&query).unwrap().total, Some(1));
 }
 
 #[test]
@@ -58,7 +58,7 @@ fn a_page_holds_as_many_entries_as_its_total_under_a_concurrent_writer() {
     let mut failure = None;
     for _ in 0..300 {
         match bank.search(&query) {
-            Ok(page) => assert_eq!(u64::try_from(page.entries.len()).unwrap(), page.total),
+            Ok(page) => assert_eq!(Some(u64::try_from(page.entries.len()).unwrap()), page.total),
             Err(error) => {
                 failure = Some(error);
                 break;

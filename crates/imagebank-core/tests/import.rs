@@ -37,7 +37,7 @@ fn an_import_links_manifest_jobs_and_runs_twice_without_duplicates() {
         ..SearchQuery::default()
     };
     let linked = bank.search(&query).unwrap();
-    assert_eq!(linked.total, 1);
+    assert_eq!(linked.total, Some(1));
     assert_eq!(
         linked.entries.first().unwrap().name.as_str(),
         "sources:anim:north:frame_0"
@@ -58,7 +58,7 @@ fn a_dry_run_writes_nothing() {
     };
     let report = bank.import(&incoming, &options, &owner()).unwrap();
     assert_eq!((report.added, report.linked, report.failures().len()), (3, 2, 1));
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(0));
 }
 
 #[test]
@@ -81,7 +81,7 @@ fn a_file_name_too_long_is_a_failure_and_the_import_goes_on() {
             .path
             .ends_with(format!("{}.png", "a".repeat(201)))
     );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(1));
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn a_prompt_over_the_cap_is_one_failure_and_the_batch_goes_on() {
             .iter()
             .all(|failure| failure.reason.contains("above the limit of 16384 bytes"))
     );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 2);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(2));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn a_malformed_manifest_fails_its_batch_until_it_is_fixed() {
     assert!(dry.failures().first().unwrap().path.ends_with("manifest.json"));
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!((report.added, report.failures().len()), (0, 1));
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(0));
     fs::write(
         batch.join("manifest.json"),
         r#"{"jobs":[{"name":"hero","description":"a knight","seed":3}]}"#,
@@ -145,7 +145,7 @@ fn a_manifest_that_is_not_an_object_fails_its_batch() {
     fs::write(batch.join("manifest.json"), "[]").unwrap();
     let report = bank.import(&incoming, &import_options(false), &owner()).unwrap();
     assert_eq!((report.added, report.failures().len()), (0, 1));
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(0));
 }
 
 #[test]
@@ -279,7 +279,7 @@ fn a_file_name_that_is_not_utf8_is_a_failure_and_the_others_go_on() {
             PathBuf::from("pets").join(OsStr::from_bytes(b"\xff.png"))
         ]
     );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 1);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(1));
 }
 
 #[test]
@@ -296,7 +296,7 @@ fn a_batch_folder_name_that_is_not_utf8_is_a_failure_not_a_renamed_collection() 
         (report.collections, report.added, report.failures().len()),
         (0, 0, 1)
     );
-    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, 0);
+    assert_eq!(bank.search(&SearchQuery::default()).unwrap().total, Some(0));
 }
 
 #[test]

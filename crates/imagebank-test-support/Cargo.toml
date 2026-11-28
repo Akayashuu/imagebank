@@ -1,0 +1,12 @@
+[package]
+name = "imagebank-test-support"
+version = "0.1.0"
+description = "Valid PNG files built for the tests of the image bank crates"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
