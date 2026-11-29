@@ -256,3 +256,11 @@ fn a_token_ending_inside_a_reading_takes_the_whole_character() {
         "use [redacted]\u{2488} now"
     );
 }
+
+#[test]
+fn a_character_whose_skeleton_mixes_a_prolonged_sound_mark_with_other_pieces_is_not_a_hyphen() {
+    for character in ['\u{adf8}', '\u{4eca}', '\u{3220}'] {
+        let text = format!("use ghp_Zq7LeakMark9{character}RtYv now");
+        assert_eq!(scrubbed(&text), format!("use [redacted]{character}RtYv now"));
+    }
+}
