@@ -38,7 +38,7 @@ pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     for (separator, character) in text.char_indices() {
         if is_separator(character)
             && scan.names_a_secret()
-            && (scan.secret_name_is_quoted() || !prose.ends_a_sentence(text, separator, character))
+            && !prose.ends_a_sentence(text, separator, character)
             && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
         {
             cover(&mut spans, span);

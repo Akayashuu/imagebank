@@ -4,12 +4,11 @@ const MIN_WRAPPED_PIECE: usize = 16;
 struct Chain {
     start: usize,
     end: usize,
-    closed: bool,
 }
 
 impl Chain {
     fn covers(&self, line_end: usize) -> bool {
-        (self.start..self.end).contains(&line_end) || (line_end == self.end && !self.closed)
+        (self.start..=self.end).contains(&line_end)
     }
 }
 
@@ -53,15 +52,10 @@ impl WrappedValue {
     }
 
     fn continuations_after(text: &str, start: usize) -> Chain {
-        let mut chain = Chain {
-            start,
-            end: start,
-            closed: false,
-        };
+        let mut chain = Chain { start, end: start };
         while let Some(next) = Continuation::after(text, chain.end) {
             chain.end = next.end;
             if next.closes_the_value {
-                chain.closed = true;
                 break;
             }
         }
