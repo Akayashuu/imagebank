@@ -21,6 +21,11 @@ const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:[
 
 const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
 
+const URL_USERINFO_WITH_PASSWORD_IN_VIEW: &str =
+    r"(?i)[a-z][a-z0-9+.-]*://(?P<replaced>[^\s/@:]*:[^\s?#]*)(?P<tail>@)";
+
+const URL_USERINFO_IN_VIEW: &str = r"(?i)[a-z][a-z0-9+.-]*://(?P<replaced>[^\s/@]+)(?P<tail>@)";
+
 const DISCORD_BOT_TOKEN: &str = r"\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}";
 
 const SAS_SIGNATURE: &str = r#"([?&;]sig=)[^&#\s"'<>)}\[\]]+"#;
@@ -90,6 +95,10 @@ impl Shape {
     }
 }
 
+fn is_not_redacted(userinfo: &str) -> bool {
+    userinfo != REDACTED
+}
+
 fn first_part_is_a_snowflake(token: &str) -> bool {
     token
         .split('.')
@@ -122,7 +131,21 @@ const SCHEMELESS_USERINFO_SHAPE: Shape = Shape {
     accepts: holds_a_user_to_redact,
 };
 
-pub(super) const DISGUISABLE_SHAPES: [Shape; 4] = [
+const URL_USERINFO_WITH_PASSWORD_IN_VIEW_SHAPE: Shape = Shape {
+    pattern: URL_USERINFO_WITH_PASSWORD_IN_VIEW,
+    replacement: REDACTED,
+    accepts: is_not_redacted,
+};
+
+const URL_USERINFO_IN_VIEW_SHAPE: Shape = Shape {
+    pattern: URL_USERINFO_IN_VIEW,
+    replacement: REDACTED,
+    accepts: is_not_redacted,
+};
+
+pub(super) const DISGUISABLE_SHAPES: [Shape; 6] = [
+    URL_USERINFO_WITH_PASSWORD_IN_VIEW_SHAPE,
+    URL_USERINFO_IN_VIEW_SHAPE,
     SCHEMELESS_USERINFO_SHAPE,
     PREFIXED_TOKEN_SHAPE,
     DISCORD_BOT_TOKEN_SHAPE,

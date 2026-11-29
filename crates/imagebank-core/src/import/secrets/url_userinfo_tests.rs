@@ -78,3 +78,51 @@ fn a_password_ends_at_the_first_query_or_fragment_mark() {
         "https://example.com/a?to=c@d.example"
     );
 }
+
+#[test]
+fn a_disguised_scheme_separator_does_not_hide_a_password() {
+    let cases = [
+        (
+            "https\u{200b}://admin:hunter2@db.example.com/x",
+            "https\u{200b}://[redacted]@db.example.com/x",
+        ),
+        (
+            "https\u{200d}://admin:hunter2@db.example.com/x",
+            "https\u{200d}://[redacted]@db.example.com/x",
+        ),
+        (
+            "https\u{ad}://admin:hunter2@10.0.0.5/x",
+            "https\u{ad}://[redacted]@10.0.0.5/x",
+        ),
+        (
+            "postgres\u{200b}://admin:hunter2@db.internal:5432/app",
+            "postgres\u{200b}://[redacted]@db.internal:5432/app",
+        ),
+        (
+            "https\u{ff1a}//admin:hunter2@db.example.com/x",
+            "https\u{ff1a}//[redacted]@db.example.com/x",
+        ),
+        (
+            "postgres\u{ff1a}//admin:hunter2@db.internal:5432/app",
+            "postgres\u{ff1a}//[redacted]@db.internal:5432/app",
+        ),
+        (
+            "https\u{200b}://bob:p@ss9word@example.com",
+            "https\u{200b}://[redacted]@example.com",
+        ),
+        (
+            "https\u{200b}://deploy@host.dev/x",
+            "https\u{200b}://[redacted]@host.dev/x",
+        ),
+    ];
+    for (text, expected) in cases {
+        let once = scrubbed(text);
+        assert_eq!(once, expected, "{text}");
+        assert_eq!(scrubbed(&once), once, "{text}");
+    }
+}
+
+#[test]
+fn a_disguised_cookie_value_keeps_its_label() {
+    assert_eq!(scrubbed("cookie: s\u{200b}id=abc"), "cookie: [redacted]");
+}

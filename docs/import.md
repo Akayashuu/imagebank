@@ -370,7 +370,16 @@ is redacted and the key is recorded as holding a credential:
   `ssh josé:hunter2@10.0.0.5`, a zero-width character in the user or the
   host, a fullwidth `＠` or `：`, fullwidth digits or a Cyrillic `а` in the
   host do not hide a password, while `café 3:2@60fps` and
-  `mailto:josé@example.com` are kept. Each distinct character
+  `mailto:josé@example.com` are kept. The URL userinfo shapes are read
+  through the view as well, so a zero-width character, a soft hyphen or a
+  fullwidth `：` between the scheme and `//` does not hide a password:
+  `https\u{200B}://admin:hunter2@db.example.com/x` becomes
+  `https\u{200B}://[redacted]@db.example.com/x`. There the user and the
+  password become `[redacted]` and the `@` stays, since the disguised scheme
+  is kept as written. The other shapes that keep a label (`Bearer`,
+  `Cookie:`, `Authorization:`) are not read through the view, so a disguised
+  cookie value keeps its label: `cookie: s\u{200B}id=abc` becomes
+  `cookie: [redacted]`. Each distinct character
   is folded at most once per pass over the text;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
