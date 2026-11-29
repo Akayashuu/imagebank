@@ -385,33 +385,34 @@ starts with a letter, has no capital letter after its first one, no digit and
 no symbol, is at most 14 letters long and may end with up to 8 of the
 punctuation marks above. Fourteen letters keeps long prompt words such as
 `photorealistic` and `hyperrealistic`, while a longer run of letters such as
-`correcthorsebatterystaple` reads as a passphrase, not as a word. Words are split at whitespace and after an em dash or
-a CJK mark, so `a token` U+2014 `gold, round` U+2014 `on a table` reads as
-plain words. So `password, which is Tr0ub4dor&3`, `pass - use x9`,
+`correcthorsebatterystaple` reads as a passphrase, not as a word. Words are
+split at whitespace and after an em dash or a CJK mark, so `a token` U+2014
+`gold, round` U+2014 `on a table` reads as plain words. So
+`password, which is Tr0ub4dor&3`, `pass - use x9`,
 `a mountain pass, cinematic lighting, 4k`, `password, which is nice, Zq7` and
-`password, correcthorsebatterystaple` lose the rest of their line, and a quote of any script opens a value
-(`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,` U+FF02 `x` U+FF02, `` pass, `x` ``,
-`pass` U+3001 U+300C `x` U+300D), and so do `pass, hunter2`, `pass, Zq7Leak`,
-`pass, : x` and `pass,` then a line holding `"x"`. The punctuation is also a
-separator when the secret word
-is quoted (`"password", "x"`, `'token', x`), and when no whitespace follows it
-(`pass,x`, `token.value = x`, `pass-through`, `pass -> x`). A colon or equals
-look-alike is always a separator, and so is any other punctuation, such as an
-opening bracket: `pass (the ball), stadium` still becomes `pass ([redacted]`.
-Whitespace alone is still not a separator, so `my db password is hunter2` is
-kept as written.
+`password, correcthorsebatterystaple` lose the rest of their line, and a quote
+of any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
+U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D), and so do
+`pass, hunter2`, `pass, Zq7Leak`, `pass, : x` and `pass,` then a line holding
+`"x"`. The punctuation is also a separator when the secret word is quoted
+(`"password", "x"`, `'token', x`), and when no whitespace follows it (`pass,x`,
+`token.value = x`, `pass-through`, `pass -> x`). A colon or equals look-alike is
+always a separator, and so is any other punctuation, such as an opening bracket:
+`pass (the ball), stadium` still becomes `pass ([redacted]`. Whitespace alone is
+still not a separator, so `my db password is hunter2` is kept as written.
 
 The prose rule has a leak side, accepted by design: a real secret that is a
 plain word and follows a bare secret word and prose punctuation is kept, with
-the rest of its line. `password, hunter`, `password - hunter`, `my token. Swordfish`,
-`the secret! hunter` and `(pass) hunter` stay as written, and so do the same
-shapes with an em dash (`password` U+2014 `hunter`, spaced or not) or a CJK
-comma or full stop (`password` U+FF0C `hunter`). The importer cannot tell such a
-word from prose, and redacting it would cut every prompt where a secret word
-ends a clause. Only a line made of plain words is kept: a word with a digit, a symbol, a
-quote of any script, a capital letter after its first letter or more than 14
-letters, anywhere on the rest of the line, keeps the whole line redacted after the same
-punctuation, and so does any value after an identifier name or a quoted name.
+the rest of its line. `password, hunter`, `password - hunter`,
+`my token. Swordfish`, `the secret! hunter` and `(pass) hunter` stay as written,
+and so do the same shapes with an em dash (`password` U+2014 `hunter`, spaced or
+not) or a CJK comma or full stop (`password` U+FF0C `hunter`). The importer
+cannot tell such a word from prose, and redacting it would cut every prompt
+where a secret word ends a clause. Only a line made of plain words is kept: a
+word with a digit, a symbol, a quote of any script, a capital letter after its
+first letter or more than 14 letters, anywhere on the rest of the line, keeps
+the whole line redacted after the same punctuation, and so does any value after
+an identifier name or a quoted name.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
