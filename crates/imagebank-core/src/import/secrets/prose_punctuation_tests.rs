@@ -1,4 +1,5 @@
 use super::keyed::REDACTED;
+use super::prose_break::PROSE_SECRET_WORDS;
 use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
@@ -335,6 +336,16 @@ fn every_unspaced_prose_mark_after_a_secret_word_keeps_its_line() {
     let changed: Vec<String> = UNSPACED_PROSE_MARKS
         .iter()
         .map(|mark| format!("pass{mark}snowy"))
+        .filter(|text| scrub(text) != *text)
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
+
+#[test]
+fn every_prose_secret_word_ending_a_clause_keeps_its_line() {
+    let changed: Vec<String> = PROSE_SECRET_WORDS
+        .iter()
+        .map(|word| format!("a {word}, snowy peaks"))
         .filter(|text| scrub(text) != *text)
         .collect();
     assert_eq!(changed, Vec::<String>::new());

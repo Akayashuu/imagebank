@@ -33,7 +33,7 @@ impl Punctuation {
     }
 }
 
-const PROSE_SECRET_WORDS: [&str; 8] = [
+pub(super) const PROSE_SECRET_WORDS: [&str; 8] = [
     "pass",
     "password",
     "passphrase",
@@ -44,7 +44,19 @@ const PROSE_SECRET_WORDS: [&str; 8] = [
     "authorization",
 ];
 
-const LONGEST_PROSE_SECRET_WORD: usize = 13;
+const LONGEST_PROSE_SECRET_WORD: usize = longest_word(&PROSE_SECRET_WORDS);
+
+const fn longest_word(words: &[&str]) -> usize {
+    let mut longest = 0;
+    let mut rest = words;
+    while let Some((word, tail)) = rest.split_first() {
+        if word.len() > longest {
+            longest = word.len();
+        }
+        rest = tail;
+    }
+    longest
+}
 
 const LONGEST_PROSE_WORD: usize = 64;
 
