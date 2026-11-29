@@ -199,6 +199,7 @@ fn a_clause_of_plain_words_after_prose_punctuation_keeps_its_line_and_only_its_l
     for text in [
         "a mountain pass, snowy peaks at dawn, soft light",
         "a mountain pass, snowy peaks\nlens: Zq7LeakMark 35mm",
+        "a mountain pass, snowy peaks\rlens: Zq7LeakMark 35mm",
         "a mountain pass - It is late, \u{96ea}\u{5cf0} and fog.",
     ] {
         assert_eq!(scrub(text), text);
