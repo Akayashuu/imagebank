@@ -63,6 +63,40 @@ fn hostile_shapes_scale_linearly() {
             format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
         ),
         (
+            "a full stop run after a pass word",
+            format!("pass{} x", ".".repeat(MIB)),
+        ),
+        (
+            "a spaced dash run after a pass word",
+            format!("pass {} x", "-".repeat(MIB)),
+        ),
+        ("spaced dashes after pass words", hostile("pass - ", MIB)),
+        (
+            "plain clauses after pass words",
+            hostile("pass, snowy peaks ", MIB),
+        ),
+        (
+            "unspaced clauses after pass words",
+            hostile("pass\u{3001}snowy", MIB),
+        ),
+        (
+            "a plain clause line ending in a secret",
+            format!("{} x9", hostile("pass, a ", MIB)),
+        ),
+        ("assignments chained in one value", hostile("password=", MIB)),
+        (
+            "wrapped lines after a keyed value",
+            format!("token: {}", hostile("0123456789abcdef+/\n", MIB)),
+        ),
+        (
+            "wrapped lines after keyed values",
+            hostile("token=0123456789abcdef+/\n", MIB),
+        ),
+        (
+            "wrapped lines after a signature",
+            format!("x?sig={}", hostile("0123456789abcdef+/\n", MIB)),
+        ),
+        (
             "keys inside one value",
             format!("pass:{}", hostile("token:x ", MIB)),
         ),
@@ -82,6 +116,30 @@ fn hostile_shapes_scale_linearly() {
         assert!(
             second <= first * DOUBLED_COST_RATIO,
             "{name}: 1 MiB {first:?}, 2 MiB {second:?}"
+        );
+    }
+}
+
+const SIGNATURE_CHAIN_BYTES: usize = 512 * KIB;
+
+const SIGNATURE_CHAIN_UNITS: [&str; 4] = [
+    "&sig=0123456789abcdef+/\n",
+    ";sig=0123456789abcdef+/\n",
+    "token=0123456789abcdef+/\n&sig=0123456789abcdef+/\n",
+    "&sig=0123456789abcdef+/\n0123456789abcdef+/\n",
+];
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn a_chain_of_signature_lines_scales_linearly() {
+    for unit in SIGNATURE_CHAIN_UNITS {
+        let small = format!("x?{}", hostile(unit, SIGNATURE_CHAIN_BYTES));
+        let doubled = format!("x?{}", hostile(unit, 2 * SIGNATURE_CHAIN_BYTES));
+        let first = fastest_scrub_duration(&small);
+        let second = fastest_scrub_duration(&doubled);
+        assert!(
+            second <= first * DOUBLED_COST_RATIO,
+            "{unit:?}: {first:?}, then {second:?} on twice the lines"
         );
     }
 }

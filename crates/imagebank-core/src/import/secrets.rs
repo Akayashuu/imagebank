@@ -10,7 +10,9 @@ use self::reaching_shapes::ReachingShapes;
 
 mod keyed;
 mod keyed_fold;
+mod prose_break;
 mod reaching_shapes;
+mod wrapped_value;
 
 const REDACTED: &str = "[redacted]";
 
@@ -276,6 +278,8 @@ fn is_base64_blob(text: &str) -> bool {
 #[cfg(test)]
 mod compatibility_symbol_tests;
 #[cfg(test)]
+mod dash_joiner_tests;
+#[cfg(test)]
 mod digit_look_alike_tests;
 #[cfg(test)]
 mod idempotence_tests;
@@ -294,8 +298,12 @@ mod pem_tests;
 #[cfg(test)]
 mod prefixed_token_tests;
 #[cfg(test)]
+mod prose_punctuation_tests;
+#[cfg(test)]
 mod separator_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod url_userinfo_tests;
+#[cfg(test)]
+mod wrapped_value_tests;
