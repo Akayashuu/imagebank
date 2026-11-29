@@ -353,7 +353,7 @@ is redacted and the key is recorded as holding a credential:
   reads as that symbol, and so does every character whose confusables
   skeleton is only the katakana prolonged sound mark U+30FC: U+30FC itself,
   its halfwidth form U+FF70, the em dash U+2014, U+2015, the box lines
-  U+2500 and U+2501 and the CJK `一`. So `skー...` and `sk—...` are redacted,
+  U+2500 and U+2501 and the CJK `一`. So `skー...` and `sk` then U+2014 then a tail are redacted,
   while `スーパー` is kept since no token shape matches it. Any other
   character whose confusables skeleton is an ASCII character reads as that
   character, in the same case when the skeleton has an upper and a lower
