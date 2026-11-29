@@ -1,3 +1,4 @@
+use super::keyed::REDACTED;
 use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
@@ -11,7 +12,6 @@ fn scrub(text: &str) -> String {
 const PROSE_AFTER_A_SECRET_WORD: &[&str] = &[
     "a mountain pass, snowy peaks",
     "a mountain pass. Snowy peaks at dawn",
-    "a mountain pass, cinematic lighting, 4k",
     "the token. A gold coin on a table",
     "keep the secret! a quiet forest",
     "did they pass? a stadium at night",
@@ -145,6 +145,60 @@ fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() 
     .filter(|text| scrub(text).contains(MARKER))
     .collect();
     assert_eq!(leaking, Vec::<&str>::new());
+}
+
+const SECRETS_LATER_IN_THE_CLAUSE: [&str; 13] = [
+    "my wifi password, which is Zq7LeakMark&3",
+    "password, which is Zq7LeakMark9f8",
+    "password - use Zq7LeakMark",
+    "password! try Zq7LeakMark",
+    "(token) is Zq7LeakMark",
+    "password\u{3002}\u{3000}which is Zq7LeakMark",
+    "password,\u{2028}hunter Zq7LeakMark",
+    "password,\nhunter Zq7LeakMark",
+    "password\u{3001}snowy Zq7LeakMark",
+    "password\u{2014}snowy Zq7LeakMark",
+    "password, which is nice, Zq7LeakMark",
+    "password, which is nice. zq7leakmark",
+    "a mountain pass, cinematic lighting, 4k Zq7LeakMark",
+];
+
+#[test]
+fn a_value_that_is_not_a_plain_word_anywhere_later_in_the_clause_is_still_redacted() {
+    let leaking: Vec<(&str, String)> = SECRETS_LATER_IN_THE_CLAUSE
+        .iter()
+        .map(|text| (*text, scrub(text)))
+        .filter(|(_, clean)| clean.to_lowercase().contains(&MARKER.to_lowercase()))
+        .collect();
+    assert_eq!(leaking, Vec::<(&str, String)>::new());
+}
+
+const DOCUMENTED_LATER_IN_THE_CLAUSE: [&str; 4] = [
+    "password, which is Tr0ub4dor&3",
+    "pass - use x9",
+    "a mountain pass, cinematic lighting, 4k",
+    "password, which is nice, Zq7",
+];
+
+#[test]
+fn every_documented_secret_later_in_the_clause_loses_the_rest_of_its_line() {
+    let kept: Vec<(&str, String)> = DOCUMENTED_LATER_IN_THE_CLAUSE
+        .into_iter()
+        .map(|text| (text, scrub(text)))
+        .filter(|(text, clean)| !clean.ends_with(REDACTED) || !IMPORT_DOC.contains(&format!("`{text}`")))
+        .collect();
+    assert_eq!(kept, Vec::<(&str, String)>::new());
+}
+
+#[test]
+fn a_clause_of_plain_words_after_prose_punctuation_keeps_its_line_and_only_its_line_is_read() {
+    for text in [
+        "a mountain pass, snowy peaks at dawn, soft light",
+        "a mountain pass, snowy peaks\nlens: Zq7LeakMark 35mm",
+        "a mountain pass - It is late, \u{96ea}\u{5cf0} and fog.",
+    ] {
+        assert_eq!(scrub(text), text);
+    }
 }
 
 const IDENTIFIER_NAMES: [&str; 16] = [

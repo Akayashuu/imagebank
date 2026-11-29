@@ -55,6 +55,7 @@ pub(super) struct ProseBreaks {
     start: usize,
     end: usize,
     ends_with_prose: bool,
+    clause: ProseClause,
 }
 
 impl ProseBreaks {
@@ -63,10 +64,9 @@ impl ProseBreaks {
             None => false,
             Some(Punctuation::Unspaced) => {
                 follows_a_bare_secret_word(text, separator)
-                    && next_word_reads_as_prose(
-                        text.get(separator.saturating_add(character.len_utf8())..)
-                            .unwrap_or_default(),
-                    )
+                    && self
+                        .clause
+                        .reads_as_prose(text, separator.saturating_add(character.len_utf8()))
             }
             Some(kind) => {
                 if !(self.start..self.end).contains(&separator) {
@@ -86,8 +86,77 @@ impl ProseBreaks {
         self.ends_with_prose = spaced
             && rest.chars().next().is_none_or(char::is_whitespace)
             && follows_a_bare_secret_word(text, separator)
-            && next_word_reads_as_prose(rest);
+            && self.clause.reads_as_prose(text, self.end);
     }
+}
+
+#[derive(Default)]
+struct ProseClause {
+    measured_line: Option<(usize, usize)>,
+    last_word_not_plain: Option<usize>,
+}
+
+impl ProseClause {
+    fn reads_as_prose(&mut self, text: &str, after: usize) -> bool {
+        let rest = text.get(after..).unwrap_or_default();
+        let trimmed = rest.trim_start();
+        let start = after.saturating_add(rest.len().saturating_sub(trimmed.len()));
+        let Some(first_word_length) = plain_word_length(trimmed) else {
+            return false;
+        };
+        self.measure_line(text, start);
+        let first_word_end = start.saturating_add(first_word_length);
+        self.last_word_not_plain
+            .is_none_or(|word_start| word_start < first_word_end)
+    }
+
+    fn measure_line(&mut self, text: &str, start: usize) {
+        if self
+            .measured_line
+            .is_some_and(|(from, line_end)| (from..=line_end).contains(&start))
+        {
+            return;
+        }
+        let rest = text.get(start..).unwrap_or_default();
+        let line = rest
+            .get(..rest.find(['\n', '\r']).unwrap_or(rest.len()))
+            .unwrap_or_default();
+        self.measured_line = Some((start, start.saturating_add(line.len())));
+        self.last_word_not_plain = last_word_not_plain(line).map(|index| start.saturating_add(index));
+    }
+}
+
+fn last_word_not_plain(line: &str) -> Option<usize> {
+    let mut last = None;
+    let mut position = 0;
+    while let Some(word) = line
+        .get(position..)
+        .map(str::trim_start)
+        .filter(|rest| !rest.is_empty())
+    {
+        let start = line.len().saturating_sub(word.len());
+        let length = word_length(word);
+        if plain_word_length(word) != Some(length) {
+            last = Some(start);
+        }
+        position = start.saturating_add(length);
+    }
+    last
+}
+
+fn word_length(word: &str) -> usize {
+    let mut previous = None;
+    for (index, character) in word.char_indices() {
+        if character.is_whitespace() || starts_a_word_after(previous, character) {
+            return index;
+        }
+        previous = Some(character);
+    }
+    word.len()
+}
+
+fn starts_a_word_after(previous: Option<char>, character: char) -> bool {
+    character.is_alphabetic() && previous.is_some_and(|before| UNSPACED_PROSE_PUNCTUATION.contains(&before))
 }
 
 fn follows_a_bare_secret_word(text: &str, position: usize) -> bool {
@@ -143,32 +212,34 @@ fn ascii_form(character: char) -> Option<char> {
     }
 }
 
-fn next_word_reads_as_prose(rest: &str) -> bool {
-    let mut characters = rest.trim_start().chars();
-    let Some(first) = characters.next() else {
-        return true;
+fn plain_word_length(word: &str) -> Option<usize> {
+    let mut characters = word.char_indices();
+    let Some((_, first)) = characters.next() else {
+        return Some(0);
     };
     if !first.is_alphabetic() {
-        return false;
+        return None;
     }
     let mut letters = 1_usize;
     let mut closing = 0_usize;
-    for character in characters {
-        if character.is_whitespace() {
-            return true;
+    let mut previous = first;
+    for (index, character) in characters {
+        if character.is_whitespace() || starts_a_word_after(Some(previous), character) {
+            return Some(index);
         }
+        previous = character;
         if closing == 0 && character.is_alphabetic() && !character.is_uppercase() {
             letters = letters.saturating_add(1);
         } else if closes_a_word(character) {
             closing = closing.saturating_add(1);
         } else {
-            return false;
+            return None;
         }
         if letters > LONGEST_PROSE_WORD || closing > LONGEST_CLOSING_RUN {
-            return false;
+            return None;
         }
     }
-    true
+    Some(word.len())
 }
 
 fn closes_a_word(character: char) -> bool {

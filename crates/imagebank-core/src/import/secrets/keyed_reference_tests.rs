@@ -1,3 +1,5 @@
+use std::mem;
+
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
@@ -129,7 +131,9 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
     let closes_a_word =
         |next: char| !colon_like(next) && (is_stop(next) || REFERENCE_UNSPACED_PUNCTUATION.contains(&next));
     let reads_as_prose = |rest: &str| {
-        rest.split_whitespace().next().is_none_or(|word| {
+        let value = rest.trim_start();
+        let line = value.split(['\n', '\r']).next().unwrap_or_default();
+        reference_prose_words(line).iter().all(|word| {
             let core = word.trim_end_matches(closes_a_word);
             let closing = word.chars().count().saturating_sub(core.chars().count());
             let mut letters = core.chars();
@@ -156,6 +160,25 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
     is_stop(character)
         && reference_follows_a_bare_word(before.trim_end_matches(is_stop))
         && blank_then_prose(after.trim_start_matches(is_stop))
+}
+
+fn reference_prose_words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for piece in line.split_whitespace() {
+        let mut word = String::new();
+        for character in piece.chars() {
+            let after_unspaced = word
+                .chars()
+                .next_back()
+                .is_some_and(|before| REFERENCE_UNSPACED_PUNCTUATION.contains(&before));
+            if after_unspaced && character.is_alphabetic() {
+                words.push(mem::take(&mut word));
+            }
+            word.push(character);
+        }
+        words.push(word);
+    }
+    words
 }
 
 fn reference_follows_a_bare_word(before: &str) -> bool {

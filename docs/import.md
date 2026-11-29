@@ -377,10 +377,17 @@ U+2015, U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
 bracket, `!` or `?`. So `a mountain pass, snowy peaks`, `the token. A gold coin`,
 `(a secret) door`, `a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy
 peaks` and `pass` U+3001 `snowy` keep their line. The same punctuation is still a
-separator when the next word, on the same line or a later one, is not a plain
-word: a plain word starts with a letter, has no capital letter after its first
-one, no digit and no symbol, is at most 64 letters long and may end with up to
-8 of the punctuation marks above. So a quote of any script opens a value
+separator when any word of the clause after it is not a plain word. The clause
+starts at the first word after the punctuation, on the same line or a later
+one, and runs to the end of that line, past any further commas or full stops,
+because that whole line is the value the separator would redact. A plain word
+starts with a letter, has no capital letter after its first one, no digit and
+no symbol, is at most 64 letters long and may end with up to 8 of the
+punctuation marks above. Words are split at whitespace and after an em dash or
+a CJK mark, so `a token` U+2014 `gold, round` U+2014 `on a table` reads as
+plain words. So `password, which is Tr0ub4dor&3`, `pass - use x9`,
+`a mountain pass, cinematic lighting, 4k` and `password, which is nice, Zq7`
+lose the rest of their line, and a quote of any script opens a value
 (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,` U+FF02 `x` U+FF02, `` pass, `x` ``,
 `pass` U+3001 U+300C `x` U+300D), and so do `pass, hunter2`, `pass, Zq7Leak`,
 `pass, : x` and `pass,` then a line holding `"x"`. The punctuation is also a
@@ -399,9 +406,10 @@ the rest of its line. `password, hunter`, `password - hunter`, `my token. Swordf
 shapes with an em dash (`password` U+2014 `hunter`, spaced or not) or a CJK
 comma or full stop (`password` U+FF0C `hunter`). The importer cannot tell such a
 word from prose, and redacting it would cut every prompt where a secret word
-ends a clause. A value with a digit, a symbol, a quote of any script or a
-capital letter after its first letter is still redacted after the same
-punctuation, and so is any value after an identifier name or a quoted name.
+ends a clause. Only a line made of plain words is kept: a word with a digit, a symbol, a
+quote of any script or a capital letter after its first letter, anywhere on
+the rest of the line, keeps the whole line redacted after the same
+punctuation, and so does any value after an identifier name or a quoted name.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted

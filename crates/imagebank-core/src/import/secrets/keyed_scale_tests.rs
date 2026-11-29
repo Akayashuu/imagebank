@@ -71,6 +71,18 @@ fn hostile_shapes_scale_linearly() {
             format!("pass {} x", "-".repeat(MIB)),
         ),
         ("spaced dashes after pass words", hostile("pass - ", MIB)),
+        (
+            "plain clauses after pass words",
+            hostile("pass, snowy peaks ", MIB),
+        ),
+        (
+            "unspaced clauses after pass words",
+            hostile("pass\u{3001}snowy", MIB),
+        ),
+        (
+            "a plain clause line ending in a secret",
+            format!("{} x9", hostile("pass, a ", MIB)),
+        ),
         ("assignments chained in one value", hostile("password=", MIB)),
         (
             "wrapped lines after a keyed value",
