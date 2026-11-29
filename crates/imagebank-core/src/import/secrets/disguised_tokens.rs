@@ -1,13 +1,16 @@
 #[cfg(test)]
 use std::cell::Cell;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::iter;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use unicode_normalization::UnicodeNormalization;
 use unicode_security::skeleton;
 
+use super::character_memo::CharacterMemo;
 use super::keyed::{cover, is_ignorable, redact_spans};
 use super::reaching_shapes::{DISGUISABLE_SHAPES, replaced_range};
 use super::{CREDENTIAL_SHAPES, REDACTED};
@@ -15,6 +18,17 @@ use super::{CREDENTIAL_SHAPES, REDACTED};
 #[cfg(test)]
 thread_local! {
     pub(super) static SKELETON_CALLS: Cell<usize> = const { Cell::new(0) };
+}
+
+thread_local! {
+    static READINGS: RefCell<CharacterMemo<Reading>> = RefCell::new(CharacterMemo::new());
+}
+
+#[derive(Clone)]
+enum Reading {
+    Dropped,
+    Ascii(Rc<str>),
+    Verbatim,
 }
 
 struct TokenPattern {
@@ -101,9 +115,40 @@ impl DisguisedTokens {
 
 struct Anchor {
     view_start: usize,
-    view_end: usize,
     original_start: usize,
-    original_end: usize,
+    characters: usize,
+    view_width: usize,
+    original_width: usize,
+}
+
+impl Anchor {
+    fn view_end(&self) -> usize {
+        self.view_start
+            .saturating_add(self.characters.saturating_mul(self.view_width))
+    }
+
+    fn original_end(&self) -> usize {
+        self.original_start
+            .saturating_add(self.characters.saturating_mul(self.original_width))
+    }
+
+    fn extends(
+        &self,
+        view_start: usize,
+        original_start: usize,
+        view_width: usize,
+        original_width: usize,
+    ) -> bool {
+        self.view_end() == view_start
+            && self.original_end() == original_start
+            && self.view_width == view_width
+            && self.original_width == original_width
+    }
+
+    fn original_of_characters(&self, characters: usize) -> usize {
+        self.original_start
+            .saturating_add(characters.saturating_mul(self.original_width))
+    }
 }
 
 struct AsciiView {
@@ -117,33 +162,39 @@ impl AsciiView {
             text: String::with_capacity(original.len()),
             anchors: Vec::new(),
         };
-        let mut folds: HashMap<char, Option<String>> = HashMap::new();
-        for (original_start, character) in original.char_indices() {
-            if character.is_ascii() {
-                view.text.push(character);
-                continue;
+        READINGS.with_borrow_mut(|readings| {
+            for (original_start, character) in original.char_indices() {
+                if character.is_ascii() {
+                    view.text.push(character);
+                    continue;
+                }
+                match readings.reading(character, reading_of) {
+                    Reading::Dropped => view.anchor("", original_start, character),
+                    Reading::Ascii(ascii) => view.anchor(&ascii, original_start, character),
+                    Reading::Verbatim => view.text.push(character),
+                }
             }
-            let original_end = original_start.saturating_add(character.len_utf8());
-            if is_ignorable(character) {
-                view.anchor("", original_start, original_end);
-                continue;
-            }
-            match folds.entry(character).or_insert_with(|| ascii_fold(character)) {
-                Some(ascii) => view.anchor(ascii, original_start, original_end),
-                None => view.text.push(character),
-            }
-        }
+        });
         view
     }
 
-    fn anchor(&mut self, ascii: &str, original_start: usize, original_end: usize) {
+    fn anchor(&mut self, ascii: &str, original_start: usize, character: char) {
         let view_start = self.text.len();
         self.text.push_str(ascii);
+        let view_width = ascii.len();
+        let original_width = character.len_utf8();
+        if let Some(last) = self.anchors.last_mut()
+            && last.extends(view_start, original_start, view_width, original_width)
+        {
+            last.characters = last.characters.saturating_add(1);
+            return;
+        }
         self.anchors.push(Anchor {
             view_start,
-            view_end: self.text.len(),
             original_start,
-            original_end,
+            characters: 1,
+            view_width,
+            original_width,
         });
     }
 
@@ -152,17 +203,27 @@ impl AsciiView {
     }
 
     fn original_start(&self, position: usize) -> usize {
-        let passed = self.anchors.partition_point(|anchor| anchor.view_end <= position);
+        let passed = self
+            .anchors
+            .partition_point(|anchor| anchor.view_end() <= position);
         match self.anchors.get(passed) {
-            Some(anchor) if anchor.view_start <= position => anchor.original_start,
+            Some(anchor) if anchor.view_start <= position => {
+                let into = position.saturating_sub(anchor.view_start);
+                anchor.original_of_characters(into.checked_div(anchor.view_width).unwrap_or(0))
+            }
             _ => self.verbatim(passed, position),
         }
     }
 
     fn original_end(&self, position: usize) -> usize {
-        let passed = self.anchors.partition_point(|anchor| anchor.view_end < position);
+        let passed = self
+            .anchors
+            .partition_point(|anchor| anchor.view_end() < position);
         match self.anchors.get(passed) {
-            Some(anchor) if anchor.view_start < position => anchor.original_end,
+            Some(anchor) if anchor.view_start < position => {
+                let into = position.saturating_sub(anchor.view_start);
+                anchor.original_of_characters(into.div_ceil(anchor.view_width.max(1)))
+            }
             _ => self.verbatim(passed, position),
         }
     }
@@ -173,8 +234,8 @@ impl AsciiView {
             .and_then(|last| self.anchors.get(last))
             .map_or(position, |last| {
                 position
-                    .saturating_sub(last.view_end)
-                    .saturating_add(last.original_end)
+                    .saturating_sub(last.view_end())
+                    .saturating_add(last.original_end())
             })
     }
 }
@@ -221,6 +282,13 @@ impl AsciiLookAlikes {
 fn same_class(ascii: char, character: char) -> bool {
     (character.is_uppercase() && ascii.is_ascii_uppercase())
         || (character.is_numeric() && ascii.is_ascii_digit())
+}
+
+fn reading_of(character: char) -> Reading {
+    if is_ignorable(character) {
+        return Reading::Dropped;
+    }
+    ascii_fold(character).map_or(Reading::Verbatim, |ascii| Reading::Ascii(Rc::from(ascii)))
 }
 
 fn ascii_fold(character: char) -> Option<String> {

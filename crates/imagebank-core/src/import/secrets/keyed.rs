@@ -1,7 +1,10 @@
+use std::cell::RefCell;
+
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
 
+use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
 use crate::confusables::skeleton_of;
 
@@ -23,6 +26,11 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 ];
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
+
+thread_local! {
+    static SEPARATORS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
+    static KEY_SYMBOLS: RefCell<CharacterMemo<char>> = RefCell::new(CharacterMemo::new());
+}
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
     redact_spans(text, &keyed_spans(text))
@@ -98,6 +106,10 @@ pub(super) fn is_separator(character: char) -> bool {
     if character.is_ascii() {
         return !character.is_alphanumeric() && !character.is_whitespace();
     }
+    SEPARATORS.with_borrow_mut(|memo| memo.reading(character, is_non_ascii_separator))
+}
+
+fn is_non_ascii_separator(character: char) -> bool {
     if character.is_whitespace() || is_ignorable(character) {
         return false;
     }
@@ -128,6 +140,10 @@ pub(super) fn as_key_symbol(character: char) -> char {
     if character.is_ascii() {
         return character;
     }
+    KEY_SYMBOLS.with_borrow_mut(|memo| memo.reading(character, non_ascii_key_symbol))
+}
+
+fn non_ascii_key_symbol(character: char) -> char {
     let look_alike = look_alike_symbol(character);
     if look_alike != character {
         return look_alike;

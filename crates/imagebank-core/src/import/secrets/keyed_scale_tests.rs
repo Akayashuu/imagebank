@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use super::{Redaction, scrub_text};
+use crate::confusables::SKELETON_CALLS;
 
 const MARKER: &str = "Zq7LeakMark";
 const KIB: usize = 1024;
@@ -197,4 +199,17 @@ fn each_long_secret_word_after_a_key_longer_than_any_window_is_redacted() {
         })
         .collect();
     assert!(leaking.is_empty(), "leaked after a 600-char key: {leaking:?}");
+}
+
+#[test]
+fn each_distinct_character_of_a_long_key_is_folded_once() {
+    let text = "\u{43a}\u{43e}\u{448}\u{43a}\u{430}-".repeat(20_000);
+    let characters = text.chars().count();
+    SKELETON_CALLS.with(|calls| calls.set(0));
+    scrub_text(&text, &mut Redaction::default());
+    let calls = SKELETON_CALLS.with(Cell::get);
+    assert!(
+        calls.saturating_mul(100) <= characters,
+        "{calls} skeletons for {characters} characters"
+    );
 }

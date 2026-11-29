@@ -1,5 +1,13 @@
+#[cfg(test)]
+use std::cell::Cell;
+
 use unicode_normalization::UnicodeNormalization;
 use unicode_security::skeleton;
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static SKELETON_CALLS: Cell<usize> = const { Cell::new(0) };
+}
 
 pub(crate) fn casefold(text: &str) -> String {
     text.chars()
@@ -13,5 +21,7 @@ pub(crate) fn collision_key(name: &str) -> String {
 }
 
 pub(crate) fn skeleton_of(name: &str) -> String {
+    #[cfg(test)]
+    SKELETON_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     skeleton(&casefold(name)).collect()
 }

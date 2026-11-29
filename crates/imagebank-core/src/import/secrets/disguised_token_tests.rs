@@ -153,3 +153,13 @@ fn each_look_alike_reading_keeps_a_token_whole() {
         assert_eq!(scrubbed(text), "use [redacted] now", "{reading}: {text}");
     }
 }
+
+#[test]
+fn a_token_starting_inside_a_run_of_folded_characters_keeps_the_run_head() {
+    assert_eq!(
+        scrubbed(
+            "\u{ff41}\u{3000}\u{ff47}\u{ff48}\u{ff50}\u{ff3f}Zq7LeakMark9RtYv9BnKx3Hd\u{ff4e}\u{3000}\u{ff4f}\u{ff57}"
+        ),
+        "\u{ff41}\u{3000}[redacted]\u{3000}\u{ff4f}\u{ff57}"
+    );
+}

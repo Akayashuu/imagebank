@@ -9,6 +9,7 @@ use serde_json::{Map, Value};
 use self::disguised_tokens::DisguisedTokens;
 use self::reaching_shapes::ReachingShapes;
 
+mod character_memo;
 mod disguised_tokens;
 mod keyed;
 mod keyed_fold;
