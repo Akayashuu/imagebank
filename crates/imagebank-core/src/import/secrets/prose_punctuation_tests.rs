@@ -296,3 +296,46 @@ fn a_long_run_of_full_stops_after_a_secret_word_ends_a_sentence_only_before_a_sp
     let joined = format!("pass{}{MARKER}", ".".repeat(4096));
     assert!(!scrub(&joined).contains(MARKER));
 }
+
+#[test]
+fn a_secret_word_glued_after_an_uncased_letter_is_still_bare() {
+    let text = "\u{3042}\u{308a}password\u{3001}snowy";
+    assert_eq!(scrub(text), text);
+}
+
+#[test]
+fn a_plain_word_longer_than_sixty_four_letters_is_not_prose() {
+    let longest = format!("password, {}", "a".repeat(64));
+    assert_eq!(scrub(&longest), longest);
+    let longer = format!("password, {}", "a".repeat(65));
+    assert_eq!(scrub(&longer), "password, [redacted]");
+}
+
+#[test]
+fn more_than_eight_closing_marks_after_a_word_are_not_prose() {
+    let eight = format!("password, hunter{}", ")".repeat(8));
+    assert_eq!(scrub(&eight), eight);
+    let nine = format!("password, hunter{}", ")".repeat(9));
+    assert_eq!(scrub(&nine), "password, [redacted]");
+}
+
+#[test]
+fn a_letter_after_a_closing_mark_inside_a_word_is_not_prose() {
+    assert_eq!(scrub("password, hunter.bob"), "password, [redacted]");
+}
+
+const UNSPACED_PROSE_MARKS: [char; 22] = [
+    '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
+    '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
+    '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
+];
+
+#[test]
+fn every_unspaced_prose_mark_after_a_secret_word_keeps_its_line() {
+    let changed: Vec<String> = UNSPACED_PROSE_MARKS
+        .iter()
+        .map(|mark| format!("pass{mark}snowy"))
+        .filter(|text| scrub(text) != *text)
+        .collect();
+    assert_eq!(changed, Vec::<String>::new());
+}
