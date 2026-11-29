@@ -212,3 +212,47 @@ fn a_halfwidth_voiced_mark_inside_a_token_is_skipped() {
         assert_eq!(scrubbed(text), "use [redacted] now", "{text}");
     }
 }
+
+#[test]
+fn a_run_of_readings_of_different_widths_maps_back_to_whole_characters() {
+    for (text, expected) in [
+        (
+            "use ghp_Zq7Leak\u{ff41}\u{fb01}Mark9RtYv9 now",
+            "use [redacted] now",
+        ),
+        (
+            "use ghp_Zq7Leak\u{fb01}\u{ff41}Mark9RtYv9 now",
+            "use [redacted] now",
+        ),
+        (
+            "\u{ff41}\u{fb01} use ghp_Zq7LeakMark9RtYv9 now",
+            "\u{ff41}\u{fb01} use [redacted] now",
+        ),
+        (
+            "use ghp_Zq7Leak\u{ff41}\u{1d400}Mark9RtYv9 now",
+            "use [redacted] now",
+        ),
+        (
+            "use ghp_Zq7Leak\u{1d400}\u{ff41}Mark9RtYv9 now",
+            "use [redacted] now",
+        ),
+        (
+            "\u{ff41}\u{1d400} use ghp_Zq7LeakMark9RtYv9 now",
+            "\u{ff41}\u{1d400} use [redacted] now",
+        ),
+    ] {
+        assert_eq!(scrubbed(text), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_token_ending_inside_a_reading_takes_the_whole_character() {
+    assert_eq!(
+        scrubbed("use ghp_Zq7LeakMark9RtYv9\u{2488} now"),
+        "use [redacted] now"
+    );
+    assert_eq!(
+        scrubbed("use ghp_Zq7LeakMark9RtYv9\u{2488}\u{2488} now"),
+        "use [redacted]\u{2488} now"
+    );
+}
