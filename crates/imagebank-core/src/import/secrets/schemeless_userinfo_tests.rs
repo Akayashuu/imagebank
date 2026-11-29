@@ -144,3 +144,11 @@ fn an_address_after_every_mail_label_is_kept() {
 fn a_one_character_last_label_is_not_an_address() {
     assert_eq!(scrubbed("admin:pw@host.x"), "admin:pw@host.x");
 }
+
+#[test]
+fn a_disguised_host_after_a_password_holding_an_at_sign_keeps_the_password_whole() {
+    assert_eq!(
+        scrubbed("ssh admin:p@ss.io@db.ex\u{430}mple.com"),
+        "ssh [redacted]@db.ex\u{430}mple.com"
+    );
+}

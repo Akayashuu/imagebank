@@ -178,3 +178,11 @@ fn a_dash_look_alike_inside_a_token_is_read_as_ascii() {
         "use [redacted] now"
     );
 }
+
+#[test]
+fn a_token_found_as_written_inside_a_longer_disguised_one_is_redacted_from_the_disguised_start() {
+    assert_eq!(
+        scrubbed("use -\u{200d}ghp_Zq7-sk-LeakMark9RtYv9BnKx now"),
+        "use -\u{200d}[redacted] now"
+    );
+}
