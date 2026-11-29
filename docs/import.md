@@ -390,7 +390,9 @@ is redacted and the key is recorded as holding a credential:
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
   or closing bracket, so the rest of the URL, its closing quote and a second
-  scrub of `sig=[redacted]` are left as they are. A bare `sig` label in prose
+  scrub of `sig=[redacted]` are left as they are. A signature that runs to the
+  end of its line keeps going over the wrapped lines that continue it (see
+  the multi-line rules below). A bare `sig` label in prose
   (`sig: Monet style`) is not a secret;
 - a JSON Web Token (three base64url parts, the first two starting `eyJ`) is
   replaced;
@@ -429,9 +431,58 @@ Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
-Punctuation directly after a secret word counts as that separator too, so
-`the token.`, `token,` and `token-based` also lose the rest of their line. The
-cost is deliberate: a secret written with an unusual separator is redacted.
+Punctuation that ends a sentence or a clause is not a separator when it follows
+a bare secret word: one of the plain lowercase words `pass`, `password`,
+`passphrase`, `secret`, `token`, `credential`, `credentials` or `authorization`,
+not quoted, written alone after whitespace, an opening bracket or quote, a
+letter of an uncased script such as CJK, or the start of the text. A compound,
+snake case, camel case, dashed, dotted, all-caps or capitalised name is an
+identifier, so its punctuation stays a separator: `client_secret, x`,
+`db_password - x`, `AccountKey, x`, `PASSWORD, x`, `Password. x`, `passwd, x`
+and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`,
+`.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or look-alike form
+of one) followed by whitespace or the end of the text, a run of hyphens with
+whitespace on both sides, an em dash (U+2014, U+2015, U+2E3A, U+2E3B, U+FE31)
+and a CJK full-width comma, full stop, closing bracket, `!` or `?`. So
+`a mountain pass, snowy peaks`, `the token. A gold coin`, `(a secret) door`,
+`a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy peaks` and
+`pass` U+3001 `snowy` keep their line. The same punctuation is still a
+separator when any word of the clause after it is not a plain word. The clause
+starts at the first word after the punctuation, on the same line or a later
+one, and runs to the end of that line, past any further commas or full stops,
+because that whole line is the value the separator would redact. A plain word
+starts with a letter, has no capital letter after its first one, no digit and
+no symbol, is at most 14 letters long and may end with up to 8 of the
+punctuation marks above. Fourteen letters keeps long prompt words such as
+`photorealistic` and `hyperrealistic`, while a longer run of letters such as
+`correcthorsebatterystaple` reads as a passphrase, not as a word. Words are
+split at whitespace and after an em dash or a CJK mark, so `a token` U+2014
+`gold, round` U+2014 `on a table` reads as plain words. So
+`password, which is Tr0ub4dor&3`, `pass - use x9`,
+`a mountain pass, cinematic lighting, 4k`, `password, which is nice, Zq7` and
+`password, correcthorsebatterystaple` lose the rest of their line, and a quote
+of any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
+U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D), and so do
+`pass, hunter2`, `pass, Zq7Leak`, `pass, : x` and `pass,` then a line holding
+`"x"`. The punctuation is also a separator when the secret word is quoted
+(`"password", "x"`, `'token', x`), and when no whitespace follows it (`pass,x`,
+`token.value = x`, `pass-through`, `pass -> x`). A colon or equals look-alike is
+always a separator, and so is any other punctuation, such as an opening bracket:
+`pass (the ball), stadium` still becomes `pass ([redacted]`. Whitespace alone is
+still not a separator, so `my db password is hunter2` is kept as written.
+
+The prose rule has a leak side, accepted by design: a real secret that is a
+plain word and follows a bare secret word and prose punctuation is kept, with
+the rest of its line. `password, hunter`, `password - hunter`,
+`my token. Swordfish`, `the secret! hunter` and `(pass) hunter` stay as written,
+and so do the same shapes with an em dash (`password` U+2014 `hunter`, spaced or
+not) or a CJK comma or full stop (`password` U+FF0C `hunter`). The importer
+cannot tell such a word from prose, and redacting it would cut every prompt
+where a secret word ends a clause. Only a line made of plain words is kept: a
+word with a digit, a symbol, a quote of any script, a capital letter after its
+first letter or more than 14 letters, anywhere on the rest of the line, keeps
+the whole line redacted after the same punctuation, and so does any value after
+an identifier name or a quoted name.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
@@ -446,13 +497,25 @@ Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
 Most rules are bounded by a line, so a secret spread over several lines can
-keep its later lines in clear. Only two shapes reach past a line break: a
+keep its later lines in clear. Only three shapes reach past a line break: a
 private key block, redacted whole through its END line or to the end of the
-text, and a quoted value after a secret word, redacted through its closing
-quote. A private key block, a URL password or a provider token that is
-removed keeps the reach of any secret word inside it: what that word would
-have redacted after it, on its line or on the next, is redacted all the same.
-Every other rule stops at the first line break:
+text, a quoted value after a secret word, redacted through its closing
+quote, and a wrapped value. A value is wrapped when a SAS signature of at least
+16 characters after `sig=` runs to the end of its line (a shorter one, such as
+`?sig=abc`, keeps the next line), or when an unquoted value after a secret word
+ends its line with at least 16 characters of a base64 or query alphabet
+(letters, digits, `+`, `/`, `=`, `%`, `&`, `;`, `.`, `_`, `~`, `-`) and no
+trailing space. Each following line that holds a single piece of that alphabet,
+indented or not, with a digit or one of `+`, `/`, `=`, `%`, `&`, `;`, and at
+least 16 characters long, is redacted with it. A shorter piece is redacted
+only when it ends in `=` or `%3D` padding, and it ends the value. The first line
+that does not qualify, such as a prose line, a line with a space or a short
+word, is kept. So `AccountKey=` then a 40 character base64 line then its
+second half on the next line then `the image shows a lake` loses both base64
+lines and keeps the last one. A private key block, a URL password or a provider
+token that is removed keeps the reach of any secret word inside it: what that
+word would have redacted after it, on its line or on the next, is redacted all
+the same. Every other rule stops at the first line break:
 `password: hunter2` then `  tail-of-the-secret` on the next line loses
 `hunter2` and keeps the second line. A newline between the separator and the
 value is skipped, so `password:` then `hunter2` on the next line loses
@@ -497,7 +560,17 @@ compatibility form: the hyphens U+2010, U+2011, U+2012, U+2013 and U+2043, the
 minus signs U+2212, U+02D7 and U+2796, U+FE58, U+06D4, U+1BF3 and U+10191 read
 as `-`, and the full stops U+3002, U+FF61, U+0701, U+0702, U+A60E, U+ABEC,
 U+10A50 and U+1D16D read as `.`, so `api‐key`, `access−key` and `private。key`
-are redacted like `api-key`, `access-key` and `private.key`.
+are redacted like `api-key`, `access-key` and `private.key`. Dashes, long
+vowel marks and middle dots joining two words read as joiners the same way:
+U+2014, U+2015, U+2E3A, U+2E3B, U+FE31, U+05BE, U+1806, U+2E17, U+301C and
+U+30FC read as `-`, U+00B7, U+2027 and U+0589 read as `.`, and U+2017 and
+U+02CD read as `_`, so `api` U+2014 `key: x` and `pass` U+30FC `word = x`
+lose their value. The punctuation rule above still holds after the mapping: an
+em dash after a secret word ends the clause, so `a mountain pass` U+2014
+`snowy peaks` keeps its line, and a spaced U+00B7, U+2027, U+05BE, U+1806,
+U+2E17 or U+301C after a secret word reads as a spaced hyphen or full stop and
+keeps the line too. U+0589 is also a colon look-alike and U+2017 reads as
+`_`, so after a secret word both still separate a value.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 

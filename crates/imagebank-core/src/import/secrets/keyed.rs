@@ -6,6 +6,8 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
+use super::prose_break::ProseBreaks;
+use super::wrapped_value::WrappedValue;
 use crate::confusables::skeleton_of;
 
 pub(super) const REDACTED: &str = "[redacted]";
@@ -39,10 +41,12 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
 pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut breaks = LineBreaks::default();
+    let mut prose = ProseBreaks::default();
     let mut scan = KeyScan::default();
     for (separator, character) in text.char_indices() {
         if is_separator(character)
             && scan.names_a_secret()
+            && !prose.ends_a_sentence(text, separator, character)
             && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
         {
             cover(&mut spans, span);
@@ -78,6 +82,7 @@ pub(super) fn redact_spans(text: &str, spans: &[(usize, usize)]) -> Option<Strin
 pub(super) struct LineBreaks {
     searched_from: usize,
     next: usize,
+    wrapped: WrappedValue,
 }
 
 impl LineBreaks {
@@ -121,7 +126,7 @@ fn is_non_ascii_separator(character: char) -> bool {
         || is_colon_or_equals_look_alike(character)
 }
 
-fn is_colon_or_equals_look_alike(character: char) -> bool {
+pub(super) fn is_colon_or_equals_look_alike(character: char) -> bool {
     let mut buffer = [0; 4];
     matches!(
         skeleton_of(character.encode_utf8(&mut buffer)).as_str(),
@@ -158,7 +163,22 @@ fn non_ascii_key_symbol(character: char) -> char {
     }
 }
 
-const LOOK_ALIKE_SYMBOLS: [(char, char); 24] = [
+const LOOK_ALIKE_SYMBOLS: [(char, char); 35] = [
+    ('\u{00b7}', '.'),
+    ('\u{02cd}', '_'),
+    ('\u{0589}', '.'),
+    ('\u{05be}', '-'),
+    ('\u{1806}', '-'),
+    ('\u{2014}', '-'),
+    ('\u{2015}', '-'),
+    ('\u{2017}', '_'),
+    ('\u{2027}', '.'),
+    ('\u{2e17}', '-'),
+    ('\u{2e3a}', '-'),
+    ('\u{2e3b}', '-'),
+    ('\u{301c}', '-'),
+    ('\u{30fc}', '-'),
+    ('\u{fe31}', '-'),
     ('\u{02d7}', '-'),
     ('\u{06d4}', '-'),
     ('\u{1bf3}', '-'),
@@ -171,10 +191,6 @@ const LOOK_ALIKE_SYMBOLS: [(char, char); 24] = [
     ('\u{2796}', '-'),
     ('\u{fe58}', '-'),
     ('\u{10191}', '-'),
-    ('\u{2e3a}', '-'),
-    ('\u{2e3b}', '-'),
-    ('\u{fe31}', '-'),
-    ('\u{2017}', '_'),
     ('\u{0701}', '.'),
     ('\u{0702}', '.'),
     ('\u{3002}', '.'),
@@ -219,12 +235,15 @@ pub(super) fn value_after(text: &str, start: usize, breaks: &mut LineBreaks) -> 
     let value = rest.trim_start_matches(char::is_whitespace);
     let value_start = start.saturating_add(rest.len().saturating_sub(value.len()));
     let first = value.chars().next()?;
-    let value_end = if matches!(first, '"' | '\'') {
-        quoted_value_end(value, value_start, first)
-    } else {
-        value_start
-    };
-    Some((value_start, breaks.next_at_or_after(text, value_end)))
+    if matches!(first, '"' | '\'') {
+        let value_end = quoted_value_end(value, value_start, first);
+        return Some((value_start, breaks.next_at_or_after(text, value_end)));
+    }
+    let line_end = breaks.next_at_or_after(text, value_start);
+    Some((
+        value_start,
+        breaks.wrapped.end_of_keyed(text, value_start, line_end),
+    ))
 }
 
 fn quoted_value_end(value: &str, value_start: usize, quote: char) -> usize {

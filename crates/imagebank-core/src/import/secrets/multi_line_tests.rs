@@ -2,7 +2,7 @@ use super::{Redaction, scrub_text};
 
 const IMPORT_DOC: &str = include_str!("../../../../../docs/import.md");
 
-const DOCUMENTED_MULTI_LINE_CASES: [(&str, &str, &str); 5] = [
+const DOCUMENTED_MULTI_LINE_CASES: [(&str, &str, &str); 6] = [
     (
         "`password: hunter2` then `  tail-of-the-secret` on the next line",
         "password: hunter2\n  tail-of-the-secret",
@@ -27,6 +27,11 @@ const DOCUMENTED_MULTI_LINE_CASES: [(&str, &str, &str); 5] = [
         "a base64 blob wrapped over two lines",
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\nwJalrXUtnFEMI/K7MDENG/bPx",
         "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\nwJalrXUtnFEMI/K7MDENG/bPx",
+    ),
+    (
+        "`AccountKey=` then a 40 character base64 line then its second half on the next line then `the image shows a lake`",
+        "AccountKey=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY\nwJalrXUtnFEMI/K7MDENG/bPxRfi==\nthe image shows a lake",
+        "AccountKey=[redacted]\nthe image shows a lake",
     ),
 ];
 

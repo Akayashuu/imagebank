@@ -10,6 +10,7 @@ use self::snowflake::EncodedSnowflake;
 use self::userinfo::{SCHEMELESS_USERINFO, holds_a_user_to_redact};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
+use super::wrapped_value::WrappedValue;
 
 const PRIVATE_KEY_BLOCK: &str = r"(?is)-{2,}[ \t]*BEGIN[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY.*?(?:-{2,}[ \t]*END[ \t]+[A-Z0-9 \t]*PRIVATE[ \t]+KEY[A-Z0-9 \t]*-{2,}|\z)";
 
@@ -83,6 +84,22 @@ pub(super) struct Shape {
     pub(super) pattern: &'static str,
     replacement: &'static str,
     pub(super) accepts: fn(&str) -> bool,
+    reach: Reach,
+}
+
+#[derive(Clone, Copy)]
+enum Reach {
+    MatchEnd,
+    WrappedLines,
+}
+
+impl Reach {
+    fn end(self, wrapped: &mut WrappedValue, text: &str, value_start: usize, match_end: usize) -> usize {
+        match self {
+            Self::MatchEnd => match_end,
+            Self::WrappedLines => wrapped.end_of_parameter(text, value_start, match_end),
+        }
+    }
 }
 
 impl Shape {
@@ -91,6 +108,7 @@ impl Shape {
             pattern,
             replacement,
             accepts: |_| true,
+            reach: Reach::MatchEnd,
         }
     }
 }
@@ -121,6 +139,7 @@ const DISCORD_BOT_TOKEN_SHAPE: Shape = Shape {
     pattern: DISCORD_BOT_TOKEN,
     replacement: REDACTED,
     accepts: first_part_is_a_snowflake,
+    reach: Reach::MatchEnd,
 };
 
 const TELEGRAM_BOT_TOKEN_SHAPE: Shape = Shape::always(TELEGRAM_BOT_TOKEN, REDACTED);
@@ -129,18 +148,21 @@ const SCHEMELESS_USERINFO_SHAPE: Shape = Shape {
     pattern: SCHEMELESS_USERINFO,
     replacement: REDACTED,
     accepts: holds_a_user_to_redact,
+    reach: Reach::MatchEnd,
 };
 
 const URL_USERINFO_WITH_PASSWORD_IN_VIEW_SHAPE: Shape = Shape {
     pattern: URL_USERINFO_WITH_PASSWORD_IN_VIEW,
     replacement: REDACTED,
     accepts: is_not_redacted,
+    reach: Reach::MatchEnd,
 };
 
 const URL_USERINFO_IN_VIEW_SHAPE: Shape = Shape {
     pattern: URL_USERINFO_IN_VIEW,
     replacement: REDACTED,
     accepts: is_not_redacted,
+    reach: Reach::MatchEnd,
 };
 
 pub(super) const DISGUISABLE_SHAPES: [Shape; 6] = [
@@ -162,13 +184,19 @@ const SHAPES: [Shape; 10] = [
     PREFIXED_TOKEN_SHAPE,
     DISCORD_BOT_TOKEN_SHAPE,
     TELEGRAM_BOT_TOKEN_SHAPE,
-    Shape::always(SAS_SIGNATURE, SAS_SIGNATURE_REPLACEMENT),
+    Shape {
+        pattern: SAS_SIGNATURE,
+        replacement: SAS_SIGNATURE_REPLACEMENT,
+        accepts: |_| true,
+        reach: Reach::WrappedLines,
+    },
 ];
 
 struct CompiledShape {
     regex: Regex,
     replacement: &'static str,
     accepts: fn(&str) -> bool,
+    reach: Reach,
 }
 
 pub(super) struct ReachingShapes {
@@ -184,6 +212,7 @@ impl ReachingShapes {
                     regex,
                     replacement: shape.replacement,
                     accepts: shape.accepts,
+                    reach: shape.reach,
                 })
             })
             .collect();
@@ -208,11 +237,17 @@ impl ReachingShapes {
             .patterns
             .iter()
             .flat_map(|shape| {
-                shape.regex.captures_iter(text).filter_map(|captures| {
-                    let (start, end) = replaced_range(&captures)?;
-                    let matched = text.get(start..end).filter(|matched| (shape.accepts)(matched))?;
+                let mut wrapped = WrappedValue::default();
+                shape.regex.captures_iter(text).filter_map(move |captures| {
+                    let (start, match_end) = replaced_range(&captures)?;
+                    text.get(start..match_end)
+                        .filter(|replaced| (shape.accepts)(replaced))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
+                    let end = shape
+                        .reach
+                        .end(&mut wrapped, text, value_start(&captures, start), match_end);
+                    let matched = text.get(start..end).unwrap_or_default();
                     Some(Replacement::new(start, end, matched, with))
                 })
             })
@@ -225,6 +260,13 @@ impl ReachingShapes {
         rewrite.place();
         rewrite
     }
+}
+
+fn value_start(captures: &Captures<'_>, replaced_start: usize) -> usize {
+    captures.name(REPLACED).map_or_else(
+        || captures.get(1).map_or(replaced_start, |label| label.end()),
+        |replaced| replaced.start(),
+    )
 }
 
 pub(super) fn replaced_range(captures: &Captures<'_>) -> Option<(usize, usize)> {
