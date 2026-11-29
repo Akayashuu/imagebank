@@ -58,7 +58,7 @@ const fn longest_word(words: &[&str]) -> usize {
     longest
 }
 
-const LONGEST_PROSE_WORD: usize = 64;
+const LONGEST_PROSE_WORD: usize = 14;
 
 const LONGEST_CLOSING_RUN: usize = 8;
 

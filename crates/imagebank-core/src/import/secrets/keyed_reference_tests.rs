@@ -139,7 +139,7 @@ fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> b
             let mut letters = core.chars();
             letters.next().is_some_and(char::is_alphabetic)
                 && letters.all(|letter| letter.is_alphabetic() && !letter.is_uppercase())
-                && core.chars().count() <= 64
+                && core.chars().count() <= 14
                 && closing <= 8
         })
     };

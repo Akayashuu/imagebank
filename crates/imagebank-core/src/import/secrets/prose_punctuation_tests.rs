@@ -177,11 +177,12 @@ fn a_value_that_is_not_a_plain_word_anywhere_later_in_the_clause_is_still_redact
     assert_eq!(leaking, Vec::<(&str, String)>::new());
 }
 
-const DOCUMENTED_LATER_IN_THE_CLAUSE: [&str; 4] = [
+const DOCUMENTED_LATER_IN_THE_CLAUSE: [&str; 5] = [
     "password, which is Tr0ub4dor&3",
     "pass - use x9",
     "a mountain pass, cinematic lighting, 4k",
     "password, which is nice, Zq7",
+    "password, correcthorsebatterystaple",
 ];
 
 #[test]
@@ -315,11 +316,20 @@ fn a_secret_word_glued_after_an_uncased_letter_is_still_bare() {
 }
 
 #[test]
-fn a_plain_word_longer_than_sixty_four_letters_is_not_prose() {
-    let longest = format!("password, {}", "a".repeat(64));
+fn a_letter_only_word_longer_than_fourteen_letters_is_not_prose() {
+    let longest = format!("password, {}", "a".repeat(14));
     assert_eq!(scrub(&longest), longest);
-    let longer = format!("password, {}", "a".repeat(65));
+    let longer = format!("password, {}", "a".repeat(15));
     assert_eq!(scrub(&longer), "password, [redacted]");
+    for text in [
+        "password, correcthorsebatterystaple",
+        "password, which is correcthorsebatterystaple and more",
+        "a mountain pass, snowy\u{2014}correcthorsebatterystaple",
+    ] {
+        assert!(scrub(text).ends_with(REDACTED), "{text}");
+    }
+    let photo = "a mountain pass, photorealistic peaks";
+    assert_eq!(scrub(photo), photo);
 }
 
 #[test]
