@@ -158,7 +158,7 @@ fn non_ascii_key_symbol(character: char) -> char {
     }
 }
 
-const LOOK_ALIKE_SYMBOLS: [(char, char); 20] = [
+const LOOK_ALIKE_SYMBOLS: [(char, char); 24] = [
     ('\u{02d7}', '-'),
     ('\u{06d4}', '-'),
     ('\u{1bf3}', '-'),
@@ -171,6 +171,10 @@ const LOOK_ALIKE_SYMBOLS: [(char, char); 20] = [
     ('\u{2796}', '-'),
     ('\u{fe58}', '-'),
     ('\u{10191}', '-'),
+    ('\u{2e3a}', '-'),
+    ('\u{2e3b}', '-'),
+    ('\u{fe31}', '-'),
+    ('\u{2017}', '_'),
     ('\u{0701}', '.'),
     ('\u{0702}', '.'),
     ('\u{3002}', '.'),
@@ -181,7 +185,7 @@ const LOOK_ALIKE_SYMBOLS: [(char, char); 20] = [
     ('\u{1d16d}', '.'),
 ];
 
-fn look_alike_symbol(character: char) -> char {
+pub(super) fn look_alike_symbol(character: char) -> char {
     LOOK_ALIKE_SYMBOLS
         .iter()
         .find(|(look_alike, _)| *look_alike == character)

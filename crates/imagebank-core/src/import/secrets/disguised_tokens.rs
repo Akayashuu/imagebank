@@ -11,7 +11,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_security::skeleton;
 
 use super::character_memo::CharacterMemo;
-use super::keyed::{cover, is_ignorable, redact_spans};
+use super::keyed::{cover, is_ignorable, look_alike_symbol, redact_spans};
 use super::reaching_shapes::{DISGUISABLE_SHAPES, replaced_range};
 use super::{CREDENTIAL_SHAPES, REDACTED};
 
@@ -294,13 +294,14 @@ fn reading_of(character: char) -> Reading {
 fn ascii_fold(character: char) -> Option<String> {
     #[cfg(test)]
     SKELETON_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    let symbol = look_alike_symbol(character);
+    if symbol != character {
+        return Some(String::from(symbol));
+    }
     let compatible: String = iter::once(character)
         .nfkc()
         .filter(|piece| !is_ignorable(*piece))
         .collect();
-    if compatible.chars().eq([PROLONGED_SOUND_MARK]) {
-        return Some(String::from('-'));
-    }
     if !compatible.is_empty() && compatible.is_ascii() {
         return Some(compatible);
     }
@@ -309,6 +310,9 @@ fn ascii_fold(character: char) -> Option<String> {
         .collect();
     if prototype.is_empty() {
         return None;
+    }
+    if prototype.chars().all(|piece| piece == PROLONGED_SOUND_MARK) {
+        return Some(String::from('-'));
     }
     ASCII_LOOK_ALIKES.reading_of(character, &prototype)
 }

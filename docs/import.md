@@ -348,8 +348,12 @@ is redacted and the key is recorded as holding a credential:
   point (the zero-width U+200B, U+200C, U+200D, U+2060 and U+FEFF among them)
   is skipped, and every other non-ASCII character whose NFKC form is ASCII
   reads as that form (the fullwidth `－`, `．` and `ｇ`, so `sk－...` and a
-  JWT split by `．` are redacted whole). The katakana prolonged sound mark
-  U+30FC and its halfwidth form U+FF70 read as `-`, so `skー...` is redacted,
+  JWT split by `．` are redacted whole). A dash look-alike from the table the
+  key names share (U+2E3A, U+2E3B and U+FE31 read as `-`, U+2017 as `_`)
+  reads as that symbol, and so does every character whose confusables
+  skeleton is only the katakana prolonged sound mark U+30FC: U+30FC itself,
+  its halfwidth form U+FF70, the em dash U+2014, U+2015, the box lines
+  U+2500 and U+2501 and the CJK `一`. So `skー...` and `sk—...` are redacted,
   while `スーパー` is kept since no token shape matches it. Any other
   character whose confusables skeleton is an ASCII character reads as that
   character, in the same case when the skeleton has an upper and a lower

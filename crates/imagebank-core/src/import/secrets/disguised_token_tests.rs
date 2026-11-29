@@ -163,3 +163,18 @@ fn a_token_starting_inside_a_run_of_folded_characters_keeps_the_run_head() {
         "\u{ff41}\u{3000}[redacted]\u{3000}\u{ff4f}\u{ff57}"
     );
 }
+
+#[test]
+fn a_dash_look_alike_inside_a_token_is_read_as_ascii() {
+    for disguise in [
+        '\u{2014}', '\u{2015}', '\u{2500}', '\u{2501}', '\u{4e00}', '\u{2f00}', '\u{31d0}', '\u{1173}',
+        '\u{3161}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}',
+    ] {
+        let text = format!("use sk{disguise}Zq7LeakMark9RtYv9BnKx3Hd now");
+        assert_eq!(scrubbed(&text), "use [redacted] now", "{disguise:?}");
+    }
+    assert_eq!(
+        scrubbed("use ghp\u{2017}Zq7LeakMark9RtYv9BnKx3Hd now"),
+        "use [redacted] now"
+    );
+}
