@@ -152,3 +152,10 @@ fn a_disguised_host_after_a_password_holding_an_at_sign_keeps_the_password_whole
         "ssh [redacted]@db.ex\u{430}mple.com"
     );
 }
+
+#[test]
+fn an_address_running_past_its_port_or_last_octet_is_not_an_address() {
+    for text in ["admin:pw@cache:637901", "ssh admin:hunter2@10.0.0.5555"] {
+        assert_eq!(scrubbed(text), text);
+    }
+}
