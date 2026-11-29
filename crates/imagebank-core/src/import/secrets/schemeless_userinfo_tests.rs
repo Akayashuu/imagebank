@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use super::reaching_shapes::APPLIED_REWRITES;
-use super::{Redaction, scrub_text};
+use super::{DISGUISED_TOKENS, Redaction, scrub_text};
 
 fn scrubbed(text: &str) -> String {
     scrub_text(text, &mut Redaction::default())
@@ -92,6 +92,12 @@ fn a_second_scrub_rewrites_no_redacted_shape_again() {
     APPLIED_REWRITES.with(|count| count.set(0));
     assert_eq!(scrubbed(&once), once);
     assert_eq!(APPLIED_REWRITES.with(Cell::get), 0);
+    for text in ["https\u{ff1a}//u:p@h.io", "https\u{ff1a}//u@h.io"] {
+        let once = scrubbed(text);
+        assert_eq!(once, "https\u{ff1a}//[redacted]@h.io");
+        assert_eq!(DISGUISED_TOKENS.redact(&once), None, "{text}");
+        assert_eq!(scrubbed(&once), once);
+    }
 }
 
 #[test]
