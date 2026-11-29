@@ -303,6 +303,12 @@ fn a_long_run_of_full_stops_after_a_secret_word_ends_a_sentence_only_before_a_sp
 }
 
 #[test]
+fn a_clause_that_starts_with_a_closing_mark_is_not_prose_on_an_already_measured_line() {
+    let text = "a mountain pass, snowy pass\u{3001}\u{3001} peaks";
+    assert_eq!(scrub(text), format!("a mountain pass, {REDACTED}"));
+}
+
+#[test]
 fn a_secret_word_glued_after_an_uncased_letter_is_still_bare() {
     let text = "\u{3042}\u{308a}password\u{3001}snowy";
     assert_eq!(scrub(text), text);

@@ -112,14 +112,13 @@ impl ProseClause {
     fn reads_as_prose(&mut self, text: &str, after: usize) -> bool {
         let rest = text.get(after..).unwrap_or_default();
         let trimmed = rest.trim_start();
-        let start = after.saturating_add(rest.len().saturating_sub(trimmed.len()));
-        let Some(first_word_length) = plain_word_length(trimmed) else {
+        if !trimmed.chars().next().is_none_or(char::is_alphabetic) {
             return false;
-        };
+        }
+        let start = after.saturating_add(rest.len().saturating_sub(trimmed.len()));
         self.measure_line(text, start);
-        let first_word_end = start.saturating_add(first_word_length);
         self.last_word_not_plain
-            .is_none_or(|word_start| word_start < first_word_end)
+            .is_none_or(|word_start| word_start < start)
     }
 
     fn measure_line(&mut self, text: &str, start: usize) {
@@ -141,30 +140,77 @@ impl ProseClause {
 fn last_word_not_plain(line: &str) -> Option<usize> {
     let mut last = None;
     let mut position = 0;
-    while let Some(word) = line
+    while let Some(rest) = line
         .get(position..)
         .map(str::trim_start)
         .filter(|rest| !rest.is_empty())
     {
-        let start = line.len().saturating_sub(word.len());
-        let length = word_length(word);
-        if plain_word_length(word) != Some(length) {
+        let start = line.len().saturating_sub(rest.len());
+        let word = ProseWord::read(rest);
+        if !word.plain {
             last = Some(start);
         }
-        position = start.saturating_add(length);
+        position = start.saturating_add(word.length);
     }
     last
 }
 
-fn word_length(word: &str) -> usize {
-    let mut previous = None;
-    for (index, character) in word.char_indices() {
-        if character.is_whitespace() || starts_a_word_after(previous, character) {
-            return index;
+struct ProseWord {
+    length: usize,
+    plain: bool,
+}
+
+impl ProseWord {
+    fn read(text: &str) -> Self {
+        let mut shape = WordShape::default();
+        let mut previous = None;
+        for (index, character) in text.char_indices() {
+            if character.is_whitespace() || starts_a_word_after(previous, character) {
+                return Self {
+                    length: index,
+                    plain: shape.plain,
+                };
+            }
+            shape.push(character);
+            previous = Some(character);
         }
-        previous = Some(character);
+        Self {
+            length: text.len(),
+            plain: shape.plain,
+        }
     }
-    word.len()
+}
+
+struct WordShape {
+    letters: usize,
+    closing: usize,
+    plain: bool,
+}
+
+impl Default for WordShape {
+    fn default() -> Self {
+        Self {
+            letters: 0,
+            closing: 0,
+            plain: true,
+        }
+    }
+}
+
+impl WordShape {
+    fn push(&mut self, character: char) {
+        if self.letters == 0 {
+            self.plain = character.is_alphabetic();
+            self.letters = 1;
+        } else if self.closing == 0 && character.is_alphabetic() && !character.is_uppercase() {
+            self.letters = self.letters.saturating_add(1);
+        } else if closes_a_word(character) {
+            self.closing = self.closing.saturating_add(1);
+        } else {
+            self.plain = false;
+        }
+        self.plain = self.plain && self.letters <= LONGEST_PROSE_WORD && self.closing <= LONGEST_CLOSING_RUN;
+    }
 }
 
 fn starts_a_word_after(previous: Option<char>, character: char) -> bool {
@@ -222,36 +268,6 @@ fn ascii_form(character: char) -> Option<char> {
         (Some(piece), None) if piece.is_ascii() => Some(piece),
         _ => None,
     }
-}
-
-fn plain_word_length(word: &str) -> Option<usize> {
-    let mut characters = word.char_indices();
-    let Some((_, first)) = characters.next() else {
-        return Some(0);
-    };
-    if !first.is_alphabetic() {
-        return None;
-    }
-    let mut letters = 1_usize;
-    let mut closing = 0_usize;
-    let mut previous = first;
-    for (index, character) in characters {
-        if character.is_whitespace() || starts_a_word_after(Some(previous), character) {
-            return Some(index);
-        }
-        previous = character;
-        if closing == 0 && character.is_alphabetic() && !character.is_uppercase() {
-            letters = letters.saturating_add(1);
-        } else if closes_a_word(character) {
-            closing = closing.saturating_add(1);
-        } else {
-            return None;
-        }
-        if letters > LONGEST_PROSE_WORD || closing > LONGEST_CLOSING_RUN {
-            return None;
-        }
-    }
-    Some(word.len())
 }
 
 fn closes_a_word(character: char) -> bool {
