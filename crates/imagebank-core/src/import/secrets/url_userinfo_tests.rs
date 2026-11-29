@@ -126,3 +126,20 @@ fn a_disguised_scheme_separator_does_not_hide_a_password() {
 fn a_disguised_cookie_value_keeps_its_label() {
     assert_eq!(scrubbed("cookie: s\u{200b}id=abc"), "cookie: [redacted]");
 }
+
+#[test]
+fn a_disguised_url_keeps_its_path_query_and_fragment_out_of_the_userinfo() {
+    for (text, expected) in [
+        (
+            "https\u{ff1a}//u:p@h.io/x?y=a@b",
+            "https\u{ff1a}//[redacted]@h.io/x?y=a@b",
+        ),
+        (
+            "https\u{ff1a}//u@h.io/x#a@b",
+            "https\u{ff1a}//[redacted]@h.io/x#a@b",
+        ),
+        ("https\u{ff1a}//h.io/p@x", "https\u{ff1a}//h.io/p@x"),
+    ] {
+        assert_eq!(scrubbed(text), expected, "{text}");
+    }
+}
