@@ -97,8 +97,13 @@ fn prose_with_a_spaced_joiner_after_a_secret_word_keeps_its_line() {
 #[test]
 fn a_spaced_joiner_read_as_a_colon_or_an_underscore_still_separates_a_value() {
     for joiner in READ_AS_COLON_OR_UNDERSCORE {
-        let text = format!("pass {joiner} {MARKER}");
-        assert!(!scrub(&text).contains(MARKER), "{} {text:?}", code_point(joiner));
+        let text = format!("pass {joiner} snowy peaks");
+        assert_eq!(
+            scrub(&text),
+            format!("pass {joiner} [redacted]"),
+            "{}",
+            code_point(joiner)
+        );
     }
 }
 
