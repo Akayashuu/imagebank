@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+use super::character_memo::CharacterMemo;
 use super::disguised_tokens::FOLD_CALLS;
 use super::{Redaction, scrub_text};
 
@@ -102,6 +103,21 @@ fn each_distinct_character_is_folded_once_per_text() {
     scrub_text(&text, &mut Redaction::default());
     let calls = FOLD_CALLS.with(Cell::get);
     assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
+}
+
+#[test]
+fn characters_sharing_a_memo_slot_each_keep_their_own_reading() {
+    let mut memo = CharacterMemo::new();
+    let computed = Cell::new(0_usize);
+    let mut read = |character: char| {
+        memo.reading(character, |character| {
+            computed.set(computed.get().saturating_add(1));
+            character
+        })
+    };
+    let readings = ['\u{43a}', '\u{143a}', '\u{43a}', '\u{43a}'].map(&mut read);
+    assert_eq!(readings, ['\u{43a}', '\u{143a}', '\u{43a}', '\u{43a}']);
+    assert_eq!(computed.get(), 3);
 }
 
 #[test]

@@ -41,7 +41,7 @@ const FORKING_UNITS: [&str; 10] = [
     "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
 ];
 
-const REWRITTEN_SHAPE_UNITS: [&str; 13] = [
+const REWRITTEN_SHAPE_UNITS: [&str; 14] = [
     "https://u:p@h ",
     "https://h:1/a@",
     "https://u@",
@@ -55,6 +55,7 @@ const REWRITTEN_SHAPE_UNITS: [&str; 13] = [
     "\u{43a}\u{43e}\u{448}\u{43a}\u{430}-",
     "\u{200b}",
     "\u{ff47}\u{ff48}\u{ff50}_",
+    "\u{43a}\u{143a}-",
 ];
 
 #[test]

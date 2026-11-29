@@ -385,8 +385,10 @@ is redacted and the key is recorded as holding a credential:
   is kept as written. The other shapes that keep a label (`Bearer`,
   `Cookie:`, `Authorization:`) are not read through the view, so a disguised
   cookie value keeps its label: `cookie: s\u{200B}id=abc` becomes
-  `cookie: [redacted]`. Each distinct character
-  is folded at most once per pass over the text;
+  `cookie: [redacted]`. Each distinct character is folded once per pass over
+  the text, unless another character whose code point ends in the same 10
+  bits takes its memo slot: two such characters read in turn are folded
+  again at each turn;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
   or closing bracket, so the rest of the URL, its closing quote and a second
