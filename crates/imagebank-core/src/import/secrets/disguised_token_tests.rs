@@ -186,3 +186,13 @@ fn a_token_found_as_written_inside_a_longer_disguised_one_is_redacted_from_the_d
         "use -\u{200d}[redacted] now"
     );
 }
+
+#[test]
+fn a_halfwidth_voiced_mark_inside_a_token_is_skipped() {
+    for text in [
+        "use ghp_Zq7\u{ff9e}LeakMark9RtYv9BnKx3Hd2Wp now",
+        "use AKIA\u{ff9f}ZQ7LEAKMARK9RTYV now",
+    ] {
+        assert_eq!(scrubbed(text), "use [redacted] now", "{text}");
+    }
+}

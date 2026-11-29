@@ -347,7 +347,8 @@ is redacted and the key is recorded as holding a credential:
   also found when it is disguised. The text is read through a second view in
   which every Default_Ignorable, Format, Nonspacing Mark or Enclosing Mark code
   point (the zero-width U+200B, U+200C, U+200D, U+2060 and U+FEFF among them)
-  is skipped, and every other non-ASCII character whose NFKC form is ASCII
+  is skipped, and so is a character whose NFKC form holds only such points
+  (the halfwidth voiced marks U+FF9E and U+FF9F). Every other non-ASCII character whose NFKC form is ASCII
   reads as that form (the fullwidth `－`, `．` and `ｇ`, so `sk－...` and a
   JWT split by `．` are redacted whole). A dash look-alike from the table the
   key names share (U+2E3A, U+2E3B and U+FE31 read as `-`, U+2017 as `_`)

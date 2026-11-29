@@ -302,7 +302,7 @@ fn ascii_fold(character: char) -> Option<String> {
         .nfkc()
         .filter(|piece| !is_ignorable(*piece))
         .collect();
-    if !compatible.is_empty() && compatible.is_ascii() {
+    if compatible.is_ascii() {
         return Some(compatible);
     }
     let prototype: String = skeleton(character.encode_utf8(&mut [0; 4]))
