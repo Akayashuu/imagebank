@@ -86,7 +86,9 @@ fn a_second_scrub_of_a_redacted_schemeless_password_changes_nothing() {
 
 #[test]
 fn a_second_scrub_rewrites_no_redacted_shape_again() {
+    APPLIED_REWRITES.with(|count| count.set(0));
     let once = scrubbed("ssh admin:hunter2@10.0.0.5 then https://a/c?sig=Zq7LeakMark9 done");
+    assert!(APPLIED_REWRITES.with(Cell::get) > 0);
     APPLIED_REWRITES.with(|count| count.set(0));
     assert_eq!(scrubbed(&once), once);
     assert_eq!(APPLIED_REWRITES.with(Cell::get), 0);
