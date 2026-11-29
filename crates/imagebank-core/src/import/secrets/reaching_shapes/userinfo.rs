@@ -1,0 +1,30 @@
+pub(super) const SCHEMELESS_USERINFO: &str = concat!(
+    r"(?P<lead>^|[^A-Za-z0-9._%+:/@\[-]|[^/]/)",
+    r"(?P<replaced>[A-Za-z0-9._%+-]+:(?:[^\s/]|/[^\s/])\S*)",
+    r"(?P<tail>@(?:",
+    r"\[[0-9A-Fa-f:.]+\]",
+    r"|(?:[0-9]{1,3}\.){3}[0-9]{1,3}\b",
+    r"|(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]*[A-Za-z0-9]\b",
+    r"|(?i:localhost)\b",
+    r"|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?:[0-9]{1,5}\b",
+    r"))",
+);
+
+const ADDRESS_LABELS: &[&str] = &[
+    "author", "bcc", "cc", "contact", "email", "from", "im", "mail", "mailto", "replyto", "sender", "sip",
+    "sips", "tel", "to", "xmpp",
+];
+
+pub(super) fn holds_a_user_to_redact(user_and_password: &str) -> bool {
+    user_and_password
+        .split_once(':')
+        .is_some_and(|(user, _)| names_no_address_label(user))
+}
+
+fn names_no_address_label(user: &str) -> bool {
+    let label = user
+        .bytes()
+        .filter(u8::is_ascii_alphanumeric)
+        .map(|byte| byte.to_ascii_lowercase());
+    !ADDRESS_LABELS.iter().any(|known| known.bytes().eq(label.clone()))
+}

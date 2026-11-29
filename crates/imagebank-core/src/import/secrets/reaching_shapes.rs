@@ -1,8 +1,13 @@
 mod snowflake;
+mod userinfo;
 
-use regex::Regex;
+#[cfg(test)]
+use std::cell::Cell;
+
+use regex::{Captures, Regex};
 
 use self::snowflake::EncodedSnowflake;
+use self::userinfo::{SCHEMELESS_USERINFO, holds_a_user_to_redact};
 
 use super::keyed::{REDACTED, cover, keyed_spans, redact_keyed_values, redact_spans};
 use super::wrapped_value::WrappedValue;
@@ -16,6 +21,11 @@ const PUTTY_KEY_FILE: &str = r"(?s)PuTTY-User-Key-File-[0-9]+:.*?(?:Private-MAC:
 const URL_USERINFO_WITH_PASSWORD: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@:]*:[^\s?#]*@";
 
 const URL_USERINFO: &str = r"(?i)([a-z][a-z0-9+.-]*://)[^\s/@]+@";
+
+const URL_USERINFO_WITH_PASSWORD_IN_VIEW: &str =
+    r"(?i)[a-z][a-z0-9+.-]*://(?P<replaced>[^\s/@:]*:[^\s?#]*)(?P<tail>@)";
+
+const URL_USERINFO_IN_VIEW: &str = r"(?i)[a-z][a-z0-9+.-]*://(?P<replaced>[^\s/@]+)(?P<tail>@)";
 
 const DISCORD_BOT_TOKEN: &str = r"\b[MNO][A-Za-z0-9_-]{23,27}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,}";
 
@@ -70,10 +80,10 @@ const PREFIXED_TOKENS: &str = concat!(
     r")",
 );
 
-struct Shape {
-    pattern: &'static str,
+pub(super) struct Shape {
+    pub(super) pattern: &'static str,
     replacement: &'static str,
-    accepts: fn(&str) -> bool,
+    pub(super) accepts: fn(&str) -> bool,
     reach: Reach,
 }
 
@@ -103,6 +113,10 @@ impl Shape {
     }
 }
 
+fn is_not_redacted(userinfo: &str) -> bool {
+    userinfo != REDACTED
+}
+
 fn first_part_is_a_snowflake(token: &str) -> bool {
     token
         .split('.')
@@ -110,20 +124,66 @@ fn first_part_is_a_snowflake(token: &str) -> bool {
         .is_some_and(|first| EncodedSnowflake::of_token(first).is_a_snowflake())
 }
 
-const SHAPES: [Shape; 9] = [
+const KEPT_TAIL: &str = "tail";
+
+const REPLACED: &str = "replaced";
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static APPLIED_REWRITES: Cell<usize> = const { Cell::new(0) };
+}
+
+const PREFIXED_TOKEN_SHAPE: Shape = Shape::always(PREFIXED_TOKENS, REDACTED);
+
+const DISCORD_BOT_TOKEN_SHAPE: Shape = Shape {
+    pattern: DISCORD_BOT_TOKEN,
+    replacement: REDACTED,
+    accepts: first_part_is_a_snowflake,
+    reach: Reach::MatchEnd,
+};
+
+const TELEGRAM_BOT_TOKEN_SHAPE: Shape = Shape::always(TELEGRAM_BOT_TOKEN, REDACTED);
+
+const SCHEMELESS_USERINFO_SHAPE: Shape = Shape {
+    pattern: SCHEMELESS_USERINFO,
+    replacement: REDACTED,
+    accepts: holds_a_user_to_redact,
+    reach: Reach::MatchEnd,
+};
+
+const URL_USERINFO_WITH_PASSWORD_IN_VIEW_SHAPE: Shape = Shape {
+    pattern: URL_USERINFO_WITH_PASSWORD_IN_VIEW,
+    replacement: REDACTED,
+    accepts: is_not_redacted,
+    reach: Reach::MatchEnd,
+};
+
+const URL_USERINFO_IN_VIEW_SHAPE: Shape = Shape {
+    pattern: URL_USERINFO_IN_VIEW,
+    replacement: REDACTED,
+    accepts: is_not_redacted,
+    reach: Reach::MatchEnd,
+};
+
+pub(super) const DISGUISABLE_SHAPES: [Shape; 6] = [
+    URL_USERINFO_WITH_PASSWORD_IN_VIEW_SHAPE,
+    URL_USERINFO_IN_VIEW_SHAPE,
+    SCHEMELESS_USERINFO_SHAPE,
+    PREFIXED_TOKEN_SHAPE,
+    DISCORD_BOT_TOKEN_SHAPE,
+    TELEGRAM_BOT_TOKEN_SHAPE,
+];
+
+const SHAPES: [Shape; 10] = [
     Shape::always(PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(DASHLESS_PRIVATE_KEY_BLOCK, REDACTED),
     Shape::always(PUTTY_KEY_FILE, REDACTED),
     Shape::always(URL_USERINFO_WITH_PASSWORD, "$1"),
     Shape::always(URL_USERINFO, "$1"),
-    Shape::always(PREFIXED_TOKENS, REDACTED),
-    Shape {
-        pattern: DISCORD_BOT_TOKEN,
-        replacement: REDACTED,
-        accepts: first_part_is_a_snowflake,
-        reach: Reach::MatchEnd,
-    },
-    Shape::always(TELEGRAM_BOT_TOKEN, REDACTED),
+    SCHEMELESS_USERINFO_SHAPE,
+    PREFIXED_TOKEN_SHAPE,
+    DISCORD_BOT_TOKEN_SHAPE,
+    TELEGRAM_BOT_TOKEN_SHAPE,
     Shape {
         pattern: SAS_SIGNATURE,
         replacement: SAS_SIGNATURE_REPLACEMENT,
@@ -164,6 +224,8 @@ impl ReachingShapes {
         if rewrite.0.is_empty() {
             return redact_keyed_values(text);
         }
+        #[cfg(test)]
+        APPLIED_REWRITES.with(|count| count.set(count.get().saturating_add(1)));
         let rewritten = rewrite.applied_to(text);
         let reach_before = rewrite.moved(&keyed_spans(text));
         let spans = union(&reach_before, &keyed_spans(&rewritten));
@@ -177,13 +239,16 @@ impl ReachingShapes {
             .flat_map(|shape| {
                 let mut wrapped = WrappedValue::default();
                 shape.regex.captures_iter(text).filter_map(move |captures| {
-                    let whole = captures.get(0).filter(|whole| (shape.accepts)(whole.as_str()))?;
+                    let (start, match_end) = replaced_range(&captures)?;
+                    text.get(start..match_end)
+                        .filter(|replaced| (shape.accepts)(replaced))?;
                     let mut with = String::new();
                     captures.expand(shape.replacement, &mut with);
-                    let value_start = captures.get(1).map_or(whole.start(), |label| label.end());
-                    let end = shape.reach.end(&mut wrapped, text, value_start, whole.end());
-                    let matched = text.get(whole.start()..end).unwrap_or_default();
-                    Some(Replacement::new(whole.start(), end, matched, with))
+                    let end = shape
+                        .reach
+                        .end(&mut wrapped, text, value_start(&captures, start), match_end);
+                    let matched = text.get(start..end).unwrap_or_default();
+                    Some(Replacement::new(start, end, matched, with))
                 })
             })
             .collect();
@@ -195,6 +260,22 @@ impl ReachingShapes {
         rewrite.place();
         rewrite
     }
+}
+
+fn value_start(captures: &Captures<'_>, replaced_start: usize) -> usize {
+    captures.name(REPLACED).map_or_else(
+        || captures.get(1).map_or(replaced_start, |label| label.end()),
+        |replaced| replaced.start(),
+    )
+}
+
+pub(super) fn replaced_range(captures: &Captures<'_>) -> Option<(usize, usize)> {
+    let whole = captures.get(0)?;
+    let start = captures
+        .name(REPLACED)
+        .map_or(whole.start(), |replaced| replaced.start());
+    let end = captures.name(KEPT_TAIL).map_or(whole.end(), |tail| tail.start());
+    Some((start, end))
 }
 
 fn seal(with: &mut String) {

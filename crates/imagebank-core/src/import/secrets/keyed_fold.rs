@@ -1,11 +1,14 @@
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::mem;
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
+use super::character_memo::CharacterMemo;
 use super::keyed::{
     PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character, is_name_separator,
 };
@@ -118,24 +121,53 @@ impl Readings {
     }
 }
 
+struct FoldedPiece {
+    piece: char,
+    digit: Option<u32>,
+    skeleton: Box<str>,
+}
+
+thread_local! {
+    static FOLDED_PIECES: RefCell<CharacterMemo<Rc<[FoldedPiece]>>> = RefCell::new(CharacterMemo::new());
+}
+
 fn fold_character(character: char, readings: &mut Readings) {
     if character.is_ascii() {
         fold_piece(character, readings);
-    } else {
-        for piece in character.nfkd() {
-            fold_piece(piece, readings);
-        }
+        return;
+    }
+    let pieces = FOLDED_PIECES.with_borrow_mut(|memo| memo.reading(character, folded_pieces_of));
+    for folded in pieces.iter() {
+        push_piece(folded.piece, folded.digit, &folded.skeleton, readings);
     }
 }
 
+fn folded_pieces_of(character: char) -> Rc<[FoldedPiece]> {
+    character
+        .nfkd()
+        .filter(|piece| !is_folded_away(*piece))
+        .map(|piece| FoldedPiece {
+            piece,
+            digit: decimal_value(piece),
+            skeleton: String::from(piece_skeleton(piece)).into_boxed_str(),
+        })
+        .collect()
+}
+
 fn fold_piece(piece: char, readings: &mut Readings) {
-    if is_ignorable(piece) || is_name_separator(piece) {
-        return;
+    if !is_folded_away(piece) {
+        push_piece(piece, decimal_value(piece), &piece_skeleton(piece), readings);
     }
-    let skeleton = piece_skeleton(piece);
-    match decimal_value(piece) {
-        Some(digit) => readings.push_digit(digit, &skeleton),
-        None => readings.push_symbol(piece, &skeleton),
+}
+
+fn is_folded_away(piece: char) -> bool {
+    is_ignorable(piece) || is_name_separator(piece)
+}
+
+fn push_piece(piece: char, digit: Option<u32>, skeleton: &str, readings: &mut Readings) {
+    match digit {
+        Some(digit) => readings.push_digit(digit, skeleton),
+        None => readings.push_symbol(piece, skeleton),
     }
 }
 

@@ -269,6 +269,31 @@ is redacted and the key is recorded as holding a credential:
   `http://h:8080/?to=a@b.example` is kept. Accepted over-redaction: a host
   with a port and an `@` later in the path reads as userinfo, so
   `http://localhost:8080/@scope/pkg` becomes `http://scope/pkg`;
+- a password written as `user:password@host` without a scheme, as in
+  `ssh admin:hunter2@10.0.0.5` or `db user:pw@db.internal:5432`, loses the
+  user with the password and keeps the host: `ssh [redacted]@10.0.0.5`, as
+  the URL rule above drops the user too. The
+  host after the last `@` before the next whitespace must be an address: an
+  IPv4 address, a bracketed IPv6 address, `localhost`, a dotted name whose
+  last label starts with a letter and has two or more characters, or any one
+  label followed by a port (`cache:6379`). The password is everything up to
+  that `@`, so a password holding a `:` or an `@` goes whole. A user glued to
+  a label by a colon goes with it, so `conn:admin:pw@db.internal` becomes
+  `[redacted]@db.internal`. A user right after `//`, `:`, `@` or
+  `[` is not read, so a URL is left to the URL rule above. Prose keeps its
+  ratios and times: `ratio 3:2@60fps`, `time 10:30@home`, `16:9@1080p` and
+  `aspect 4:3@1.5x zoom` are kept, because `60fps`, `home` and `1.5x` are not
+  addresses. A mail label or address scheme before the colon (`mailto`,
+  `mail`, `email`, `from`, `to`, `cc`, `bcc`, `reply-to`, `sender`,
+  `contact`, `author`, `sip`, `sips`, `xmpp`, `tel`, `im`, in any case) is not
+  a user, so `mailto:bob@example.com` and `email:bob@example.com` are kept,
+  and so is `see/mailto:bob@example.com`, since a user starts after a `/`.
+  The label is the whole user, read by its letters and digits in any case,
+  so `Reply-To` and `reply.to` both name `replyto`.
+  Accepted over-redaction: another word glued to an address by a colon, such
+  as `maintainer:bob@example.com`, becomes `[redacted]@example.com`, and a
+  time glued to a dotted name (`10:30@cafe.paris`) becomes
+  `[redacted]@cafe.paris`;
 - a `NAME=value` or `name: value` pair whose name holds a secret word keeps
   the name and loses the value. The name is folded before it is matched:
   literal `\uXXXX` escapes decoded once, before the name is split into words
@@ -318,6 +343,52 @@ is redacted and the key is recorded as holding a credential:
   only start like a prefix (`npm_config_cache`, `ASIAN-FUSION`, `SG. Singapore`,
   `ASIAPACIFICREGION2024`) are kept, because the tail is too short, too long or
   has the wrong charset;
+- a token from the two rules above, a JSON Web Token or a Stripe-style key is
+  also found when it is disguised. The text is read through a second view in
+  which every Default_Ignorable, Format, Nonspacing Mark or Enclosing Mark code
+  point (the zero-width U+200B, U+200C, U+200D, U+2060 and U+FEFF among them)
+  is skipped, and so is a character whose NFKC form holds only such points
+  (the halfwidth voiced marks U+FF9E and U+FF9F). Every other non-ASCII character whose NFKC form is ASCII
+  reads as that form (the fullwidth `－`, `．` and `ｇ`, so `sk－...` and a
+  JWT split by `．` are redacted whole). A dash look-alike from the table the
+  key names share (U+2E3A, U+2E3B and U+FE31 read as `-`, U+2017 as `_`)
+  reads as that symbol, and so does every character whose confusables
+  skeleton is only the katakana prolonged sound mark U+30FC: U+30FC itself,
+  its halfwidth form U+FF70, the em dash U+2014, U+2015, the box lines
+  U+2500 and U+2501 and the CJK `一`. So `skー...` and `sk` then U+2014 then a tail are redacted,
+  while `スーパー` is kept since no token shape matches it. Any other
+  character whose confusables skeleton is an ASCII character reads as that
+  character, in the same case when the skeleton has an upper and a lower
+  form. So `ghр_` with a Cyrillic `р`,
+  `ｇｈｐ_`, `AKΙA` with a Greek `Ι`, `nрm_`, and `ghp_` or a JWT split by a
+  zero-width space are redacted. Only the span of the original text that the
+  disguised token covers is replaced, so the characters around it (a Cyrillic
+  word, `東京`, `café`, a zero-width joiner outside the token) are kept as
+  written. A match whose span is plain ASCII is left to the rules above only
+  when the same rule, run on the text as written, finds that exact token. A
+  zero-width joiner, a combining mark or a variation selector glued before a
+  token, or after an `AKIA` or `ASIA` key, hides the word boundary from the
+  rules above, so the token is redacted from the view and the glued character
+  is kept: `-\u{200D}ghp_...` becomes `-\u{200D}[redacted]`. Words in other
+  scripts are kept because a match still needs the provider's
+  prefix, charset and length (`ск-мостовая` is kept). The schemeless
+  `user:password@host` shape above is read through the same view, so
+  `ssh josé:hunter2@10.0.0.5`, a zero-width character in the user or the
+  host, a fullwidth `＠` or `：`, fullwidth digits or a Cyrillic `а` in the
+  host do not hide a password, while `café 3:2@60fps` and
+  `mailto:josé@example.com` are kept. The URL userinfo shapes are read
+  through the view as well, so a zero-width character, a soft hyphen or a
+  fullwidth `：` between the scheme and `//` does not hide a password:
+  `https\u{200B}://admin:hunter2@db.example.com/x` becomes
+  `https\u{200B}://[redacted]@db.example.com/x`. There the user and the
+  password become `[redacted]` and the `@` stays, since the disguised scheme
+  is kept as written. The other shapes that keep a label (`Bearer`,
+  `Cookie:`, `Authorization:`) are not read through the view, so a disguised
+  cookie value keeps its label: `cookie: s\u{200B}id=abc` becomes
+  `cookie: [redacted]`. Each distinct character is folded once per pass over
+  the text, unless another character whose code point ends in the same 10
+  bits takes its memo slot: two such characters read in turn are folded
+  again at each turn;
 - the value of a SAS signature parameter (`?sig=`, `&sig=` or `;sig=`) is
   replaced up to the next `&`, `#`, whitespace, quote, angle bracket or square
   or closing bracket, so the rest of the URL, its closing quote and a second

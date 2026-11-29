@@ -1,7 +1,9 @@
+use std::cell::Cell;
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use super::{Redaction, scrub_text};
+use crate::confusables::SKELETON_CALLS;
 
 const MARKER: &str = "Zq7LeakMark";
 const KIB: usize = 1024;
@@ -39,13 +41,21 @@ const FORKING_UNITS: [&str; 10] = [
     "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
 ];
 
-const REWRITTEN_SHAPE_UNITS: [&str; 6] = [
+const REWRITTEN_SHAPE_UNITS: [&str; 14] = [
     "https://u:p@h ",
     "https://h:1/a@",
     "https://u@",
     "npm_Zq7LeakMark9RtYv9BnKx3HdQw4Ez5Sx6Dc7F ",
     "MTA5NzQ2NzM2NjU0NzgwODI2Nw.GhLm7q.Zq7LeakMark9RtYv9BnKx3HdQw4Ez5S ",
     "x?sig=ab&",
+    "u:p@h.io ",
+    "u:p@",
+    "gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd ",
+    "g\u{200b}hp_Zq7LeakMark9RtYv9BnKx3Hd ",
+    "\u{43a}\u{43e}\u{448}\u{43a}\u{430}-",
+    "\u{200b}",
+    "\u{ff47}\u{ff48}\u{ff50}_",
+    "\u{43a}\u{143a}-",
 ];
 
 #[test]
@@ -248,4 +258,18 @@ fn each_long_secret_word_after_a_key_longer_than_any_window_is_redacted() {
         })
         .collect();
     assert!(leaking.is_empty(), "leaked after a 600-char key: {leaking:?}");
+}
+
+#[test]
+fn each_distinct_character_of_a_long_key_is_folded_once() {
+    let text = "\u{43a}\u{43e}\u{448}\u{43a}\u{430}-".repeat(20_000);
+    let characters = text.chars().count();
+    SKELETON_CALLS.with(|calls| calls.set(0));
+    scrub_text(&text, &mut Redaction::default());
+    let calls = SKELETON_CALLS.with(Cell::get);
+    assert!(calls > 0, "no skeleton counted");
+    assert!(
+        calls.saturating_mul(100) <= characters,
+        "{calls} skeletons for {characters} characters"
+    );
 }
