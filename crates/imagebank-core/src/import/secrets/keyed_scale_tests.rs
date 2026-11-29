@@ -267,6 +267,7 @@ fn each_distinct_character_of_a_long_key_is_folded_once() {
     SKELETON_CALLS.with(|calls| calls.set(0));
     scrub_text(&text, &mut Redaction::default());
     let calls = SKELETON_CALLS.with(Cell::get);
+    assert!(calls > 0, "no skeleton counted");
     assert!(
         calls.saturating_mul(100) <= characters,
         "{calls} skeletons for {characters} characters"

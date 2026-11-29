@@ -102,6 +102,7 @@ fn each_distinct_character_is_folded_once_per_text() {
     FOLD_CALLS.with(|calls| calls.set(0));
     scrub_text(&text, &mut Redaction::default());
     let calls = FOLD_CALLS.with(Cell::get);
+    assert!(calls > 0, "no fold counted");
     assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
 }
 
