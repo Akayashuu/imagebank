@@ -370,13 +370,14 @@ letter of an uncased script such as CJK, or the start of the text. A compound,
 snake case, camel case, dashed, dotted, all-caps or capitalised name is an
 identifier, so its punctuation stays a separator: `client_secret, x`,
 `db_password - x`, `AccountKey, x`, `PASSWORD, x`, `Password. x`, `passwd, x`
-and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a
-compatibility or look-alike form of one) followed by whitespace or the end of
-the text, a run of hyphens with whitespace on both sides, an em dash (U+2014,
-U+2015, U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
-bracket, `!` or `?`. So `a mountain pass, snowy peaks`, `the token. A gold coin`,
-`(a secret) door`, `a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy
-peaks` and `pass` U+3001 `snowy` keep their line. The same punctuation is still a
+and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`,
+`.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or look-alike form
+of one) followed by whitespace or the end of the text, a run of hyphens with
+whitespace on both sides, an em dash (U+2014, U+2015, U+2E3A, U+2E3B, U+FE31)
+and a CJK full-width comma, full stop, closing bracket, `!` or `?`. So
+`a mountain pass, snowy peaks`, `the token. A gold coin`, `(a secret) door`,
+`a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy peaks` and
+`pass` U+3001 `snowy` keep their line. The same punctuation is still a
 separator when any word of the clause after it is not a plain word. The clause
 starts at the first word after the punctuation, on the same line or a later
 one, and runs to the end of that line, past any further commas or full stops,
@@ -432,20 +433,20 @@ private key block, redacted whole through its END line or to the end of the
 text, a quoted value after a secret word, redacted through its closing
 quote, and a wrapped value. A value is wrapped when a SAS signature of at least
 16 characters after `sig=` runs to the end of its line (a shorter one, such as
-`?sig=abc`, keeps the next line), or when an unquoted value after a secret word ends its
-line with at least 16 characters of a base64 or query alphabet (letters,
-digits, `+`, `/`, `=`, `%`, `&`, `;`, `.`, `_`, `~`, `-`) and no trailing
-space. Each following line that holds a single piece of that alphabet,
+`?sig=abc`, keeps the next line), or when an unquoted value after a secret word
+ends its line with at least 16 characters of a base64 or query alphabet
+(letters, digits, `+`, `/`, `=`, `%`, `&`, `;`, `.`, `_`, `~`, `-`) and no
+trailing space. Each following line that holds a single piece of that alphabet,
 indented or not, with a digit or one of `+`, `/`, `=`, `%`, `&`, `;`, and at
 least 16 characters long, is redacted with it. A shorter piece is redacted
 only when it ends in `=` or `%3D` padding, and it ends the value. The first line
 that does not qualify, such as a prose line, a line with a space or a short
 word, is kept. So `AccountKey=` then a 40 character base64 line then its
 second half on the next line then `the image shows a lake` loses both base64
-lines and keeps the last one. A private key block, a URL password or a provider token that is
-removed keeps the reach of any secret word inside it: what that word would
-have redacted after it, on its line or on the next, is redacted all the same.
-Every other rule stops at the first line break:
+lines and keeps the last one. A private key block, a URL password or a provider
+token that is removed keeps the reach of any secret word inside it: what that
+word would have redacted after it, on its line or on the next, is redacted all
+the same. Every other rule stops at the first line break:
 `password: hunter2` then `  tail-of-the-secret` on the next line loses
 `hunter2` and keeps the second line. A newline between the separator and the
 value is skipped, so `password:` then `hunter2` on the next line loses
