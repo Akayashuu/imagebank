@@ -93,10 +93,10 @@ fn a_second_scrub_rewrites_no_redacted_shape_again() {
     assert_eq!(scrubbed(&once), once);
     assert_eq!(APPLIED_REWRITES.with(Cell::get), 0);
     for text in ["https\u{ff1a}//u:p@h.io", "https\u{ff1a}//u@h.io"] {
-        let once = scrubbed(text);
-        assert_eq!(once, "https\u{ff1a}//[redacted]@h.io");
-        assert_eq!(DISGUISED_TOKENS.redact(&once), None, "{text}");
-        assert_eq!(scrubbed(&once), once);
+        let redacted_url = scrubbed(text);
+        assert_eq!(redacted_url, "https\u{ff1a}//[redacted]@h.io");
+        assert_eq!(DISGUISED_TOKENS.redact(&redacted_url), None, "{text}");
+        assert_eq!(scrubbed(&redacted_url), redacted_url);
     }
 }
 
