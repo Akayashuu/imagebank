@@ -17,7 +17,7 @@ use super::{CREDENTIAL_SHAPES, REDACTED};
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static SKELETON_CALLS: Cell<usize> = const { Cell::new(0) };
+    pub(super) static FOLD_CALLS: Cell<usize> = const { Cell::new(0) };
 }
 
 thread_local! {
@@ -293,7 +293,7 @@ fn reading_of(character: char) -> Reading {
 
 fn ascii_fold(character: char) -> Option<String> {
     #[cfg(test)]
-    SKELETON_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
+    FOLD_CALLS.with(|calls| calls.set(calls.get().saturating_add(1)));
     let symbol = look_alike_symbol(character);
     if symbol != character {
         return Some(String::from(symbol));

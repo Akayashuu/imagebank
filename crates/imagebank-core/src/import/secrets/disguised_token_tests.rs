@@ -1,6 +1,6 @@
 use std::cell::Cell;
 
-use super::disguised_tokens::SKELETON_CALLS;
+use super::disguised_tokens::FOLD_CALLS;
 use super::{Redaction, scrub_text};
 
 const ZERO_WIDTHS: [char; 5] = ['\u{200b}', '\u{200c}', '\u{200d}', '\u{2060}', '\u{feff}'];
@@ -98,9 +98,9 @@ fn each_distinct_character_is_folded_once_per_text() {
         "{} gh\u{440}_Zq7LeakMark9RtYv9BnKx3Hd",
         "\u{43a}\u{43e}\u{448}\u{43a}\u{430} ".repeat(20_000)
     );
-    SKELETON_CALLS.with(|calls| calls.set(0));
+    FOLD_CALLS.with(|calls| calls.set(0));
     scrub_text(&text, &mut Redaction::default());
-    let calls = SKELETON_CALLS.with(Cell::get);
+    let calls = FOLD_CALLS.with(Cell::get);
     assert!(calls <= 6 * super::MAX_REDACTION_PASSES, "{calls} folds");
 }
 
