@@ -148,7 +148,7 @@ fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() 
     assert_eq!(leaking, Vec::<&str>::new());
 }
 
-const SECRETS_LATER_IN_THE_CLAUSE: [&str; 13] = [
+const SECRETS_LATER_IN_THE_CLAUSE: [&str; 16] = [
     "my wifi password, which is Zq7LeakMark&3",
     "password, which is Zq7LeakMark9f8",
     "password - use Zq7LeakMark",
@@ -162,6 +162,9 @@ const SECRETS_LATER_IN_THE_CLAUSE: [&str; 13] = [
     "password, which is nice, Zq7LeakMark",
     "password, which is nice. zq7leakmark",
     "a mountain pass, cinematic lighting, 4k Zq7LeakMark",
+    "password, snowy\u{2014}Zq7LeakMark",
+    "password\u{3001}snowy\u{3001}Zq7LeakMark",
+    "pass, a\u{3002}Zq7LeakMark",
 ];
 
 #[test]
