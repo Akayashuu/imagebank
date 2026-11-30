@@ -290,6 +290,8 @@ mod digit_look_alike_tests;
 #[cfg(test)]
 mod disguised_token_tests;
 #[cfg(test)]
+mod folded_suffix_key_tests;
+#[cfg(test)]
 mod glued_pass_word_tests;
 #[cfg(test)]
 mod glued_token_tests;

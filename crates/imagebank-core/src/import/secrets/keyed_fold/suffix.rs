@@ -1,5 +1,12 @@
-use super::decimal_value;
-use crate::import::secrets::keyed::is_unspaced_letter;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::slice;
+
+use unicode_normalization::UnicodeNormalization;
+
+use super::{decimal_value, piece_skeleton};
+use crate::import::secrets::character_memo::CharacterMemo;
+use crate::import::secrets::keyed::{is_ignorable, is_unspaced_letter};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Suffix {
@@ -19,16 +26,101 @@ enum Step {
 }
 
 impl Step {
-    fn of(decoded: char) -> Self {
-        if decimal_value(decoded).is_some() {
+    fn of(piece: char) -> Self {
+        if decimal_value(piece).is_some() {
             return Self::Digit;
         }
-        match decoded {
-            'e' | 'E' => Self::LetterE,
-            's' | 'S' => Self::LetterS,
-            _ => Self::Other,
+        let skeleton = piece_skeleton(piece);
+        if skeleton.eq_ignore_ascii_case("e") {
+            Self::LetterE
+        } else if skeleton.eq_ignore_ascii_case("s") {
+            Self::LetterS
+        } else {
+            Self::Other
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Case {
+    Upper,
+    Lower,
+    Uncased,
+}
+
+impl Case {
+    fn of(piece: char) -> Self {
+        if piece.is_uppercase() {
+            Self::Upper
+        } else if piece.is_lowercase() {
+            Self::Lower
+        } else {
+            Self::Uncased
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct SuffixPiece {
+    step: Step,
+    case: Case,
+    unspaced: bool,
+    alphabetic: bool,
+}
+
+impl SuffixPiece {
+    fn of(piece: char, unspaced: bool) -> Self {
+        Self {
+            step: Step::of(piece),
+            case: Case::of(piece),
+            unspaced,
+            alphabetic: piece.is_alphabetic(),
+        }
+    }
+}
+
+pub(super) enum SuffixPieces {
+    One(SuffixPiece),
+    Many(Rc<[SuffixPiece]>),
+}
+
+impl SuffixPieces {
+    pub(super) fn of(decoded: char) -> Self {
+        if decoded.is_ascii() {
+            return Self::One(SuffixPiece::of(decoded, false));
+        }
+        Self::Many(SUFFIX_PIECES.with_borrow_mut(|memo| memo.reading(decoded, folded_suffix_pieces)))
+    }
+
+    pub(super) fn as_slice(&self) -> &[SuffixPiece] {
+        match self {
+            Self::One(piece) => slice::from_ref(piece),
+            Self::Many(pieces) => pieces,
+        }
+    }
+}
+
+thread_local! {
+    static SUFFIX_PIECES: RefCell<CharacterMemo<Rc<[SuffixPiece]>>> = RefCell::new(CharacterMemo::new());
+}
+
+fn folded_suffix_pieces(character: char) -> Rc<[SuffixPiece]> {
+    let unspaced_character = is_unspaced_letter(character);
+    let pieces: Vec<SuffixPiece> = character
+        .nfkd()
+        .filter(|piece| !is_ignorable(*piece))
+        .enumerate()
+        .map(|(index, piece)| {
+            SuffixPiece::of(
+                piece,
+                is_unspaced_letter(piece) || (index == 0 && unspaced_character),
+            )
+        })
+        .collect();
+    if pieces.is_empty() {
+        return Rc::from([SuffixPiece::of(character, unspaced_character)]);
+    }
+    pieces.into()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -41,10 +133,10 @@ enum Previous {
 }
 
 impl Previous {
-    fn of(raw: char, decoded: char, step: Step) -> Self {
-        if is_unspaced_letter(decoded) {
+    fn of(piece: SuffixPiece) -> Self {
+        if piece.unspaced {
             Self::UnspacedLetter
-        } else if raw.is_lowercase() || step == Step::Digit {
+        } else if piece.case == Case::Lower || piece.step == Step::Digit {
             Self::LowercaseOrDigit
         } else {
             Self::Other
@@ -85,30 +177,23 @@ impl SuffixMark {
         true
     }
 
-    pub(super) fn needs_the_prefix(self, raw: char, decoded: char) -> bool {
-        let starts_a_suffix = self.suffix == Suffix::None
-            && self.previous != Previous::Space
-            && Step::of(decoded) != Step::Other;
-        let starts_a_glued_word = (self.starts_a_camel_word(raw) || self.starts_an_unspaced_word(decoded))
-            && !self.holds_a_secret();
-        starts_a_suffix || starts_a_glued_word
+    pub(super) fn needs_the_prefix(self, piece: SuffixPiece) -> bool {
+        let starts_a_suffix =
+            self.suffix == Suffix::None && self.previous != Previous::Space && piece.step != Step::Other;
+        starts_a_suffix || (self.starts_a_glued_word(piece) && !self.holds_a_secret())
     }
 
-    fn starts_a_camel_word(self, raw: char) -> bool {
-        raw.is_uppercase() && self.previous == Previous::LowercaseOrDigit
+    fn starts_a_glued_word(self, piece: SuffixPiece) -> bool {
+        let camel = piece.case == Case::Upper && self.previous == Previous::LowercaseOrDigit;
+        let unspaced = piece.unspaced && !matches!(self.previous, Previous::Space | Previous::UnspacedLetter);
+        camel || unspaced
     }
 
-    fn starts_an_unspaced_word(self, decoded: char) -> bool {
-        !matches!(self.previous, Previous::Space | Previous::UnspacedLetter) && is_unspaced_letter(decoded)
-    }
-
-    pub(super) fn push(&mut self, raw: char, decoded: char, prefix_names_a_secret: bool) {
-        if (self.starts_a_camel_word(raw) || self.starts_an_unspaced_word(decoded))
-            && (self.holds_a_secret() || prefix_names_a_secret)
-        {
+    pub(super) fn push(&mut self, piece: SuffixPiece, prefix_names_a_secret: bool) {
+        if self.starts_a_glued_word(piece) && (self.holds_a_secret() || prefix_names_a_secret) {
             self.marked = true;
         }
-        let step = Step::of(decoded);
+        let step = piece.step;
         let started =
             self.suffix == Suffix::None && self.previous != Previous::Space && prefix_names_a_secret;
         self.suffix = match (self.suffix, step) {
@@ -119,11 +204,11 @@ impl SuffixMark {
             (Suffix::Digits, Step::LetterE) => Suffix::PluralE,
             (Suffix::Digits | Suffix::PluralE, Step::LetterS) => Suffix::Plural,
             (Suffix::Digits | Suffix::Plural, Step::Other) => {
-                self.marked |= !decoded.is_alphabetic();
+                self.marked |= !piece.alphabetic;
                 Suffix::None
             }
             _ => Suffix::None,
         };
-        self.previous = Previous::of(raw, decoded, step);
+        self.previous = Previous::of(piece);
     }
 }

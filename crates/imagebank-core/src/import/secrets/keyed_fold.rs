@@ -14,7 +14,7 @@ use super::keyed::{
     is_name_separator,
 };
 use crate::confusables::skeleton_of;
-use suffix::SuffixMark;
+use suffix::{SuffixMark, SuffixPieces};
 use tail::FoldedTail;
 use unescaper::Unescaper;
 
@@ -314,8 +314,12 @@ impl KeyNames {
     fn push(&mut self, raw: char) {
         let decoded = as_key_symbol(raw);
         if self.suffix.begin(decoded) {
-            let prefix_names_a_secret = self.suffix.needs_the_prefix(raw, decoded) && self.names_a_secret();
-            self.suffix.push(raw, decoded, prefix_names_a_secret);
+            let pieces = SuffixPieces::of(decoded);
+            for (index, piece) in pieces.as_slice().iter().enumerate() {
+                let prefix_names_a_secret =
+                    index == 0 && self.suffix.needs_the_prefix(*piece) && self.names_a_secret();
+                self.suffix.push(*piece, prefix_names_a_secret);
+            }
         }
         fold_character(decoded, &mut self.whole);
         let symbol = leet_symbol(decoded).is_some();

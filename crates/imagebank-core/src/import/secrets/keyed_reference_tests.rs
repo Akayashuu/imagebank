@@ -16,7 +16,7 @@ const TOKENS: &[&str] = &[
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
-    "e", "\u{3005}", "\u{309d}",
+    "e", "\u{3005}", "\u{309d}", "\u{ff53}", "\u{0455}", "\u{00b2}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -139,18 +139,71 @@ fn reference_last_word_start(decoded: &str) -> usize {
         .map_or(0, |(index, character)| index.saturating_add(character.len_utf8()))
 }
 
-fn reference_trim_digits(text: &str) -> &str {
-    text.trim_end_matches(|character: char| decimal_value(character).is_some())
+#[derive(Clone, Copy)]
+struct ReferencePiece {
+    piece: char,
+    start: usize,
+    first: bool,
+}
+
+fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
+    let mut pieces = Vec::new();
+    for (index, character) in decoded.get(from..).unwrap_or_default().char_indices() {
+        let mut folded: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+        if folded.is_empty() {
+            folded.push(character);
+        }
+        for (position, piece) in folded.into_iter().enumerate() {
+            pieces.push(ReferencePiece {
+                piece,
+                start: from.saturating_add(index),
+                first: position == 0,
+            });
+        }
+    }
+    pieces
+}
+
+fn reference_step(piece: char) -> char {
+    if decimal_value(piece).is_some() {
+        return 'd';
+    }
+    match skeleton_of(&piece.to_string()).to_lowercase().as_str() {
+        "e" => 'e',
+        "s" => 's',
+        _ => '?',
+    }
 }
 
 fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
     let start = reference_last_word_start(decoded);
-    let after_digits = reference_trim_digits(decoded);
-    let bare_plurals = [after_digits.strip_suffix('s'), after_digits.strip_suffix("es")];
-    let mut prefixes = bare_plurals.into_iter().flatten().map(reference_trim_digits);
-    let digits_only = (after_digits.len() < decoded.len()).then_some(after_digits);
-    prefixes.any(|prefix| prefix.len() > start && reference_reads_a_secret(prefix))
-        || digits_only.is_some_and(|prefix| prefix.len() > start && reference_reads_a_secret(prefix))
+    let pieces = reference_pieces(decoded, start);
+    let steps: Vec<char> = pieces.iter().map(|piece| reference_step(piece.piece)).collect();
+    let before_digits = |end: usize| {
+        let digits = steps
+            .get(..end)
+            .unwrap_or_default()
+            .iter()
+            .rev()
+            .take_while(|step| **step == 'd')
+            .count();
+        end.saturating_sub(digits)
+    };
+    let reads_before = |split: usize| {
+        split > 0
+            && pieces
+                .get(split)
+                .filter(|piece| piece.first)
+                .and_then(|piece| decoded.get(..piece.start))
+                .is_some_and(reference_reads_a_secret)
+    };
+    let after_digits = before_digits(steps.len());
+    let plural_starts = [1_usize, 2].into_iter().filter_map(|width| {
+        let begin = after_digits.checked_sub(width)?;
+        matches!(steps.get(begin..after_digits)?, ['s'] | ['e', 's']).then_some(begin)
+    });
+    (after_digits < steps.len() && reads_before(after_digits))
+        || plural_starts.map(before_digits).any(reads_before)
 }
 
 fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {

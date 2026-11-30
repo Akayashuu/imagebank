@@ -332,7 +332,10 @@ is redacted and the key is recorded as holding a credential:
   `secrets`, `tokens`, `passes`), or an uppercase letter that starts a
   camelCase word (`SecretKey`, `passwordConfirm`, `tokenValue`,
   `apiKeyValue`, `SecretString`) names a secret too, and so does the rest of
-  that word (`passwordHash_v2:`). A lowercase suffix that is not a plural does
+  that word (`passwordHash_v2:`). The suffix is read on the folded name, so a
+  letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a
+  digit that folds to one (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and
+  `pass²=x` lose `x`. A lowercase suffix that is not a plural does
   not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue` and
   `passwordless: true` are kept. The suffix ends at whitespace, so
   `a passwordManager daily, x` is kept. A letter of a script written without
