@@ -29,3 +29,14 @@ fn a_code_point_the_fold_drops_between_a_secret_word_and_its_suffix_still_names_
         .collect();
     assert_eq!(leaking, Vec::<String>::new());
 }
+
+#[test]
+fn a_tatweel_inside_a_secret_word_is_dropped_by_the_fold() {
+    let texts =
+        ["pa\u{0640}ssword: ", "to\u{0640}ken: ", "secre\u{0640}t="].map(|key| format!("{key}{MARKER}"));
+    let leaking: Vec<String> = texts
+        .into_iter()
+        .filter(|text| scrub(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<String>::new());
+}
