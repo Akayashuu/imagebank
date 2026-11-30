@@ -1,4 +1,5 @@
 use super::decimal_value;
+use crate::import::secrets::keyed::is_unspaced_letter;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Suffix {
@@ -30,12 +31,32 @@ impl Step {
     }
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Previous {
+    #[default]
+    Other,
+    Space,
+    LowercaseOrDigit,
+    UnspacedLetter,
+}
+
+impl Previous {
+    fn of(raw: char, decoded: char, step: Step) -> Self {
+        if is_unspaced_letter(decoded) {
+            Self::UnspacedLetter
+        } else if raw.is_lowercase() || step == Step::Digit {
+            Self::LowercaseOrDigit
+        } else {
+            Self::Other
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct SuffixMark {
     suffix: Suffix,
     marked: bool,
-    after_space: bool,
-    after_lowercase: bool,
+    previous: Previous,
 }
 
 impl SuffixMark {
@@ -55,29 +76,41 @@ impl SuffixMark {
         if decoded.is_whitespace() {
             self.marked |= self.ends_a_suffix();
             self.suffix = Suffix::None;
-            self.after_space = true;
-            self.after_lowercase = false;
+            self.previous = Previous::Space;
             return false;
         }
-        if self.after_space {
+        if self.previous == Previous::Space {
             self.marked = false;
         }
         true
     }
 
     pub(super) fn needs_the_prefix(self, raw: char, decoded: char) -> bool {
-        let starts_a_suffix =
-            self.suffix == Suffix::None && !self.after_space && Step::of(decoded) != Step::Other;
-        let starts_a_camel_word = raw.is_uppercase() && self.after_lowercase && !self.holds_a_secret();
-        starts_a_suffix || starts_a_camel_word
+        let starts_a_suffix = self.suffix == Suffix::None
+            && self.previous != Previous::Space
+            && Step::of(decoded) != Step::Other;
+        let starts_a_glued_word = (self.starts_a_camel_word(raw) || self.starts_an_unspaced_word(decoded))
+            && !self.holds_a_secret();
+        starts_a_suffix || starts_a_glued_word
+    }
+
+    fn starts_a_camel_word(self, raw: char) -> bool {
+        raw.is_uppercase() && self.previous == Previous::LowercaseOrDigit
+    }
+
+    fn starts_an_unspaced_word(self, decoded: char) -> bool {
+        !matches!(self.previous, Previous::Space | Previous::UnspacedLetter) && is_unspaced_letter(decoded)
     }
 
     pub(super) fn push(&mut self, raw: char, decoded: char, prefix_names_a_secret: bool) {
-        if raw.is_uppercase() && self.after_lowercase && (self.holds_a_secret() || prefix_names_a_secret) {
+        if (self.starts_a_camel_word(raw) || self.starts_an_unspaced_word(decoded))
+            && (self.holds_a_secret() || prefix_names_a_secret)
+        {
             self.marked = true;
         }
         let step = Step::of(decoded);
-        let started = self.suffix == Suffix::None && !self.after_space && prefix_names_a_secret;
+        let started =
+            self.suffix == Suffix::None && self.previous != Previous::Space && prefix_names_a_secret;
         self.suffix = match (self.suffix, step) {
             (Suffix::None, Step::Digit) if started => Suffix::Digits,
             (Suffix::None, Step::LetterE) if started => Suffix::PluralE,
@@ -91,7 +124,6 @@ impl SuffixMark {
             }
             _ => Suffix::None,
         };
-        self.after_space = false;
-        self.after_lowercase = raw.is_lowercase() || step == Step::Digit;
+        self.previous = Previous::of(raw, decoded, step);
     }
 }

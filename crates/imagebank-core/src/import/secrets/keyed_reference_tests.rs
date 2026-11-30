@@ -4,7 +4,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
     LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
-    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
+    is_key_character, is_name_separator, is_separator, is_unspaced_letter, keyed_spans, value_after,
 };
 use super::keyed_fold::decimal_value;
 use crate::confusables::skeleton_of;
@@ -16,7 +16,7 @@ const TOKENS: &[&str] = &[
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
-    "e",
+    "e", "\u{3005}", "\u{309d}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -125,7 +125,7 @@ fn reference_names_a_secret(key: &str) -> bool {
     reference_reads_a_secret(&decoded)
         || reference_reads_a_secret(after_last_symbol)
         || reference_suffix_follows_a_secret(&decoded)
-        || reference_camel_word_follows_a_secret(&decoded)
+        || reference_glued_word_follows_a_secret(&decoded)
         || reference_symbol_run_ends(&decoded)
             .filter_map(|end| decoded.get(end..))
             .any(|rest| PASS_WORDS.contains(&reference_fold_name(rest).as_str()))
@@ -153,13 +153,15 @@ fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
         || digits_only.is_some_and(|prefix| prefix.len() > start && reference_reads_a_secret(prefix))
 }
 
-fn reference_camel_word_follows_a_secret(decoded: &str) -> bool {
+fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
     let start = reference_last_word_start(decoded);
     let word = decoded.get(start..).unwrap_or_default();
     word.char_indices()
         .zip(word.chars().skip(1))
         .filter(|((_, before), after)| {
-            (before.is_lowercase() || decimal_value(*before).is_some()) && after.is_uppercase()
+            let camel = (before.is_lowercase() || decimal_value(*before).is_some()) && after.is_uppercase();
+            let unspaced = is_unspaced_letter(*after) && !is_unspaced_letter(*before);
+            camel || unspaced
         })
         .any(|((index, before), _)| {
             decoded

@@ -324,6 +324,8 @@ mod suffixed_key_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod unspaced_letter_key_tests;
+#[cfg(test)]
 mod url_userinfo_tests;
 #[cfg(test)]
 mod wrapped_value_tests;

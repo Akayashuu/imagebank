@@ -29,6 +29,17 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
+const ITERATION_MARKS: [char; 12] = [
+    '\u{3005}', '\u{3031}', '\u{3032}', '\u{3033}', '\u{3034}', '\u{3035}', '\u{303b}', '\u{309d}',
+    '\u{309e}', '\u{30fd}', '\u{30fe}', '\u{a015}',
+];
+
+pub(super) fn is_unspaced_letter(character: char) -> bool {
+    !character.is_ascii()
+        && (ITERATION_MARKS.contains(&character)
+            || CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::OtherLetter)
+}
+
 pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[
     "bandpass",
     "bypass",

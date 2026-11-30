@@ -335,8 +335,14 @@ is redacted and the key is recorded as holding a credential:
   that word (`passwordHash_v2:`). A lowercase suffix that is not a plural does
   not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue` and
   `passwordless: true` are kept. The suffix ends at whitespace, so
-  `a passwordManager daily, x` is kept. Such a secret word may be wrapped
-  in quotes and may have spaces, tabs, a newline or a no-break
+  `a passwordManager daily, x` is kept. A letter of a script written without
+  word spacing (General Category Lo, which holds Han, Kana, Hangul, Thai,
+  Arabic and Hebrew letters, or an iteration mark such as U+3005 `々`, U+303B
+  or U+309D) glued after a secret word names a secret as well, so
+  `password々: x` and `pass山道: x` lose `x`, and so does `passwordª: x`
+  since `ª` is Lo too. After whitespace or a plain word it does not:
+  `pass 山道: north` and `passage山: north` are kept. Such a secret word may
+  be wrapped in quotes and may have spaces, tabs, a newline or a no-break
   space before its value. The rest of the line after its separator is
   replaced, whatever its words, so `password: correct horse battery staple`
   loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
