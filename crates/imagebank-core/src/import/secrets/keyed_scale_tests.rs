@@ -23,6 +23,15 @@ fn fastest_scrub_duration(text: &str) -> Duration {
         .unwrap_or_default()
 }
 
+fn fastest_scrub_durations_in_turn(first: &str, second: &str) -> (Duration, Duration) {
+    (0..TIMED_RUNS)
+        .map(|_| (scrub_duration(first), scrub_duration(second)))
+        .fold(
+            (Duration::MAX, Duration::MAX),
+            |(first_best, second_best), (first, second)| (first_best.min(first), second_best.min(second)),
+        )
+}
+
 fn hostile(unit: &str, bytes: usize) -> String {
     unit.repeat(bytes.checked_div(unit.len()).unwrap_or(0))
 }
@@ -123,8 +132,7 @@ fn hostile_shapes(bytes: usize) -> impl Iterator<Item = (&'static str, String)> 
 #[ignore = "release budget: run with --release --include-ignored"]
 fn hostile_shapes_scale_linearly() {
     for ((name, small), (_, doubled)) in hostile_shapes(MIB).zip(hostile_shapes(2 * MIB)) {
-        let first = fastest_scrub_duration(&small);
-        let second = fastest_scrub_duration(&doubled);
+        let (first, second) = fastest_scrub_durations_in_turn(&small, &doubled);
         assert!(
             second <= first * DOUBLED_COST_RATIO,
             "{name}: 1 MiB {first:?}, 2 MiB {second:?}"
