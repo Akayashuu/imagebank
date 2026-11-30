@@ -332,7 +332,10 @@ is redacted and the key is recorded as holding a credential:
   `secrets`, `tokens`, `passes`), or an uppercase letter that starts a
   camelCase word (`SecretKey`, `passwordConfirm`, `tokenValue`,
   `apiKeyValue`, `SecretString`) names a secret too, and so does the rest of
-  that word (`passwordHash_v2:`). The suffix is read on the folded name, so a
+  that word (`passwordHash_v2:`). An all caps secret word followed by a
+  camelCase word counts the same way, the last capital of the run starting
+  the camel word: `PASSWORDValue`, `TOKENId` and `APIKEYValue` name a
+  secret, while `TOKENizer` is kept. The suffix is read on the folded name, so a
   letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a
   digit that folds to one (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and
   `pass²=x` lose `x`. A code point the fold drops (a zero width space, a

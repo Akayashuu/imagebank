@@ -126,17 +126,29 @@ enum Previous {
     Space,
     LowercaseOrDigit,
     UnspacedLetter,
+    Capital,
+    CapitalRun,
 }
 
 impl Previous {
-    fn of(piece: SuffixPiece) -> Self {
+    fn after(self, piece: SuffixPiece) -> Self {
         if piece.unspaced {
             Self::UnspacedLetter
+        } else if piece.case == Case::Upper {
+            if self.is_a_capital() {
+                Self::CapitalRun
+            } else {
+                Self::Capital
+            }
         } else if piece.case == Case::Lower || piece.step == Step::Digit {
             Self::LowercaseOrDigit
         } else {
             Self::Other
         }
+    }
+
+    fn is_a_capital(self) -> bool {
+        matches!(self, Self::Capital | Self::CapitalRun)
     }
 }
 
@@ -145,6 +157,7 @@ pub(super) struct SuffixMark {
     suffix: Suffix,
     marked: bool,
     previous: Previous,
+    capital_run_prefix: bool,
 }
 
 impl SuffixMark {
@@ -176,7 +189,16 @@ impl SuffixMark {
     pub(super) fn needs_the_prefix(self, piece: SuffixPiece) -> bool {
         let starts_a_suffix =
             self.suffix == Suffix::None && self.previous != Previous::Space && piece.step != Step::Other;
-        starts_a_suffix || (self.starts_a_glued_word(piece) && !self.holds_a_secret())
+        let starts_a_word = self.starts_a_glued_word(piece) || self.extends_a_capital_run(piece);
+        starts_a_suffix || (starts_a_word && !self.holds_a_secret())
+    }
+
+    fn extends_a_capital_run(self, piece: SuffixPiece) -> bool {
+        piece.case == Case::Upper && self.previous.is_a_capital()
+    }
+
+    fn ends_a_capital_run(self, piece: SuffixPiece) -> bool {
+        piece.case == Case::Lower && self.previous == Previous::CapitalRun
     }
 
     fn starts_a_glued_word(self, piece: SuffixPiece) -> bool {
@@ -188,6 +210,12 @@ impl SuffixMark {
     pub(super) fn push(&mut self, piece: SuffixPiece, prefix_names_a_secret: bool) {
         if self.starts_a_glued_word(piece) && (self.holds_a_secret() || prefix_names_a_secret) {
             self.marked = true;
+        }
+        if self.ends_a_capital_run(piece) && self.capital_run_prefix {
+            self.marked = true;
+        }
+        if self.extends_a_capital_run(piece) {
+            self.capital_run_prefix = self.holds_a_secret() || prefix_names_a_secret;
         }
         let step = piece.step;
         let started =
@@ -205,6 +233,6 @@ impl SuffixMark {
             }
             _ => Suffix::None,
         };
-        self.previous = Previous::of(piece);
+        self.previous = self.previous.after(piece);
     }
 }

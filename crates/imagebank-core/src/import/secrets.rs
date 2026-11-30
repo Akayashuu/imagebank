@@ -282,6 +282,8 @@ fn is_base64_blob(text: &str) -> bool {
 }
 
 #[cfg(test)]
+mod capital_run_key_tests;
+#[cfg(test)]
 mod compatibility_symbol_tests;
 #[cfg(test)]
 mod dash_joiner_tests;

@@ -16,7 +16,7 @@ const TOKENS: &[&str] = &[
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
-    "e", "\u{3005}", "\u{309d}", "\u{ff53}", "\u{0455}", "\u{00b2}",
+    "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -126,6 +126,7 @@ fn reference_names_a_secret(key: &str) -> bool {
         || reference_reads_a_secret(after_last_symbol)
         || reference_suffix_follows_a_secret(&decoded)
         || reference_glued_word_follows_a_secret(&decoded)
+        || reference_capital_run_follows_a_secret(&decoded)
         || reference_symbol_run_ends(&decoded)
             .filter_map(|end| decoded.get(end..))
             .any(|rest| PASS_WORDS.contains(&reference_fold_name(rest).as_str()))
@@ -216,6 +217,25 @@ fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
         let camel = lower_or_digit && after.piece.is_uppercase();
         let unspaced = after.unspaced && !before.unspaced;
         (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_a_secret)
+    })
+}
+
+fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
+    let pieces = reference_pieces(decoded, reference_last_word_start(decoded));
+    pieces.windows(3).any(|triple| {
+        let [first, last_capital, lower] = triple else {
+            return false;
+        };
+        let capitals = [first, last_capital]
+            .iter()
+            .all(|piece| !piece.unspaced && piece.piece.is_uppercase());
+        capitals
+            && !lower.unspaced
+            && lower.piece.is_lowercase()
+            && last_capital.first
+            && decoded
+                .get(..last_capital.start)
+                .is_some_and(reference_reads_a_secret)
     })
 }
 

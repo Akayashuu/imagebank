@@ -46,8 +46,8 @@ const TIMED_RUNS: usize = 3;
 
 const PROSE: &str = "a red fox jumps over the lazy dog, ";
 
-const FORKING_UNITS: [&str; 10] = [
-    "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ",
+const FORKING_UNITS: [&str; 12] = [
+    "1 ", "1\"", "a1_", "a$_", "a@_", "a1", "@p@s$_", "$p", "\\u0024p", "$pass ", "AB", "ABc",
 ];
 
 const REWRITTEN_SHAPE_UNITS: [&str; 14] = [
