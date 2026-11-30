@@ -314,8 +314,19 @@ is redacted and the key is recorded as holding a credential:
   Whitespace is not a separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
-  `account_key`, and `pwd` or `pass` as whole words, so `db_pass`, Azure
-  `AccountKey=` and `SharedAccessKey=` match while `compass` does not).
+  `account_key`, `secret_key`, and `pwd` or `pass` as whole words, so
+  `db_pass`, Azure `AccountKey=` and `SharedAccessKey=` match while
+  `compass` does not). A compound name matches in one word or spaced:
+  `secretkey`, `secret key`, `apikey`, `api key`, `privatekey` and
+  `accesskey` all name a secret. A secret word followed by a run of digits
+  (`password2`, `pass1`, `token2`), a plural `s` or `es` (`passwords`,
+  `secrets`, `tokens`, `passes`), or an uppercase letter that starts a
+  camelCase word (`SecretKey`, `passwordConfirm`, `tokenValue`,
+  `apiKeyValue`, `SecretString`) names a secret too, and so does the rest of
+  that word (`passwordHash_v2:`). A lowercase suffix that is not a plural does
+  not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue` and
+  `passwordless: true` are kept. The suffix ends at whitespace, so
+  `a passwordManager daily, x` is kept.
   A word that holds a letter of a script other than Latin, as in Chinese,
   Japanese, Korean, Cyrillic, Greek, Arabic or Thai text written without a
   space before the key, names a secret when it ends in `pwd` or `pass`, so
@@ -440,7 +451,7 @@ is redacted and the key is recorded as holding a credential:
   to the end of the text when that line is missing. The line after it is
   kept;
 
-Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
+Ordinary prose and counts are not touched: `task-manager`, `max_steps=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
@@ -470,6 +481,12 @@ over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,
 `let token = get_token();` becomes `let token = [redacted]`, `pwd = /home/shan/dev`
 becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 `Token: [redacted]`, and `name: pass-through mode` becomes `name: pass-[redacted]`.
+A suffixed secret word is in the same family: `max_tokens=256` becomes
+`max_tokens=[redacted]`, `let mut passes = 1;` becomes
+`let mut passes = [redacted]`, `"band_passes": [` becomes
+`"band_passes"[redacted]`, `Vec<TokenPattern>,` becomes
+`Vec<TokenPattern>[redacted]`, and `once the deadline passes")` becomes
+`once the deadline passes"[redacted]`.
 An address or handle whose local part, an `@` read as `e` and its domain label
 spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
 `mail privat@key.[redacted]`.

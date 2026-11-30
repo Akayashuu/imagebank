@@ -175,8 +175,8 @@ fn well_known_token_prefixes_are_redacted_in_values() {
 
 #[test]
 fn plain_prose_and_counts_are_not_redacted() {
-    let (clean, findings) = scrubbed("a task-manager with max_tokens=256 and desk lamps");
-    assert_eq!(clean, "a task-manager with max_tokens=256 and desk lamps");
+    let (clean, findings) = scrubbed("a task-manager with max_steps=256 and desk lamps");
+    assert_eq!(clean, "a task-manager with max_steps=256 and desk lamps");
     assert_eq!(findings.dropped + findings.redacted, 0);
 }
 

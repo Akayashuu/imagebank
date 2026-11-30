@@ -14,9 +14,11 @@ use super::keyed::{
     PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character, is_name_separator,
 };
 use crate::confusables::skeleton_of;
+use suffix::SuffixMark;
 use tail::FoldedTail;
 use unescaper::Unescaper;
 
+mod suffix;
 mod tail;
 mod unescaper;
 
@@ -290,6 +292,7 @@ struct KeyNames {
     restarts: SymbolRestarts,
     word_break: bool,
     last_word_mixes_scripts: bool,
+    suffix: SuffixMark,
 }
 
 impl KeyNames {
@@ -300,10 +303,15 @@ impl KeyNames {
         self.restarts.clear();
         self.word_break = false;
         self.last_word_mixes_scripts = false;
+        self.suffix.clear();
     }
 
     fn push(&mut self, raw: char) {
         let decoded = as_key_symbol(raw);
+        if self.suffix.begin(decoded) {
+            let prefix_names_a_secret = self.suffix.needs_the_prefix(raw, decoded) && self.names_a_secret();
+            self.suffix.push(raw, decoded, prefix_names_a_secret);
+        }
         fold_character(decoded, &mut self.whole);
         let symbol = leet_symbol(decoded).is_some();
         self.restarts.push(decoded, symbol);
@@ -330,6 +338,7 @@ impl KeyNames {
             || (self.last_word_mixes_scripts && self.last_word.ends_with_any(PASS_WORDS))
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
+            || self.suffix.holds_a_secret()
     }
 }
 

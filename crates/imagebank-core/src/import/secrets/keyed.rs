@@ -24,6 +24,7 @@ pub(super) const SECRET_WORDS: &[&str] = &[
     "privatekey",
     "accesskey",
     "accountkey",
+    "secretkey",
 ];
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];

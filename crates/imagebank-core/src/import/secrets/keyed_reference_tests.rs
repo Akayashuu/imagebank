@@ -16,7 +16,7 @@ const TOKENS: &[&str] = &[
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
-    "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}",
+    "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -124,9 +124,48 @@ fn reference_names_a_secret(key: &str) -> bool {
     let after_last_symbol = decoded.rsplit(['$', '@']).next().unwrap_or_default();
     reference_reads_a_secret(&decoded)
         || reference_reads_a_secret(after_last_symbol)
+        || reference_suffix_follows_a_secret(&decoded)
+        || reference_camel_word_follows_a_secret(&decoded)
         || reference_symbol_run_ends(&decoded)
             .filter_map(|end| decoded.get(end..))
             .any(|rest| PASS_WORDS.contains(&reference_fold_name(rest).as_str()))
+}
+
+fn reference_last_word_start(decoded: &str) -> usize {
+    decoded
+        .char_indices()
+        .rev()
+        .find(|(_, character)| character.is_whitespace())
+        .map_or(0, |(index, character)| index.saturating_add(character.len_utf8()))
+}
+
+fn reference_trim_digits(text: &str) -> &str {
+    text.trim_end_matches(|character: char| decimal_value(character).is_some())
+}
+
+fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
+    let start = reference_last_word_start(decoded);
+    let after_digits = reference_trim_digits(decoded);
+    let bare_plurals = [after_digits.strip_suffix('s'), after_digits.strip_suffix("es")];
+    let mut prefixes = bare_plurals.into_iter().flatten().map(reference_trim_digits);
+    let digits_only = (after_digits.len() < decoded.len()).then_some(after_digits);
+    prefixes.any(|prefix| prefix.len() > start && reference_reads_a_secret(prefix))
+        || digits_only.is_some_and(|prefix| prefix.len() > start && reference_reads_a_secret(prefix))
+}
+
+fn reference_camel_word_follows_a_secret(decoded: &str) -> bool {
+    let start = reference_last_word_start(decoded);
+    let word = decoded.get(start..).unwrap_or_default();
+    word.char_indices()
+        .zip(word.chars().skip(1))
+        .filter(|((_, before), after)| {
+            (before.is_lowercase() || decimal_value(*before).is_some()) && after.is_uppercase()
+        })
+        .any(|((index, before), _)| {
+            decoded
+                .get(..start.saturating_add(index).saturating_add(before.len_utf8()))
+                .is_some_and(reference_reads_a_secret)
+        })
 }
 
 fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ {
