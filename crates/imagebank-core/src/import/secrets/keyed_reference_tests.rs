@@ -1,5 +1,3 @@
-use std::mem;
-
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
@@ -16,12 +14,7 @@ const TOKENS: &[&str] = &[
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
-];
-
-const REFERENCE_UNSPACED_PUNCTUATION: [char; 22] = [
-    '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
-    '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
-    '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
+    "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -99,10 +92,7 @@ fn reference_key_symbol(character: char) -> char {
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     for (separator, character) in text.char_indices() {
-        if !is_separator(character)
-            || !reference_names_a_secret(reference_key_before(text, separator))
-            || reference_ends_a_sentence(text, separator, character)
-        {
+        if !is_separator(character) || !reference_names_a_secret(reference_key_before(text, separator)) {
             continue;
         }
         let value_start = separator.saturating_add(character.len_utf8());
@@ -111,102 +101,6 @@ fn reference_spans(text: &str) -> Vec<(usize, usize)> {
         }
     }
     spans
-}
-
-fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> bool {
-    let before = text.get(..separator).unwrap_or_default();
-    let after = text
-        .get(separator.saturating_add(character.len_utf8())..)
-        .unwrap_or_default();
-    let quoted = before.trim_end().ends_with(['"', '\'']);
-    let is_stop = |next: char| {
-        let pieces: Vec<char> = next.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
-        reference_key_symbol(next) == '.'
-            || matches!(
-                pieces.as_slice(),
-                [',' | '.' | '!' | '?' | ')' | ']' | '}' | '"' | '\'']
-            )
-    };
-    let colon_like = |next: char| matches!(skeleton_of(&next.to_string()).as_str(), ":" | "=");
-    let closes_a_word =
-        |next: char| !colon_like(next) && (is_stop(next) || REFERENCE_UNSPACED_PUNCTUATION.contains(&next));
-    let reads_as_prose = |rest: &str| {
-        let value = rest.trim_start();
-        let line = value.split(['\n', '\r']).next().unwrap_or_default();
-        reference_prose_words(line).iter().all(|word| {
-            let core = word.trim_end_matches(closes_a_word);
-            let closing = word.chars().count().saturating_sub(core.chars().count());
-            let mut letters = core.chars();
-            letters.next().is_some_and(char::is_alphabetic)
-                && letters.all(|letter| letter.is_alphabetic() && !letter.is_uppercase())
-                && core.chars().count() <= 14
-                && closing <= 8
-        })
-    };
-    let blank_then_prose =
-        |rest: &str| rest.chars().next().is_none_or(char::is_whitespace) && reads_as_prose(rest);
-    if quoted || colon_like(character) {
-        return false;
-    }
-    if REFERENCE_UNSPACED_PUNCTUATION.contains(&character) {
-        return reference_follows_a_bare_word(before) && reads_as_prose(after);
-    }
-    if reference_key_symbol(character) == '-' {
-        let before_run = before.trim_end_matches(|previous| reference_key_symbol(previous) == '-');
-        return before_run.ends_with(char::is_whitespace)
-            && reference_follows_a_bare_word(before_run)
-            && blank_then_prose(after.trim_start_matches(|next| reference_key_symbol(next) == '-'));
-    }
-    is_stop(character)
-        && reference_follows_a_bare_word(before.trim_end_matches(is_stop))
-        && blank_then_prose(after.trim_start_matches(is_stop))
-}
-
-fn reference_prose_words(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    for piece in line.split_whitespace() {
-        let mut word = String::new();
-        for character in piece.chars() {
-            let after_unspaced = word
-                .chars()
-                .next_back()
-                .is_some_and(|before| REFERENCE_UNSPACED_PUNCTUATION.contains(&before));
-            if after_unspaced && character.is_alphabetic() {
-                words.push(mem::take(&mut word));
-            }
-            word.push(character);
-        }
-        words.push(word);
-    }
-    words
-}
-
-fn reference_follows_a_bare_word(before: &str) -> bool {
-    let head = before.trim_end();
-    let word = head.trim_end_matches(|character: char| character.is_ascii_lowercase());
-    let opener = word.chars().next_back();
-    let word = head.get(word.len()..).unwrap_or_default();
-    [
-        "pass",
-        "password",
-        "passphrase",
-        "secret",
-        "token",
-        "credential",
-        "credentials",
-        "authorization",
-    ]
-    .contains(&word)
-        && opener.is_none_or(|character| {
-            character.is_whitespace()
-                || matches!(character, '"' | '\'' | '`' | '(' | '[' | '{')
-                || matches!(
-                    CodePointMapData::<GeneralCategory>::new().get(character),
-                    GeneralCategory::OpenPunctuation
-                        | GeneralCategory::InitialPunctuation
-                        | GeneralCategory::OtherLetter
-                )
-        })
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {

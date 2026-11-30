@@ -13,7 +13,6 @@ mod character_memo;
 mod disguised_tokens;
 mod keyed;
 mod keyed_fold;
-mod prose_break;
 mod reaching_shapes;
 mod wrapped_value;
 

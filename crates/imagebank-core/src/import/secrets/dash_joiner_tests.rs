@@ -67,31 +67,31 @@ fn an_escaped_em_dash_inside_a_secret_name_does_not_hide_its_value() {
 }
 
 #[test]
-fn prose_with_em_dashes_after_a_secret_word_keeps_its_line() {
-    let changed: Vec<String> = EM_DASHES
+fn an_em_dash_after_a_secret_word_separates_a_value_even_in_prose() {
+    let kept: Vec<String> = EM_DASHES
         .iter()
         .flat_map(|dash| {
             [
-                format!("a mountain pass{dash}snowy peaks at dawn"),
-                format!("a mountain pass {dash} snowy peaks at dawn"),
-                format!("the secret{dash}a hidden door{dash}glows"),
-                format!("a token{dash}gold, round{dash}on a table"),
+                format!("password{dash}hunter"),
+                format!("password {dash} hunter"),
+                format!("the secret{dash}a hidden door{dash}hunter"),
+                format!("a token{dash}gold, round{dash}hunter"),
             ]
         })
-        .filter(|text| scrub(text) != *text)
+        .filter(|text| scrub(text).contains("hunter"))
         .collect();
-    assert_eq!(changed, Vec::<String>::new());
+    assert_eq!(kept, Vec::<String>::new());
 }
 
 #[test]
-fn prose_with_a_spaced_joiner_after_a_secret_word_keeps_its_line() {
-    let changed: Vec<String> = DASH_AND_DOT_JOINERS
+fn a_spaced_joiner_after_a_secret_word_separates_a_value_even_in_prose() {
+    let kept: Vec<String> = DASH_AND_DOT_JOINERS
         .iter()
-        .filter(|joiner| !joiner.is_alphanumeric() && !READ_AS_COLON_OR_UNDERSCORE.contains(*joiner))
-        .map(|joiner| format!("a mountain pass {joiner} snowy peaks"))
-        .filter(|text| scrub(text) != *text)
+        .filter(|joiner| !joiner.is_alphanumeric())
+        .map(|joiner| format!("password {joiner} hunter"))
+        .filter(|text| scrub(text).contains("hunter"))
         .collect();
-    assert_eq!(changed, Vec::<String>::new());
+    assert_eq!(kept, Vec::<String>::new());
 }
 
 #[test]

@@ -433,58 +433,25 @@ Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
-Punctuation that ends a sentence or a clause is not a separator when it follows
-a bare secret word: one of the plain lowercase words `pass`, `password`,
-`passphrase`, `secret`, `token`, `credential`, `credentials` or `authorization`,
-not quoted, written alone after whitespace, an opening bracket or quote, a
-letter of an uncased script such as CJK, or the start of the text. A compound,
-snake case, camel case, dashed, dotted, all-caps or capitalised name is an
-identifier, so its punctuation stays a separator: `client_secret, x`,
-`db_password - x`, `AccountKey, x`, `PASSWORD, x`, `Password. x`, `passwd, x`
-and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`,
-`.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or look-alike form
-of one) followed by whitespace or the end of the text, a run of hyphens with
-whitespace on both sides, an em dash (U+2014, U+2015, U+2E3A, U+2E3B, U+FE31)
-and a CJK full-width comma, full stop, closing bracket, `!` or `?`. So
-`a mountain pass, snowy peaks`, `the token. A gold coin`, `(a secret) door`,
-`a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy peaks` and
-`pass` U+3001 `snowy` keep their line. The same punctuation is still a
-separator when any word of the clause after it is not a plain word. The clause
-starts at the first word after the punctuation, on the same line or a later
-one, and runs to the end of that line, past any further commas or full stops,
-because that whole line is the value the separator would redact. A plain word
-starts with a letter, has no capital letter after its first one, no digit and
-no symbol, is at most 14 letters long and may end with up to 8 of the
-punctuation marks above. Fourteen letters keeps long prompt words such as
-`photorealistic` and `hyperrealistic`, while a longer run of letters such as
-`correcthorsebatterystaple` reads as a passphrase, not as a word. Words are
-split at whitespace and after an em dash or a CJK mark, so `a token` U+2014
-`gold, round` U+2014 `on a table` reads as plain words. So
-`password, which is Tr0ub4dor&3`, `pass - use x9`,
-`a mountain pass, cinematic lighting, 4k`, `password, which is nice, Zq7` and
-`password, correcthorsebatterystaple` lose the rest of their line, and a quote
-of any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
-U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D), and so do
-`pass, hunter2`, `pass, Zq7Leak`, `pass, : x` and `pass,` then a line holding
-`"x"`. The punctuation is also a separator when the secret word is quoted
-(`"password", "x"`, `'token', x`), and when no whitespace follows it (`pass,x`,
-`token.value = x`, `pass-through`, `pass -> x`). A colon or equals look-alike is
-always a separator, and so is any other punctuation, such as an opening bracket:
-`pass (the ball), stadium` still becomes `pass ([redacted]`. Whitespace alone is
-still not a separator, so `my db password is hunter2` is kept as written.
-
-The prose rule has a leak side, accepted by design: a real secret that is a
-plain word and follows a bare secret word and prose punctuation is kept, with
-the rest of its line. `password, hunter`, `password - hunter`,
-`my token. Swordfish`, `the secret! hunter` and `(pass) hunter` stay as written,
-and so do the same shapes with an em dash (`password` U+2014 `hunter`, spaced or
-not) or a CJK comma or full stop (`password` U+FF0C `hunter`). The importer
-cannot tell such a word from prose, and redacting it would cut every prompt
-where a secret word ends a clause. Only a line made of plain words is kept: a
-word with a digit, a symbol, a quote of any script, a capital letter after its
-first letter or more than 14 letters, anywhere on the rest of the line, keeps
-the whole line redacted after the same punctuation, and so does any value after
-an identifier name or a quoted name.
+Punctuation that ends a sentence or a clause is a separator too, even after a
+plain lowercase secret word such as `pass`, `password`, `token` or `secret`:
+a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or
+look-alike form of one), a hyphen, spaced or not, an em dash (U+2014, U+2015,
+U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
+bracket, `!` or `?`. No word after it is read as prose, because a letter-only
+password such as `hunter`, `swordfish` or `dragon` is also a dictionary word
+and no rule on letters, words or clauses can tell the two apart. So
+`password, hunter`, `password - hunter`, `my token. Swordfish`,
+`the secret! hunter`, `(pass) hunter`, `password, which is hunter` and
+`pass, hunter` lose the rest of their line, and so do the same shapes with an
+em dash (`password` U+2014 `hunter`, spaced or not) or a CJK comma or full
+stop (`password` U+FF0C `hunter`). No leak remains for this shape. A quote of
+any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
+U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D). A
+colon or equals look-alike is always a separator, and so is any other
+punctuation, such as an opening bracket: `pass (the ball), stadium` still
+becomes `pass ([redacted]`. Whitespace alone is still not a separator, so
+`my db password is hunter2` is kept as written.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
@@ -495,6 +462,12 @@ becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 An address or handle whose local part, an `@` read as `e` and its domain label
 spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
 `mail privat@key.[redacted]`.
+A prompt where a secret word ends a clause loses the rest of its line for the
+same reason: `a mountain pass, snowy peaks` becomes
+`a mountain pass, [redacted]`, and `the token. A gold coin`,
+`keep the secret! a quiet forest`, `(a mountain pass) at dawn`,
+`a mountain pass - snowy peaks` and `a mountain pass` U+2014 `snowy peaks` are
+cut after the punctuation the same way.
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
@@ -567,12 +540,9 @@ vowel marks and middle dots joining two words read as joiners the same way:
 U+2014, U+2015, U+2E3A, U+2E3B, U+FE31, U+05BE, U+1806, U+2E17, U+301C and
 U+30FC read as `-`, U+00B7, U+2027 and U+0589 read as `.`, and U+2017 and
 U+02CD read as `_`, so `api` U+2014 `key: x` and `pass` U+30FC `word = x`
-lose their value. The punctuation rule above still holds after the mapping: an
-em dash after a secret word ends the clause, so `a mountain pass` U+2014
-`snowy peaks` keeps its line, and a spaced U+00B7, U+2027, U+05BE, U+1806,
-U+2E17 or U+301C after a secret word reads as a spaced hyphen or full stop and
-keeps the line too. U+0589 is also a colon look-alike and U+2017 reads as
-`_`, so after a secret word both still separate a value.
+lose their value. Each of them after a secret word, spaced or not, separates
+a value like the punctuation above, so `password` U+2014 `hunter` and
+`password` U+00B7 `hunter` lose `hunter`.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
