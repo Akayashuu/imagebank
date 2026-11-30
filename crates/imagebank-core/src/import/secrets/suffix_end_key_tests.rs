@@ -36,3 +36,15 @@ fn a_non_letter_folded_out_of_a_character_after_a_secret_suffix_names_a_key() {
     .map(|key| format!("{key}{MARKER}"));
     assert_eq!(leaking(&texts), Vec::<String>::new());
 }
+
+#[test]
+fn whitespace_inside_a_quoted_key_after_a_secret_suffix_still_names_the_key() {
+    let texts = [
+        format!("\"password2 \": {MARKER}"),
+        format!("{{\"passwords \": \"{MARKER}\"}}"),
+        format!("'tokens\t': {MARKER}"),
+        format!("\"pass1\u{00a0}\": {MARKER}"),
+        format!("\"secret2 \"={MARKER}"),
+    ];
+    assert_eq!(leaking(&texts), Vec::<String>::new());
+}
