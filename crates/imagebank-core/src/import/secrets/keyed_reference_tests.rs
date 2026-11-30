@@ -189,21 +189,30 @@ fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
             .count();
         end.saturating_sub(digits)
     };
-    let reads_before = |split: usize| {
+    let reads_before = |split: usize, reads: fn(&str) -> bool| {
         split > 0
             && pieces
                 .get(split)
                 .filter(|piece| piece.first)
                 .and_then(|piece| decoded.get(..piece.start))
-                .is_some_and(reference_reads_a_secret)
+                .is_some_and(reads)
     };
     let after_digits = before_digits(steps.len());
-    let plural_starts = [1_usize, 2].into_iter().filter_map(|width| {
+    let mut plural_starts = [1_usize, 2].into_iter().filter_map(|width| {
         let begin = after_digits.checked_sub(width)?;
         matches!(steps.get(begin..after_digits)?, ['s'] | ['e', 's']).then_some(begin)
     });
-    (after_digits < steps.len() && reads_before(after_digits))
-        || plural_starts.map(before_digits).any(reads_before)
+    let trailing_digits = after_digits < steps.len();
+    let plural_reads = |begin: usize| {
+        let digits_start = before_digits(begin);
+        if digits_start < begin || trailing_digits {
+            reads_before(digits_start, reference_reads_loosely)
+        } else {
+            reads_before(begin, reference_reads_a_secret)
+        }
+    };
+    (trailing_digits && reads_before(after_digits, reference_reads_loosely))
+        || plural_starts.any(plural_reads)
 }
 
 fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
@@ -216,7 +225,7 @@ fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
             !before.unspaced && (before.piece.is_lowercase() || decimal_value(before.piece).is_some());
         let camel = lower_or_digit && after.piece.is_uppercase();
         let unspaced = after.unspaced && !before.unspaced;
-        (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_a_secret)
+        (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_loosely)
     })
 }
 
@@ -235,7 +244,7 @@ fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
             && last_capital.first
             && decoded
                 .get(..last_capital.start)
-                .is_some_and(reference_reads_a_secret)
+                .is_some_and(reference_reads_loosely)
     })
 }
 
@@ -249,6 +258,14 @@ fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ 
 }
 
 fn reference_reads_a_secret(decoded: &str) -> bool {
+    reference_reads_a_secret_outside(decoded, ORDINARY_PASS_WORDS)
+}
+
+fn reference_reads_loosely(decoded: &str) -> bool {
+    reference_reads_a_secret_outside(decoded, &[])
+}
+
+fn reference_reads_a_secret_outside(decoded: &str, ordinary: &[&str]) -> bool {
     let joined = reference_fold_name(decoded);
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;
@@ -261,9 +278,7 @@ fn reference_reads_a_secret(decoded: &str) -> bool {
     let last_word = reference_fold_name(raw_last_word);
     PASS_WORDS.contains(&joined.as_str())
         || (PASS_WORDS.iter().any(|word| last_word.ends_with(word))
-            && !ORDINARY_PASS_WORDS
-                .iter()
-                .any(|word| skeleton_of(word) == last_word))
+            && !ordinary.iter().any(|word| skeleton_of(word) == last_word))
 }
 
 fn reference_fold_name(decoded: &str) -> String {

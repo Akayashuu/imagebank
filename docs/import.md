@@ -320,7 +320,11 @@ is redacted and the key is recorded as holding a credential:
   words that end in `pass` stays kept, with its plurals: `bandpass`,
   `bypass`, `compass`, `encompass`, `gyrocompass`, `highpass`, `impass` (so
   `impasses`), `lowpass`, `multipass`, `overpass`, `surpass`, `trespass` and
-  `underpass`; no ordinary word ends in `pwd`. A word that only starts with
+  `underpass`; no ordinary word ends in `pwd`. Only the bare word and its
+  plurals stay kept: followed by a digit, a camelCase word, an all caps
+  camel word or a letter of a script without word spacing, an ordinary word
+  names a secret like any other, so `bypass2`, `compass1`, `surpassValue`,
+  `compass山` and `compasses2` lose their value. A word that only starts with
   `pass` is not a secret word either (`passage`, `passport`). Any other word
   glued before `pass`, Latin or not, names a secret, so `mycompass: x`,
   `山道pass，x`, `ключpwd=x`, `パスワードpassword: x` and

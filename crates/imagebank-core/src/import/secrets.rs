@@ -310,6 +310,8 @@ mod multi_line_tests;
 #[cfg(test)]
 mod nested_key_tests;
 #[cfg(test)]
+mod ordinary_suffix_key_tests;
+#[cfg(test)]
 mod over_redaction_tests;
 #[cfg(test)]
 mod pem_tests;

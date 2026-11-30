@@ -51,7 +51,6 @@ fn an_unspaced_letter_after_whitespace_or_after_a_plain_word_is_not_a_key() {
         "pass \u{5c71}\u{9053}: north",
         "passage\u{5c71}: north",
         "\u{5c71}\u{9053}\u{3005}: north",
-        "compass\u{5c71}: north",
     ] {
         assert_eq!(scrub(text), text);
     }

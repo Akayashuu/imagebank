@@ -14,7 +14,7 @@ use super::keyed::{
     is_name_separator,
 };
 use crate::confusables::skeleton_of;
-use suffix::{SuffixMark, SuffixPieces};
+use suffix::{Prefix, SuffixMark, SuffixPieces};
 use tail::FoldedTail;
 use unescaper::Unescaper;
 
@@ -316,9 +316,12 @@ impl KeyNames {
         let pieces = SuffixPieces::of(decoded);
         if !pieces.as_slice().is_empty() && self.suffix.begin(decoded) {
             for (index, piece) in pieces.as_slice().iter().enumerate() {
-                let prefix_names_a_secret =
-                    index == 0 && self.suffix.needs_the_prefix(*piece) && self.names_a_secret();
-                self.suffix.push(*piece, prefix_names_a_secret);
+                let prefix = if index == 0 && self.suffix.needs_the_prefix(*piece) {
+                    self.prefix()
+                } else {
+                    Prefix::default()
+                };
+                self.suffix.push(*piece, prefix);
             }
         }
         fold_character(decoded, &mut self.whole);
@@ -340,10 +343,20 @@ impl KeyNames {
     }
 
     fn names_a_secret(&self) -> bool {
+        self.names_a_secret_outside(&ORDINARY_PASS_SKELETONS)
+    }
+
+    fn prefix(&self) -> Prefix {
+        let loose = self.names_a_secret_outside(&[]);
+        Prefix {
+            loose,
+            strict: loose && self.names_a_secret(),
+        }
+    }
+
+    fn names_a_secret_outside(&self, ordinary: &[String]) -> bool {
         names_a_secret_key(&self.whole)
-            || self
-                .last_word
-                .ends_with_a_pass_word_outside(&ORDINARY_PASS_SKELETONS)
+            || self.last_word.ends_with_a_pass_word_outside(ordinary)
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
             || self.suffix.holds_a_secret()
