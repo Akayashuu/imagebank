@@ -131,7 +131,7 @@ fn looks_like_no_letter(character: char) -> bool {
     !skeleton_of(&decomposed).chars().any(char::is_alphanumeric)
 }
 
-pub(super) fn is_colon_or_equals_look_alike(character: char) -> bool {
+fn is_colon_or_equals_look_alike(character: char) -> bool {
     let mut buffer = [0; 4];
     matches!(
         skeleton_of(character.encode_utf8(&mut buffer)).as_str(),
