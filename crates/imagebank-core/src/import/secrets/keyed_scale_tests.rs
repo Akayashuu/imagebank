@@ -58,69 +58,71 @@ const REWRITTEN_SHAPE_UNITS: [&str; 14] = [
     "\u{43a}\u{143a}-",
 ];
 
-#[test]
-#[ignore = "release budget: run with --release --include-ignored"]
-fn hostile_shapes_scale_linearly() {
-    let shapes = [
-        ("a_", hostile("a_", MIB)),
-        ("a.", hostile("a.", MIB)),
-        ("a-", hostile("a-", MIB)),
-        ("_", hostile("_", MIB)),
-        (".", hostile(".", MIB)),
-        ("-", hostile("-", MIB)),
+fn hostile_shapes(bytes: usize) -> impl Iterator<Item = (&'static str, String)> {
+    [
+        ("a_", hostile("a_", bytes)),
+        ("a.", hostile("a.", bytes)),
+        ("a-", hostile("a-", bytes)),
+        ("_", hostile("_", bytes)),
+        (".", hostile(".", bytes)),
+        ("-", hostile("-", bytes)),
         (
             "long key then separators",
-            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(MIB)),
+            format!("{}{}", "x".repeat(8 * KIB), "_".repeat(bytes)),
         ),
         (
             "a full stop run after a pass word",
-            format!("pass{} x", ".".repeat(MIB)),
+            format!("pass{} x", ".".repeat(bytes)),
         ),
         (
             "a spaced dash run after a pass word",
-            format!("pass {} x", "-".repeat(MIB)),
+            format!("pass {} x", "-".repeat(bytes)),
         ),
-        ("spaced dashes after pass words", hostile("pass - ", MIB)),
+        ("spaced dashes after pass words", hostile("pass - ", bytes)),
         (
             "words after a comma after pass words",
-            hostile("pass, snowy peaks ", MIB),
+            hostile("pass, snowy peaks ", bytes),
         ),
         (
             "words after an ideographic comma after pass words",
-            hostile("pass\u{3001}snowy", MIB),
+            hostile("pass\u{3001}snowy", bytes),
         ),
         (
             "one comma line after pass words ending in a digit",
-            format!("{} x9", hostile("pass, a ", MIB)),
+            format!("{} x9", hostile("pass, a ", bytes)),
         ),
-        ("assignments chained in one value", hostile("password=", MIB)),
+        ("assignments chained in one value", hostile("password=", bytes)),
         (
             "wrapped lines after a keyed value",
-            format!("token: {}", hostile("0123456789abcdef+/\n", MIB)),
+            format!("token: {}", hostile("0123456789abcdef+/\n", bytes)),
         ),
         (
             "wrapped lines after keyed values",
-            hostile("token=0123456789abcdef+/\n", MIB),
+            hostile("token=0123456789abcdef+/\n", bytes),
         ),
         (
             "wrapped lines after a signature",
-            format!("x?sig={}", hostile("0123456789abcdef+/\n", MIB)),
+            format!("x?sig={}", hostile("0123456789abcdef+/\n", bytes)),
         ),
         (
             "keys inside one value",
-            format!("pass:{}", hostile("token:x ", MIB)),
+            format!("pass:{}", hostile("token:x ", bytes)),
         ),
         (
             "quoted keys inside one value",
-            format!("pass:{}", hostile("token:'x\\' secret:\"y ", MIB)),
+            format!("pass:{}", hostile("token:'x\\' secret:\"y ", bytes)),
         ),
     ]
     .into_iter()
-    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, MIB))))
-    .chain(REWRITTEN_SHAPE_UNITS.map(|unit| (unit, hostile(unit, MIB))))
-    .chain(PRIVATE_KEY_UNITS.map(|unit| (unit, hostile(unit, MIB))));
-    for (name, small) in shapes {
-        let doubled = format!("{small}{small}");
+    .chain(FORKING_UNITS.map(|unit| (unit, hostile(unit, bytes))))
+    .chain(REWRITTEN_SHAPE_UNITS.map(|unit| (unit, hostile(unit, bytes))))
+    .chain(PRIVATE_KEY_UNITS.map(|unit| (unit, hostile(unit, bytes))))
+}
+
+#[test]
+#[ignore = "release budget: run with --release --include-ignored"]
+fn hostile_shapes_scale_linearly() {
+    for ((name, small), (_, doubled)) in hostile_shapes(MIB).zip(hostile_shapes(2 * MIB)) {
         let first = fastest_scrub_duration(&small);
         let second = fastest_scrub_duration(&doubled);
         assert!(
