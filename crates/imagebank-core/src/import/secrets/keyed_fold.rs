@@ -7,6 +7,7 @@ use std::sync::LazyLock;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
+use unicode_script::{Script, UnicodeScript};
 
 use super::character_memo::CharacterMemo;
 use super::keyed::{
@@ -288,6 +289,7 @@ struct KeyNames {
     after_last_symbol: Readings,
     restarts: SymbolRestarts,
     word_break: bool,
+    last_word_mixes_scripts: bool,
 }
 
 impl KeyNames {
@@ -297,6 +299,7 @@ impl KeyNames {
         self.after_last_symbol.clear();
         self.restarts.clear();
         self.word_break = false;
+        self.last_word_mixes_scripts = false;
     }
 
     fn push(&mut self, raw: char) {
@@ -314,7 +317,9 @@ impl KeyNames {
         } else {
             if mem::take(&mut self.word_break) {
                 self.last_word.clear();
+                self.last_word_mixes_scripts = false;
             }
+            self.last_word_mixes_scripts |= is_letter_of_another_script(decoded);
             fold_character(decoded, &mut self.last_word);
         }
     }
@@ -322,9 +327,19 @@ impl KeyNames {
     fn names_a_secret(&self) -> bool {
         names_a_secret_key(&self.whole)
             || self.last_word.is_any(PASS_WORDS)
+            || (self.last_word_mixes_scripts && self.last_word.ends_with_any(PASS_WORDS))
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
     }
+}
+
+fn is_letter_of_another_script(character: char) -> bool {
+    !character.is_ascii()
+        && character.is_alphabetic()
+        && !matches!(
+            character.script(),
+            Script::Latin | Script::Common | Script::Inherited
+        )
 }
 
 #[derive(Clone, Default)]

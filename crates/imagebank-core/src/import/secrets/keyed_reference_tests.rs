@@ -1,6 +1,7 @@
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
+use unicode_script::{Script, UnicodeScript};
 
 use super::keyed::{
     LineBreaks, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable, is_key_character,
@@ -14,7 +15,8 @@ const TOKENS: &[&str] = &[
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
-    "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(",
+    "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
+    "\u{0430}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -141,13 +143,23 @@ fn reference_reads_a_secret(decoded: &str) -> bool {
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;
     }
-    let last_word = decoded
+    let raw_last_word = decoded
         .trim_end_matches(is_name_separator)
         .rsplit(is_name_separator)
         .next()
-        .map(reference_fold_name)
         .unwrap_or_default();
-    PASS_WORDS.contains(&joined.as_str()) || PASS_WORDS.contains(&last_word.as_str())
+    let last_word = reference_fold_name(raw_last_word);
+    let mixes_scripts = raw_last_word.chars().any(|character| {
+        !character.is_ascii()
+            && character.is_alphabetic()
+            && !matches!(
+                character.script(),
+                Script::Latin | Script::Common | Script::Inherited
+            )
+    });
+    PASS_WORDS.contains(&joined.as_str())
+        || PASS_WORDS.contains(&last_word.as_str())
+        || (mixes_scripts && PASS_WORDS.iter().any(|word| last_word.ends_with(word)))
 }
 
 fn reference_fold_name(decoded: &str) -> String {
