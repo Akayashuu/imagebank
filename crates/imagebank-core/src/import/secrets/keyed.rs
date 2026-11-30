@@ -117,13 +117,14 @@ fn is_non_ascii_separator(character: char) -> bool {
     if character.is_whitespace() || is_ignorable(character) {
         return false;
     }
-    if CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark {
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    if category == GeneralCategory::SpacingMark {
         return true;
     }
     !character.is_alphanumeric()
         || !character.nfkd().any(char::is_alphanumeric)
         || is_colon_or_equals_look_alike(character)
-        || looks_like_no_letter(character)
+        || (category == GeneralCategory::ModifierLetter && looks_like_no_letter(character))
 }
 
 fn looks_like_no_letter(character: char) -> bool {

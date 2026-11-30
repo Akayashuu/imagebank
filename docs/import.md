@@ -304,8 +304,9 @@ is redacted and the key is recorded as holding a credential:
   `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
   (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
   and `api key:` all name a secret. A separator is any other code point that
-  is not alphanumeric, or whose NFKD form holds no alphanumeric, or whose
-  confusables skeleton holds no alphanumeric, so `:`, `=`, `：`, `＝`, `∶`, a
+  is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
+  modifier letter whose confusables skeleton holds no alphanumeric, so `:`,
+  `=`, `：`, `＝`, `∶`, a
   spacing mark, a currency or letterlike symbol such as `₨` and `℀`, and a
   modifier letter that looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE,
   so `password` U+02BC `, hunter` loses `hunter`) all separate a key from its
