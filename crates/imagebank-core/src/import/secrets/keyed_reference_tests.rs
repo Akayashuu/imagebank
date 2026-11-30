@@ -144,20 +144,19 @@ struct ReferencePiece {
     piece: char,
     start: usize,
     first: bool,
+    unspaced: bool,
 }
 
 fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
     let mut pieces = Vec::new();
     for (index, character) in decoded.get(from..).unwrap_or_default().char_indices() {
-        let mut folded: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
-        if folded.is_empty() {
-            folded.push(character);
-        }
-        for (position, piece) in folded.into_iter().enumerate() {
+        let folded = character.nfkd().filter(|piece| !is_ignorable(*piece));
+        for (position, piece) in folded.enumerate() {
             pieces.push(ReferencePiece {
                 piece,
                 start: from.saturating_add(index),
                 first: position == 0,
+                unspaced: is_unspaced_letter(piece) || (position == 0 && is_unspaced_letter(character)),
             });
         }
     }
@@ -207,20 +206,17 @@ fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
 }
 
 fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
-    let start = reference_last_word_start(decoded);
-    let word = decoded.get(start..).unwrap_or_default();
-    word.char_indices()
-        .zip(word.chars().skip(1))
-        .filter(|((_, before), after)| {
-            let camel = (before.is_lowercase() || decimal_value(*before).is_some()) && after.is_uppercase();
-            let unspaced = is_unspaced_letter(*after) && !is_unspaced_letter(*before);
-            camel || unspaced
-        })
-        .any(|((index, before), _)| {
-            decoded
-                .get(..start.saturating_add(index).saturating_add(before.len_utf8()))
-                .is_some_and(reference_reads_a_secret)
-        })
+    let pieces = reference_pieces(decoded, reference_last_word_start(decoded));
+    pieces.windows(2).any(|pair| {
+        let [before, after] = pair else {
+            return false;
+        };
+        let lower_or_digit =
+            !before.unspaced && (before.piece.is_lowercase() || decimal_value(before.piece).is_some());
+        let camel = lower_or_digit && after.piece.is_uppercase();
+        let unspaced = after.unspaced && !before.unspaced;
+        (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_a_secret)
+    })
 }
 
 fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ {

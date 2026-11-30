@@ -313,8 +313,8 @@ impl KeyNames {
 
     fn push(&mut self, raw: char) {
         let decoded = as_key_symbol(raw);
-        if self.suffix.begin(decoded) {
-            let pieces = SuffixPieces::of(decoded);
+        let pieces = SuffixPieces::of(decoded);
+        if !pieces.as_slice().is_empty() && self.suffix.begin(decoded) {
             for (index, piece) in pieces.as_slice().iter().enumerate() {
                 let prefix_names_a_secret =
                     index == 0 && self.suffix.needs_the_prefix(*piece) && self.names_a_secret();

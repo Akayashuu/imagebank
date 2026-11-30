@@ -106,7 +106,7 @@ thread_local! {
 
 fn folded_suffix_pieces(character: char) -> Rc<[SuffixPiece]> {
     let unspaced_character = is_unspaced_letter(character);
-    let pieces: Vec<SuffixPiece> = character
+    character
         .nfkd()
         .filter(|piece| !is_ignorable(*piece))
         .enumerate()
@@ -116,11 +116,7 @@ fn folded_suffix_pieces(character: char) -> Rc<[SuffixPiece]> {
                 is_unspaced_letter(piece) || (index == 0 && unspaced_character),
             )
         })
-        .collect();
-    if pieces.is_empty() {
-        return Rc::from([SuffixPiece::of(character, unspaced_character)]);
-    }
-    pieces.into()
+        .collect()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

@@ -298,6 +298,8 @@ mod glued_token_tests;
 #[cfg(test)]
 mod idempotence_tests;
 #[cfg(test)]
+mod ignorable_glue_key_tests;
+#[cfg(test)]
 mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
