@@ -7,11 +7,11 @@ use std::sync::LazyLock;
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
-use unicode_script::{Script, UnicodeScript};
 
 use super::character_memo::CharacterMemo;
 use super::keyed::{
-    PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character, is_name_separator,
+    ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character,
+    is_name_separator,
 };
 use crate::confusables::skeleton_of;
 use suffix::SuffixMark;
@@ -74,6 +74,13 @@ impl Readings {
 
     fn is_any(&self, words: &[&str]) -> bool {
         self.any_tail(|tail| tail.candidates(words).any(|word| tail.is(word)))
+    }
+
+    fn ends_with_a_pass_word_outside(&self, ordinary: &[String]) -> bool {
+        self.any_tail(|tail| {
+            tail.candidates(PASS_WORDS).any(|word| tail.ends_with(word))
+                && !ordinary.iter().any(|word| tail.is(word))
+        })
     }
 
     fn push_shared(&mut self, characters: &str) {
@@ -291,7 +298,6 @@ struct KeyNames {
     after_last_symbol: Readings,
     restarts: SymbolRestarts,
     word_break: bool,
-    last_word_mixes_scripts: bool,
     suffix: SuffixMark,
 }
 
@@ -302,7 +308,6 @@ impl KeyNames {
         self.after_last_symbol.clear();
         self.restarts.clear();
         self.word_break = false;
-        self.last_word_mixes_scripts = false;
         self.suffix.clear();
     }
 
@@ -325,30 +330,20 @@ impl KeyNames {
         } else {
             if mem::take(&mut self.word_break) {
                 self.last_word.clear();
-                self.last_word_mixes_scripts = false;
             }
-            self.last_word_mixes_scripts |= is_letter_of_another_script(decoded);
             fold_character(decoded, &mut self.last_word);
         }
     }
 
     fn names_a_secret(&self) -> bool {
         names_a_secret_key(&self.whole)
-            || self.last_word.is_any(PASS_WORDS)
-            || (self.last_word_mixes_scripts && self.last_word.ends_with_any(PASS_WORDS))
+            || self
+                .last_word
+                .ends_with_a_pass_word_outside(&ORDINARY_PASS_SKELETONS)
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
             || self.suffix.holds_a_secret()
     }
-}
-
-fn is_letter_of_another_script(character: char) -> bool {
-    !character.is_ascii()
-        && character.is_alphabetic()
-        && !matches!(
-            character.script(),
-            Script::Latin | Script::Common | Script::Inherited
-        )
 }
 
 #[derive(Clone, Default)]
@@ -388,6 +383,9 @@ impl KeyRun {
 fn names_a_secret_key(key: &Readings) -> bool {
     key.could_hold_a_name() && (key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS))
 }
+
+static ORDINARY_PASS_SKELETONS: LazyLock<Box<[String]>> =
+    LazyLock::new(|| ORDINARY_PASS_WORDS.iter().map(|word| skeleton_of(word)).collect());
 
 static LONGEST_PASS_WORD: LazyLock<usize> = LazyLock::new(|| {
     PASS_WORDS

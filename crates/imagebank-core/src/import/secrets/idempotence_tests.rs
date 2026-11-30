@@ -163,7 +163,7 @@ const N27_PINS: &[(&str, &str)] = &[
     ),
     (
         "Bearer\\u0070pass[api_keyZq9xLeakValtoken[redacted]sk-LEAKTOKEN123456789[redacted]",
-        "Bearer\\u0070pass[api_keyZq9xLeakValtoken[redacted]",
+        "Bearer\\u0070pass[[redacted]",
     ),
 ];
 

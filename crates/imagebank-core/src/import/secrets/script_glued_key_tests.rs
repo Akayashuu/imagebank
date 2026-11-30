@@ -50,17 +50,6 @@ fn a_pass_word_spelled_with_look_alikes_after_another_script_still_names_a_key()
 }
 
 #[test]
-fn a_pass_word_glued_after_a_latin_letter_is_still_not_a_key() {
-    for text in [
-        "bypass: the lock is open",
-        "compass: north",
-        "passage: the gold key",
-    ] {
-        assert_eq!(scrub(text), text);
-    }
-}
-
-#[test]
 fn a_word_that_goes_on_after_pass_does_not_name_a_key_after_another_script() {
     for text in [
         "\u{5c71}\u{9053}passage: the gold key",

@@ -311,13 +311,22 @@ is redacted and the key is recorded as holding a credential:
   modifier letter that looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE,
   so `password` U+02BC `, hunter` loses `hunter`) all separate a key from its
   value, while `ª` and U+02E1 fold to a letter and stay in the key.
-  Whitespace is not a separator. `bypass` and `compass` do not name a secret;
+  Whitespace is not a separator;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
-  `account_key`, `secret_key`, and `pwd` or `pass` as whole words, so
-  `db_pass`, Azure `AccountKey=` and `SharedAccessKey=` match while
-  `compass` does not). A compound name matches in one word or spaced:
-  `secretkey`, `secret key`, `apikey`, `api key`, `privatekey` and
+  `account_key`, `secret_key`, and `pwd` or `pass` at the end of a word, so
+  `db_pass`, `dbpass`, `mypass`, `rootpwd`, `adminpassword`, Azure
+  `AccountKey=` and `SharedAccessKey=` match). A closed list of ordinary
+  words that end in `pass` stays kept, with its plurals: `bandpass`,
+  `bypass`, `compass`, `encompass`, `gyrocompass`, `highpass`, `impass` (so
+  `impasses`), `lowpass`, `multipass`, `overpass`, `surpass`, `trespass` and
+  `underpass`; no ordinary word ends in `pwd`. A word that only starts with
+  `pass` is not a secret word either (`passage`, `passport`). Any other word
+  glued before `pass`, Latin or not, names a secret, so `mycompass: x`,
+  `山道pass，x`, `ключpwd=x`, `パスワードpassword: x` and
+  `山道compass: north` lose their value. A compound name matches in one
+  word or spaced: `secretkey`, `secret key`, `apikey`, `api key`,
+  `privatekey` and
   `accesskey` all name a secret. A secret word followed by a run of digits
   (`password2`, `pass1`, `token2`), a plural `s` or `es` (`passwords`,
   `secrets`, `tokens`, `passes`), or an uppercase letter that starts a
@@ -326,14 +335,8 @@ is redacted and the key is recorded as holding a credential:
   that word (`passwordHash_v2:`). A lowercase suffix that is not a plural does
   not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue` and
   `passwordless: true` are kept. The suffix ends at whitespace, so
-  `a passwordManager daily, x` is kept.
-  A word that holds a letter of a script other than Latin, as in Chinese,
-  Japanese, Korean, Cyrillic, Greek, Arabic or Thai text written without a
-  space before the key, names a secret when it ends in `pwd` or `pass`, so
-  `山道pass，x`, `ключpwd=x` and `パスワードpassword: x` lose `x`, and so
-  does `山道compass: north`; a Latin word glued before `pass` stays as above.
-  Such a secret word
-  may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
+  `a passwordManager daily, x` is kept. Such a secret word may be wrapped
+  in quotes and may have spaces, tabs, a newline or a no-break
   space before its value. The rest of the line after its separator is
   replaced, whatever its words, so `password: correct horse battery staple`
   loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
@@ -486,7 +489,9 @@ A suffixed secret word is in the same family: `max_tokens=256` becomes
 `let mut passes = [redacted]`, `"band_passes": [` becomes
 `"band_passes"[redacted]`, `Vec<TokenPattern>,` becomes
 `Vec<TokenPattern>[redacted]`, and `once the deadline passes")` becomes
-`once the deadline passes"[redacted]`.
+`once the deadline passes"[redacted]`. A word glued before `pass` that is not
+on the list of ordinary words is in the same family too:
+`images/battlepass/ticket.png` becomes `images/battlepass/[redacted]`.
 An address or handle whose local part, an `@` read as `e` and its domain label
 spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
 `mail privat@key.[redacted]`.

@@ -29,6 +29,22 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
+pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[
+    "bandpass",
+    "bypass",
+    "compass",
+    "encompass",
+    "gyrocompass",
+    "highpass",
+    "impass",
+    "lowpass",
+    "multipass",
+    "overpass",
+    "surpass",
+    "trespass",
+    "underpass",
+];
+
 const ARABIC_TATWEEL: char = '\u{0640}';
 
 thread_local! {
