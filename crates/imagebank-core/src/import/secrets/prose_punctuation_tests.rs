@@ -144,7 +144,7 @@ const ASSIGNMENTS: &[&str] = &[
 ];
 
 #[test]
-fn a_secret_word_before_an_assignment_separator_still_loses_its_value() {
+fn a_secret_word_before_an_assignment_separator_loses_its_value() {
     let leaking: Vec<(&str, String)> = ASSIGNMENTS
         .iter()
         .map(|text| (*text, scrub(text)))
@@ -173,7 +173,7 @@ const QUOTE_MARKS: [(char, char); 16] = [
 ];
 
 #[test]
-fn a_quote_of_any_script_after_prose_punctuation_still_opens_a_value() {
+fn a_quote_of_any_script_after_prose_punctuation_opens_a_quoted_value() {
     let leaking: Vec<String> = QUOTE_MARKS
         .iter()
         .flat_map(|(open, close)| {
@@ -186,7 +186,7 @@ fn a_quote_of_any_script_after_prose_punctuation_still_opens_a_value() {
 }
 
 #[test]
-fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() {
+fn a_value_with_a_digit_a_symbol_or_a_newline_after_prose_punctuation_is_redacted() {
     let leaking: Vec<&str> = [
         "password, Zq7LeakMark",
         "password, zq7leakmark2 Zq7LeakMark",
@@ -204,7 +204,7 @@ fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() 
     assert_eq!(leaking, Vec::<&str>::new());
 }
 
-const SECRETS_LATER_IN_THE_CLAUSE: [&str; 16] = [
+const SECRETS_LATER_ON_THE_LINE: [&str; 16] = [
     "my wifi password, which is Zq7LeakMark&3",
     "password, which is Zq7LeakMark9f8",
     "password - use Zq7LeakMark",
@@ -224,8 +224,8 @@ const SECRETS_LATER_IN_THE_CLAUSE: [&str; 16] = [
 ];
 
 #[test]
-fn a_value_that_is_not_a_plain_word_anywhere_later_in_the_clause_is_still_redacted() {
-    let leaking: Vec<(&str, String)> = SECRETS_LATER_IN_THE_CLAUSE
+fn a_secret_later_on_the_line_after_prose_punctuation_is_redacted() {
+    let leaking: Vec<(&str, String)> = SECRETS_LATER_ON_THE_LINE
         .iter()
         .map(|text| (*text, scrub(text)))
         .filter(|(_, clean)| clean.to_lowercase().contains(&MARKER.to_lowercase()))
@@ -269,7 +269,7 @@ const IDENTIFIER_NAMES: [&str; 16] = [
 ];
 
 #[test]
-fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
+fn prose_punctuation_after_an_identifier_name_is_a_separator() {
     let leaking: Vec<String> = IDENTIFIER_NAMES
         .iter()
         .flat_map(|name| {
@@ -293,13 +293,13 @@ fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
 }
 
 #[test]
-fn whitespace_alone_after_a_secret_word_is_still_not_a_separator() {
+fn whitespace_alone_after_a_secret_word_is_not_a_separator() {
     assert_eq!(scrub("my db password is hunter2"), "my db password is hunter2");
     assert_eq!(scrub("pass Zq7LeakMark"), "pass Zq7LeakMark");
 }
 
 #[test]
-fn an_opening_bracket_after_a_secret_word_still_takes_the_rest_of_its_line() {
+fn an_opening_bracket_after_a_secret_word_takes_the_rest_of_its_line() {
     assert_eq!(scrub("pass (the ball), stadium"), "pass ([redacted]");
 }
 
@@ -312,7 +312,7 @@ fn scrubbing_prose_and_assignments_twice_is_the_same_as_once() {
 }
 
 #[test]
-fn a_long_run_of_full_stops_after_a_secret_word_still_separates_a_value() {
+fn a_long_run_of_full_stops_after_a_secret_word_separates_a_value() {
     for text in [
         format!("pass{} snowy peaks", ".".repeat(4096)),
         format!("pass{}{MARKER}", ".".repeat(4096)),
@@ -336,7 +336,7 @@ fn every_unspaced_prose_mark_after_a_secret_word_separates_a_value() {
 }
 
 #[test]
-fn every_bare_secret_word_ending_a_clause_separates_a_value() {
+fn every_bare_secret_word_before_prose_punctuation_separates_a_value() {
     let kept: Vec<String> = [
         "pass",
         "password",

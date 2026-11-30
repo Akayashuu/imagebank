@@ -95,7 +95,7 @@ fn a_spaced_joiner_after_a_secret_word_separates_a_value_even_in_prose() {
 }
 
 #[test]
-fn a_spaced_joiner_read_as_a_colon_or_an_underscore_still_separates_a_value() {
+fn a_spaced_joiner_read_as_a_colon_or_an_underscore_separates_a_value() {
     for joiner in READ_AS_COLON_OR_UNDERSCORE {
         let text = format!("pass {joiner} snowy peaks");
         assert_eq!(
@@ -108,7 +108,7 @@ fn a_spaced_joiner_read_as_a_colon_or_an_underscore_still_separates_a_value() {
 }
 
 #[test]
-fn an_em_dash_before_a_quoted_value_still_separates_it() {
+fn an_em_dash_before_a_quoted_value_separates_it() {
     for dash in EM_DASHES {
         let text = format!("password{dash}\"{MARKER}\"");
         assert!(!scrub(&text).contains(MARKER), "{} {text:?}", code_point(dash));
