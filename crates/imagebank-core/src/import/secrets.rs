@@ -310,6 +310,8 @@ mod prefixed_token_tests;
 #[cfg(test)]
 mod prose_punctuation_tests;
 #[cfg(test)]
+mod quote_letter_tests;
+#[cfg(test)]
 mod schemeless_userinfo_tests;
 #[cfg(test)]
 mod script_glued_key_tests;

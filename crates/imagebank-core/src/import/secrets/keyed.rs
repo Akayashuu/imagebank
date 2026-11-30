@@ -28,6 +28,8 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
+const ARABIC_TATWEEL: char = '\u{0640}';
+
 thread_local! {
     static SEPARATORS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
     static KEY_SYMBOLS: RefCell<CharacterMemo<char>> = RefCell::new(CharacterMemo::new());
@@ -121,6 +123,12 @@ fn is_non_ascii_separator(character: char) -> bool {
     !character.is_alphanumeric()
         || !character.nfkd().any(char::is_alphanumeric)
         || is_colon_or_equals_look_alike(character)
+        || looks_like_no_letter(character)
+}
+
+fn looks_like_no_letter(character: char) -> bool {
+    let decomposed: String = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    !skeleton_of(&decomposed).chars().any(char::is_alphanumeric)
 }
 
 pub(super) fn is_colon_or_equals_look_alike(character: char) -> bool {
@@ -209,7 +217,8 @@ pub(super) fn is_ignorable(character: char) -> bool {
     if character.is_ascii() {
         return false;
     }
-    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+    character == ARABIC_TATWEEL
+        || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
         || matches!(
             CodePointMapData::<GeneralCategory>::new().get(character),
             GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark

@@ -298,15 +298,19 @@ is redacted and the key is recorded as holding a credential:
   the name and loses the value. The name is folded before it is matched:
   literal `\uXXXX` escapes decoded once, before the name is split into words
   or at a `$` or `@`, then NFKD applied, then every code point
-  that is Default_Ignorable_Code_Point, a variation selector, or a Format,
-  Nonspacing Mark or Enclosing Mark dropped, then every Unicode whitespace,
+  that is Default_Ignorable_Code_Point, a variation selector, the Arabic
+  tatweel U+0640, or a Format, Nonspacing Mark or Enclosing Mark dropped,
+  then every Unicode whitespace,
   `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
   (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
   and `api key:` all name a secret. A separator is any other code point that
-  is not alphanumeric, or whose NFKD form holds no alphanumeric, so `:`, `=`,
-  `：`, `＝`, `∶`, a spacing mark, and a currency or letterlike symbol such as
-  `₨` and `℀` all separate a key from its value. Whitespace is not a
-  separator. `bypass` and `compass` do not name a secret;
+  is not alphanumeric, or whose NFKD form holds no alphanumeric, or whose
+  confusables skeleton holds no alphanumeric, so `:`, `=`, `：`, `＝`, `∶`, a
+  spacing mark, a currency or letterlike symbol such as `₨` and `℀`, and a
+  modifier letter that looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE,
+  so `password` U+02BC `, hunter` loses `hunter`) all separate a key from its
+  value, while `ª` and U+02E1 fold to a letter and stay in the key.
+  Whitespace is not a separator. `bypass` and `compass` do not name a secret;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
   `account_key`, and `pwd` or `pass` as whole words, so `db_pass`, Azure
