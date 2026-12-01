@@ -4,7 +4,7 @@ use std::slice;
 
 use unicode_normalization::UnicodeNormalization;
 
-use super::{decimal_value, piece_skeleton};
+use super::{decimal_value, leet_symbol, piece_skeleton};
 use crate::import::secrets::character_memo::CharacterMemo;
 use crate::import::secrets::keyed::{is_ignorable, is_unspaced_letter};
 
@@ -68,6 +68,7 @@ pub(super) struct SuffixPiece {
     case: Case,
     unspaced: bool,
     alphabetic: bool,
+    leet: bool,
 }
 
 impl SuffixPiece {
@@ -77,6 +78,7 @@ impl SuffixPiece {
             case: Case::of(piece),
             unspaced,
             alphabetic: piece.is_alphabetic(),
+            leet: leet_symbol(piece).is_some(),
         }
     }
 }
@@ -142,7 +144,7 @@ impl Previous {
             } else {
                 Self::Capital
             }
-        } else if piece.case == Case::Lower || piece.step == Step::Digit {
+        } else if piece.case == Case::Lower || piece.step == Step::Digit || piece.leet {
             Self::LowercaseOrDigit
         } else {
             Self::Other

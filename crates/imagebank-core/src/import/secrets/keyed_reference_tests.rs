@@ -17,7 +17,7 @@ const TOKENS: &[&str] = &[
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
-    "\u{0282}", "\u{0e46}",
+    "\u{0282}", "\u{0e46}", "pa$$", "P@$$",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -222,8 +222,10 @@ fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
         let [before, after] = pair else {
             return false;
         };
-        let lower_or_digit =
-            !before.unspaced && (before.piece.is_lowercase() || decimal_value(before.piece).is_some());
+        let lower_or_digit = !before.unspaced
+            && (before.piece.is_lowercase()
+                || decimal_value(before.piece).is_some()
+                || matches!(before.piece, '$' | '@'));
         let camel = lower_or_digit && after.piece.is_uppercase();
         let unspaced = after.unspaced && !before.unspaced;
         (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_loosely)
@@ -267,6 +269,26 @@ fn reference_reads_loosely(decoded: &str) -> bool {
 }
 
 fn reference_reads_a_secret_outside(decoded: &str, ordinary: &[&str]) -> bool {
+    reference_leet_readings(decoded)
+        .iter()
+        .any(|reading| reference_reads_as_written(reading, ordinary))
+}
+
+fn reference_leet_readings(decoded: &str) -> [String; 3] {
+    let read_at_as = |at: char| {
+        decoded
+            .chars()
+            .map(|character| match character {
+                '$' => 's',
+                '@' => at,
+                other => other,
+            })
+            .collect()
+    };
+    [decoded.to_owned(), read_at_as('a'), read_at_as('e')]
+}
+
+fn reference_reads_as_written(decoded: &str, ordinary: &[&str]) -> bool {
     let joined = reference_fold_name(decoded);
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;

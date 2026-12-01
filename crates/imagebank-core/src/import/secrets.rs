@@ -306,6 +306,8 @@ mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
 #[cfg(test)]
+mod leet_camel_key_tests;
+#[cfg(test)]
 mod multi_line_tests;
 #[cfg(test)]
 mod nested_key_tests;
