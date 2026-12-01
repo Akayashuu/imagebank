@@ -3,7 +3,7 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use serde_json::{Map, json};
 use unicode_normalization::UnicodeNormalization;
 
-use super::keyed_fold::decimal_value;
+use super::keyed_fold::pieces::decimal_value;
 use super::{Redaction, strip_object};
 use crate::confusables::skeleton_of;
 

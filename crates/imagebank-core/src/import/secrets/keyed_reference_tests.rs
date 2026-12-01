@@ -6,7 +6,7 @@ use super::keyed::{
     LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
     is_key_character, is_name_separator, is_separator, is_unspaced_letter, keyed_spans, value_after,
 };
-use super::keyed_fold::{decimal_value, unmarked_skeleton};
+use super::keyed_fold::pieces::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -17,7 +17,7 @@ const TOKENS: &[&str] = &[
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
-    "\u{0282}", "\u{0e46}", "pa$$", "P@$$",
+    "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -93,17 +93,33 @@ fn reference_key_symbol(character: char) -> char {
 }
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut units = String::new();
+    let mut value_starts = Vec::new();
+    for (offset, character) in text.char_indices() {
+        for unit in reference_units(character) {
+            units.push(unit);
+            value_starts.push(offset.saturating_add(character.len_utf8()));
+        }
+    }
     let mut spans = Vec::new();
-    for (separator, character) in text.char_indices() {
-        if !is_separator(character) || !reference_names_a_secret(reference_key_before(text, separator)) {
+    for ((separator, character), value_start) in units.char_indices().zip(value_starts) {
+        if !is_separator(character) || !reference_names_a_secret(reference_key_before(&units, separator)) {
             continue;
         }
-        let value_start = separator.saturating_add(character.len_utf8());
         if let Some(span) = value_after(text, value_start, &mut LineBreaks::default()) {
             cover(&mut spans, span);
         }
     }
     spans
+}
+
+fn reference_units(character: char) -> Vec<char> {
+    let pieces: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    let splits = !character.is_ascii()
+        && !is_separator(character)
+        && pieces.len() > 1
+        && pieces.iter().copied().any(is_separator);
+    if splits { pieces } else { vec![character] }
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {
@@ -141,25 +157,28 @@ fn reference_last_word_start(decoded: &str) -> usize {
         .map_or(0, |(index, character)| index.saturating_add(character.len_utf8()))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct ReferencePiece {
     piece: char,
-    start: usize,
-    first: bool,
+    head: String,
     unspaced: bool,
 }
 
 fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
     let mut pieces = Vec::new();
     for (index, character) in decoded.get(from..).unwrap_or_default().char_indices() {
+        let mut head = decoded
+            .get(..from.saturating_add(index))
+            .unwrap_or_default()
+            .to_owned();
         let folded = character.nfkd().filter(|piece| !is_ignorable(*piece));
         for (position, piece) in folded.enumerate() {
             pieces.push(ReferencePiece {
                 piece,
-                start: from.saturating_add(index),
-                first: position == 0,
+                head: head.clone(),
                 unspaced: is_unspaced_letter(piece) || (position == 0 && is_unspaced_letter(character)),
             });
+            head.push(piece);
         }
     }
     pieces
@@ -180,12 +199,7 @@ fn reference_word_pieces(decoded: &str) -> Vec<ReferencePiece> {
     reference_pieces(decoded, reference_last_word_start(decoded))
 }
 
-fn reference_plural_ends_before(
-    decoded: &str,
-    pieces: &[ReferencePiece],
-    end: usize,
-    reads: fn(&str) -> bool,
-) -> bool {
+fn reference_plural_ends_before(pieces: &[ReferencePiece], end: usize, reads: fn(&str) -> bool) -> bool {
     [1_usize, 2].into_iter().any(|width| {
         let Some(begin) = end.checked_sub(width) else {
             return false;
@@ -202,21 +216,15 @@ fn reference_plural_ends_before(
             .is_some_and(|before| !is_name_separator(before.piece));
         matches!(steps.as_slice(), ['s'] | ['e', 's'])
             && inside_a_word
-            && pieces
-                .get(begin)
-                .filter(|piece| piece.first)
-                .and_then(|piece| decoded.get(..piece.start))
-                .is_some_and(reads)
+            && pieces.get(begin).is_some_and(|piece| reads(&piece.head))
     })
 }
 
-fn reference_follows_a_secret(decoded: &str, pieces: &[ReferencePiece], index: usize) -> bool {
+fn reference_follows_a_secret(pieces: &[ReferencePiece], index: usize) -> bool {
     let head_reads_loosely = pieces
         .get(index)
-        .filter(|piece| piece.first)
-        .and_then(|piece| decoded.get(..piece.start))
-        .is_some_and(reference_reads_loosely);
-    head_reads_loosely || reference_plural_ends_before(decoded, pieces, index, reference_reads_loosely)
+        .is_some_and(|piece| reference_reads_loosely(&piece.head));
+    head_reads_loosely || reference_plural_ends_before(pieces, index, reference_reads_loosely)
 }
 
 fn reference_is_capital(piece: &ReferencePiece) -> bool {
@@ -246,13 +254,13 @@ fn reference_word_break_follows_a_secret(decoded: &str) -> bool {
             return false;
         };
         reference_breaks_the_word(before, after)
-            && reference_follows_a_secret(decoded, &pieces, index.saturating_add(1))
+            && reference_follows_a_secret(&pieces, index.saturating_add(1))
     })
 }
 
 fn reference_plural_names_a_secret(decoded: &str) -> bool {
     let pieces = reference_word_pieces(decoded);
-    reference_plural_ends_before(decoded, &pieces, pieces.len(), reference_reads_a_secret)
+    reference_plural_ends_before(&pieces, pieces.len(), reference_reads_a_secret)
 }
 
 fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
@@ -265,7 +273,7 @@ fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
             && reference_is_capital(last_capital)
             && !lower.unspaced
             && lower.piece.is_lowercase()
-            && reference_follows_a_secret(decoded, &pieces, index.saturating_add(1))
+            && reference_follows_a_secret(&pieces, index.saturating_add(1))
     })
 }
 

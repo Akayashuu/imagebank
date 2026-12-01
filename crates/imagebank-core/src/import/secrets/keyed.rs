@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
@@ -77,6 +78,8 @@ const ARABIC_TATWEEL: char = '\u{0640}';
 thread_local! {
     static SEPARATORS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
     static KEY_SYMBOLS: RefCell<CharacterMemo<char>> = RefCell::new(CharacterMemo::new());
+    static LETTER_SYMBOLS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
+    static SEPARATING_PIECES: RefCell<CharacterMemo<Option<Rc<[char]>>>> = RefCell::new(CharacterMemo::new());
 }
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
@@ -87,16 +90,38 @@ pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut breaks = LineBreaks::default();
     let mut scan = KeyScan::default();
-    for (separator, character) in text.char_indices() {
-        if is_separator(character)
-            && scan.names_a_secret()
-            && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
-        {
-            cover(&mut spans, span);
+    for (offset, character) in text.char_indices() {
+        let value_start = value_start_after(text, offset, character);
+        let mut scan_unit = |unit: char| {
+            if is_separator(unit)
+                && scan.names_a_secret()
+                && let Some(span) = value_after(text, value_start, &mut breaks)
+            {
+                cover(&mut spans, span);
+            }
+            scan.advance(unit);
+        };
+        match separating_pieces(character) {
+            Some(pieces) => pieces.iter().copied().for_each(scan_unit),
+            None => scan_unit(character),
         }
-        scan.advance(character);
     }
     spans
+}
+
+fn separating_pieces(character: char) -> Option<Rc<[char]>> {
+    if character.is_ascii() {
+        return None;
+    }
+    SEPARATING_PIECES.with_borrow_mut(|memo| memo.reading(character, pieces_holding_a_separator))
+}
+
+fn pieces_holding_a_separator(character: char) -> Option<Rc<[char]>> {
+    if is_separator(character) {
+        return None;
+    }
+    let pieces: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    (pieces.len() > 1 && pieces.iter().any(|piece| is_separator(*piece))).then(|| pieces.into())
 }
 
 pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize)) {
@@ -171,6 +196,15 @@ fn is_non_ascii_separator(character: char) -> bool {
         || (category == GeneralCategory::ModifierLetter && looks_like_no_letter(character))
 }
 
+fn is_letter_symbol(character: char) -> bool {
+    LETTER_SYMBOLS.with_borrow_mut(|memo| memo.reading(character, decomposes_into_letters))
+}
+
+fn decomposes_into_letters(character: char) -> bool {
+    let mut pieces = character.nfkd().filter(|piece| !is_ignorable(*piece)).peekable();
+    pieces.peek().is_some() && pieces.all(char::is_alphanumeric)
+}
+
 fn looks_like_no_letter(character: char) -> bool {
     let decomposed: String = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
     !skeleton_of(&decomposed).chars().any(char::is_alphanumeric)
@@ -189,6 +223,7 @@ pub(super) fn is_key_character(character: char) -> bool {
         || is_ignorable(character)
         || character.is_whitespace()
         || matches!(as_key_symbol(character), '_' | '-' | '.' | '\\' | '$' | '@')
+        || (!character.is_ascii() && is_letter_symbol(character))
 }
 
 pub(super) fn as_key_symbol(character: char) -> char {

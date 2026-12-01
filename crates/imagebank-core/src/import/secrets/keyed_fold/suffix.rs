@@ -1,12 +1,5 @@
-use std::cell::RefCell;
-use std::rc::Rc;
-use std::slice;
-
-use unicode_normalization::UnicodeNormalization;
-
-use super::{decimal_value, leet_symbol, piece_skeleton};
-use crate::import::secrets::character_memo::CharacterMemo;
-use crate::import::secrets::keyed::{is_ignorable, is_name_separator, is_unspaced_letter};
+use super::pieces::{decimal_value, leet_symbol, piece_skeleton};
+use crate::import::secrets::keyed::is_name_separator;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Suffix {
@@ -70,7 +63,7 @@ pub(super) struct SuffixPiece {
 }
 
 impl SuffixPiece {
-    fn of(piece: char, unspaced: bool) -> Self {
+    pub(super) fn of(piece: char, unspaced: bool) -> Self {
         Self {
             step: Step::of(piece),
             case: Case::of(piece),
@@ -79,46 +72,6 @@ impl SuffixPiece {
             leet: leet_symbol(piece).is_some(),
         }
     }
-}
-
-pub(super) enum SuffixPieces {
-    One(SuffixPiece),
-    Many(Rc<[SuffixPiece]>),
-}
-
-impl SuffixPieces {
-    pub(super) fn of(decoded: char) -> Self {
-        if decoded.is_ascii() {
-            return Self::One(SuffixPiece::of(decoded, false));
-        }
-        Self::Many(SUFFIX_PIECES.with_borrow_mut(|memo| memo.reading(decoded, folded_suffix_pieces)))
-    }
-
-    pub(super) fn as_slice(&self) -> &[SuffixPiece] {
-        match self {
-            Self::One(piece) => slice::from_ref(piece),
-            Self::Many(pieces) => pieces,
-        }
-    }
-}
-
-thread_local! {
-    static SUFFIX_PIECES: RefCell<CharacterMemo<Rc<[SuffixPiece]>>> = RefCell::new(CharacterMemo::new());
-}
-
-fn folded_suffix_pieces(character: char) -> Rc<[SuffixPiece]> {
-    let unspaced_character = is_unspaced_letter(character);
-    character
-        .nfkd()
-        .filter(|piece| !is_ignorable(*piece))
-        .enumerate()
-        .map(|(index, piece)| {
-            SuffixPiece::of(
-                piece,
-                is_unspaced_letter(piece) || (index == 0 && unspaced_character),
-            )
-        })
-        .collect()
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]

@@ -308,11 +308,18 @@ is redacted and the key is recorded as holding a credential:
   is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
   modifier letter whose confusables skeleton holds no alphanumeric, so `:`,
   `=`, `：`, `＝`, `∶`, a
-  spacing mark, a currency or letterlike symbol such as `₨` and `℀`, and a
+  spacing mark, a symbol such as `→`, and a
   modifier letter that looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE,
   so `password` U+02BC `, hunter` loses `hunter`) all separate a key from its
   value, while `ª` and U+02E1 fold to a letter and stay in the key.
-  Whitespace is not a separator;
+  Whitespace is not a separator. The key is read on the pieces each
+  character folds to, one piece at a time: a character whose NFKD pieces
+  hold a separator separates at that piece (`password⑴hunter` folds to
+  `password(1)hunter` and loses `hunter`, and so do `passwordŉ`,
+  `credentiaŀ` and `credentia¼`), and a symbol whose NFKD pieces are all
+  alphanumeric stays in the key as those letters (`toke㎱` reads `tokens`,
+  `passwor㏈` reads `passwordB`, `bypass™` reads `bypassTM`), so each of
+  them before `: hunter` loses `hunter`;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
   `account_key`, `secret_key`, and `pwd` or `pass` at the end of a word, so

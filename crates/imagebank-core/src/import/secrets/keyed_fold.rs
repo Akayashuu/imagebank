@@ -1,23 +1,17 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
 use std::mem;
-use std::rc::Rc;
 use std::sync::LazyLock;
 
-use icu_properties::CodePointMapData;
-use icu_properties::props::GeneralCategory;
-use unicode_normalization::UnicodeNormalization;
-
-use super::character_memo::CharacterMemo;
 use super::keyed::{
-    ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_ignorable, is_key_character,
-    is_name_separator,
+    ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_key_character, is_name_separator,
 };
 use crate::confusables::skeleton_of;
-use suffix::{Prefix, SuffixMark, SuffixPieces};
+use pieces::{FoldedPiece, Pieces, leet_letter, leet_symbol};
+use suffix::{Prefix, SuffixMark, SuffixPiece};
 use tail::FoldedTail;
 use unescaper::Unescaper;
 
+pub(super) mod pieces;
 mod suffix;
 mod tail;
 mod unescaper;
@@ -131,47 +125,10 @@ impl Readings {
     }
 }
 
-struct FoldedPiece {
-    piece: char,
-    digit: Option<u32>,
-    skeleton: Box<str>,
-}
-
-thread_local! {
-    static FOLDED_PIECES: RefCell<CharacterMemo<Rc<[FoldedPiece]>>> = RefCell::new(CharacterMemo::new());
-}
-
-fn fold_character(character: char, readings: &mut Readings) {
-    if character.is_ascii() {
-        fold_piece(character, readings);
-        return;
-    }
-    let pieces = FOLDED_PIECES.with_borrow_mut(|memo| memo.reading(character, folded_pieces_of));
-    for folded in pieces.iter() {
+fn fold_piece(folded: &FoldedPiece, readings: &mut Readings) {
+    if !folded.is_folded_away() {
         push_piece(folded.piece, folded.digit, &folded.skeleton, readings);
     }
-}
-
-fn folded_pieces_of(character: char) -> Rc<[FoldedPiece]> {
-    character
-        .nfkd()
-        .filter(|piece| !is_folded_away(*piece))
-        .map(|piece| FoldedPiece {
-            piece,
-            digit: decimal_value(piece),
-            skeleton: String::from(piece_skeleton(piece)).into_boxed_str(),
-        })
-        .collect()
-}
-
-fn fold_piece(piece: char, readings: &mut Readings) {
-    if !is_folded_away(piece) {
-        push_piece(piece, decimal_value(piece), &piece_skeleton(piece), readings);
-    }
-}
-
-fn is_folded_away(piece: char) -> bool {
-    is_ignorable(piece) || is_name_separator(piece)
 }
 
 fn push_piece(piece: char, digit: Option<u32>, skeleton: &str, readings: &mut Readings) {
@@ -181,75 +138,10 @@ fn push_piece(piece: char, digit: Option<u32>, skeleton: &str, readings: &mut Re
     }
 }
 
-static ASCII_SKELETONS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    (0..=127_u8)
-        .map(|byte| skeleton_of(&char::from(byte).to_string()))
-        .collect()
-});
-
-fn piece_skeleton(piece: char) -> Cow<'static, str> {
-    u8::try_from(piece)
-        .ok()
-        .and_then(|byte| ASCII_SKELETONS.get(usize::from(byte)))
-        .map_or_else(
-            || Cow::Owned(unmarked_skeleton(&piece.to_string())),
-            |skeleton| Cow::Borrowed(skeleton.as_str()),
-        )
-}
-
-pub(super) fn unmarked_skeleton(text: &str) -> String {
-    skeleton_of(text)
-        .chars()
-        .filter(|piece| !is_ignorable(*piece))
-        .collect()
-}
-
 fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
     for character in characters {
         tail.push(character);
     }
-}
-
-fn leet_symbol(symbol: char) -> Option<(char, char)> {
-    match symbol {
-        '$' => Some(('s', 's')),
-        '@' => Some(('a', 'e')),
-        _ => None,
-    }
-}
-
-fn leet_letter(digit: u32, one: char) -> Option<char> {
-    match digit {
-        0 => Some('o'),
-        1 => Some(one),
-        3 => Some('e'),
-        4 => Some('a'),
-        5 => Some('s'),
-        7 => Some('t'),
-        _ => None,
-    }
-}
-
-pub(super) fn decimal_value(character: char) -> Option<u32> {
-    if character.is_ascii_digit() {
-        return character.to_digit(10);
-    }
-    if !is_decimal(character) {
-        return None;
-    }
-    let code = u32::from(character);
-    let mut first = code;
-    while let Some(previous) = first.checked_sub(1).and_then(char::from_u32) {
-        if !is_decimal(previous) {
-            break;
-        }
-        first = first.saturating_sub(1);
-    }
-    Some(code.saturating_sub(first) % 10)
-}
-
-fn is_decimal(character: char) -> bool {
-    CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::DecimalNumber
 }
 
 const RESTARTS: usize = 4;
@@ -271,7 +163,7 @@ impl SymbolRestarts {
         self.seen = false;
     }
 
-    fn push(&mut self, decoded: char, symbol: bool) {
+    fn mark(&mut self, symbol: bool) {
         if symbol {
             self.in_run = true;
             self.seen = true;
@@ -281,6 +173,9 @@ impl SymbolRestarts {
                 readings.clear();
             }
         }
+    }
+
+    fn fold(&mut self, folded: &FoldedPiece) {
         if !self.seen {
             return;
         }
@@ -289,7 +184,7 @@ impl SymbolRestarts {
             .iter_mut()
             .filter(|readings| readings.could_be_a_pass_word())
         {
-            fold_character(decoded, readings);
+            fold_piece(folded, readings);
         }
     }
 
@@ -320,32 +215,55 @@ impl KeyNames {
 
     fn push(&mut self, raw: char) {
         let decoded = as_key_symbol(raw);
-        let pieces = SuffixPieces::of(decoded);
-        if !pieces.as_slice().is_empty() && self.suffix.begin(decoded) {
-            for (index, piece) in pieces.as_slice().iter().enumerate() {
-                let prefix = if index == 0 && self.suffix.needs_the_prefix(*piece) {
-                    self.prefix()
-                } else {
-                    Prefix::default()
-                };
-                self.suffix.push(*piece, prefix);
-            }
+        let pieces = Pieces::of(decoded);
+        let Some((first, rest)) = pieces.as_slice().split_first() else {
+            self.enter(decoded);
+            return;
+        };
+        let reads_the_suffix = self.suffix.begin(decoded);
+        if reads_the_suffix {
+            self.push_suffix(first.suffix);
         }
-        fold_character(decoded, &mut self.whole);
+        self.enter(decoded);
+        self.fold(first, decoded);
+        for folded in rest {
+            if reads_the_suffix {
+                self.push_suffix(folded.suffix);
+            }
+            self.fold(folded, decoded);
+        }
+    }
+
+    fn push_suffix(&mut self, piece: SuffixPiece) {
+        let prefix = if self.suffix.needs_the_prefix(piece) {
+            self.prefix()
+        } else {
+            Prefix::default()
+        };
+        self.suffix.push(piece, prefix);
+    }
+
+    fn enter(&mut self, decoded: char) {
         let symbol = leet_symbol(decoded).is_some();
-        self.restarts.push(decoded, symbol);
+        self.restarts.mark(symbol);
         if symbol {
             self.after_last_symbol.clear();
-        } else if self.restarts.seen {
-            fold_character(decoded, &mut self.after_last_symbol);
         }
         if is_name_separator(decoded) {
             self.word_break = true;
-        } else {
-            if mem::take(&mut self.word_break) {
-                self.last_word.clear();
-            }
-            fold_character(decoded, &mut self.last_word);
+        } else if mem::take(&mut self.word_break) {
+            self.last_word.clear();
+        }
+    }
+
+    fn fold(&mut self, folded: &FoldedPiece, decoded: char) {
+        fold_piece(folded, &mut self.whole);
+        self.restarts.fold(folded);
+        if self.restarts.seen && leet_symbol(decoded).is_none() {
+            fold_piece(folded, &mut self.after_last_symbol);
+        }
+        if !is_name_separator(decoded) {
+            fold_piece(folded, &mut self.last_word);
         }
     }
 
