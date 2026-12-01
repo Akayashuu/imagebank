@@ -301,9 +301,10 @@ is redacted and the key is recorded as holding a credential:
   that is Default_Ignorable_Code_Point, a variation selector, the Arabic
   tatweel U+0640, or a Format, Nonspacing Mark or Enclosing Mark dropped,
   then every Unicode whitespace,
-  `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
-  (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
-  and `api key:` all name a secret. A separator is any other code point that
+  `_`, `-` and `.` removed, then the confusables skeleton with the marks it
+  leaves dropped too, so `pаssword=` (Cyrillic а), `péssword=`,
+  `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`, `passworđ:` (the skeleton
+  of `đ` is `d` with a stroke) and `api key:` all name a secret. A separator is any other code point that
   is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
   modifier letter whose confusables skeleton holds no alphanumeric, so `:`,
   `=`, `：`, `＝`, `∶`, a

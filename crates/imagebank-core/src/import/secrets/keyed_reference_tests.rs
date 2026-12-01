@@ -6,7 +6,7 @@ use super::keyed::{
     LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
     is_key_character, is_name_separator, is_separator, is_unspaced_letter, keyed_spans, value_after,
 };
-use super::keyed_fold::decimal_value;
+use super::keyed_fold::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -16,7 +16,8 @@ const TOKENS: &[&str] = &[
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
-    "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}",
+    "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
+    "\u{0282}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -168,7 +169,7 @@ fn reference_step(piece: char) -> char {
     if decimal_value(piece).is_some() {
         return 'd';
     }
-    match skeleton_of(&piece.to_string()).to_lowercase().as_str() {
+    match unmarked_skeleton(&piece.to_string()).to_lowercase().as_str() {
         "e" => 'e',
         "s" => 's',
         _ => '?',
@@ -286,7 +287,7 @@ fn reference_fold_name(decoded: &str) -> String {
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
         .collect();
-    skeleton_of(&stripped)
+    unmarked_skeleton(&stripped)
 }
 
 fn reference_decode(name: &str) -> String {

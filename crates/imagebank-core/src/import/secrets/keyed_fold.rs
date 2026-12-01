@@ -192,9 +192,16 @@ fn piece_skeleton(piece: char) -> Cow<'static, str> {
         .ok()
         .and_then(|byte| ASCII_SKELETONS.get(usize::from(byte)))
         .map_or_else(
-            || Cow::Owned(skeleton_of(&piece.to_string())),
+            || Cow::Owned(unmarked_skeleton(&piece.to_string())),
             |skeleton| Cow::Borrowed(skeleton.as_str()),
         )
+}
+
+pub(super) fn unmarked_skeleton(text: &str) -> String {
+    skeleton_of(text)
+        .chars()
+        .filter(|piece| !is_ignorable(*piece))
+        .collect()
 }
 
 fn push_all(tail: &mut FoldedTail, characters: impl IntoIterator<Item = char>) {
