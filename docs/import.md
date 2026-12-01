@@ -321,24 +321,31 @@ is redacted and the key is recorded as holding a credential:
   words that end in `pass` stays kept, with its plurals: `bandpass`,
   `bypass`, `compass`, `encompass`, `gyrocompass`, `highpass`, `impass` (so
   `impasses`), `lowpass`, `multipass`, `overpass`, `surpass`, `trespass` and
-  `underpass`; no ordinary word ends in `pwd`. Only the bare word and its
-  plurals stay kept: followed by a digit, a camelCase word, an all caps
-  camel word or a letter of a script without word spacing, an ordinary word
-  names a secret like any other, so `bypass2`, `compass1`, `surpassValue`,
-  `compass山` and `compasses2` lose their value. A word that only starts with
+  `underpass`; no ordinary word ends in `pwd`. Only the bare word, its
+  plurals, a lowercase word it starts (`compassion`) and the word before a
+  name separator (`bypass_mode`) stay kept: glued to anything else, an
+  ordinary word names a secret like any other, so `bypass2`, `bypass2x`,
+  `compass1`, `surpassValue`, `compass山` and `compasses2` lose their value. A word that only starts with
   `pass` is not a secret word either (`passage`, `passport`). Any other word
   glued before `pass`, Latin or not, names a secret, so `mycompass: x`,
   `山道pass，x`, `ключpwd=x`, `パスワードpassword: x` and
   `山道compass: north` lose their value. A compound name matches in one
   word or spaced: `secretkey`, `secret key`, `apikey`, `api key`,
   `privatekey` and
-  `accesskey` all name a secret. A secret word followed by a run of digits
-  (`password2`, `pass1`, `token2`), a plural `s` or `es` (`passwords`,
-  `secrets`, `tokens`, `passes`), or an uppercase letter that starts a
-  camelCase word (`SecretKey`, `passwordConfirm`, `tokenValue`,
-  `apiKeyValue`, `SecretString`) names a secret too, and so does the rest of
-  that word (`passwordHash_v2:`). A `$` or `@` read as a letter counts as a
-  lowercase letter before that capital, so `pa$$Value:`, `P@$$Id:` and
+  `accesskey` all name a secret. A secret word followed by a plural `s` or
+  `es` (`passwords`, `secrets`, `tokens`, `passes`) names a secret too.
+  Glued to anything else, a secret word or its plural names a secret unless
+  what follows is a lowercase letter of a spaced script that continues the
+  word (`tokenizer`, `secretary`, `passport`, `passwordsx`): a digit
+  (`password2`, `pass1`, `token2`, `password2fa`, `token1st`,
+  `passwords2x`), an uppercase letter that starts a camelCase word
+  (`SecretKey`, `passwordConfirm`, `tokenValue`, `apiKeyValue`,
+  `SecretString`), a letter of a script written without word spacing or
+  any other character names a secret whatever follows it, and so does the
+  rest of that word (`passwordHash_v2:`). Whitespace or a name separator
+  (`_`, `-`, `.`) ends the word first, so `password_x` is read as a name of
+  its own. A `$` or `@` read as a letter counts as a lowercase letter, so
+  a capital after it starts a camel word: `pa$$Value:`, `P@$$Id:` and
   `passphras@Value:` name a secret. An all caps secret word followed by a
   camelCase word counts the same way, the last capital of the run starting
   the camel word: `PASSWORDValue`, `TOKENId` and `APIKEYValue` name a

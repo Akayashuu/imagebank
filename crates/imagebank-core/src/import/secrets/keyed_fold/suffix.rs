@@ -6,13 +6,12 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::{decimal_value, leet_symbol, piece_skeleton};
 use crate::import::secrets::character_memo::CharacterMemo;
-use crate::import::secrets::keyed::{is_ignorable, is_unspaced_letter};
+use crate::import::secrets::keyed::{is_ignorable, is_name_separator, is_unspaced_letter};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Suffix {
     #[default]
     None,
-    Digits,
     PluralE,
     Plural,
     OrdinaryPluralE,
@@ -21,7 +20,6 @@ enum Suffix {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
-    Digit,
     LetterE,
     LetterS,
     Other,
@@ -30,7 +28,7 @@ enum Step {
 impl Step {
     fn of(piece: char) -> Self {
         if decimal_value(piece).is_some() {
-            return Self::Digit;
+            return Self::Other;
         }
         let skeleton = piece_skeleton(piece);
         if skeleton.eq_ignore_ascii_case("e") {
@@ -67,7 +65,7 @@ pub(super) struct SuffixPiece {
     step: Step,
     case: Case,
     unspaced: bool,
-    alphabetic: bool,
+    separator: bool,
     leet: bool,
 }
 
@@ -77,7 +75,7 @@ impl SuffixPiece {
             step: Step::of(piece),
             case: Case::of(piece),
             unspaced,
-            alphabetic: piece.is_alphabetic(),
+            separator: is_name_separator(piece),
             leet: leet_symbol(piece).is_some(),
         }
     }
@@ -126,33 +124,36 @@ fn folded_suffix_pieces(character: char) -> Rc<[SuffixPiece]> {
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Previous {
     #[default]
-    Other,
+    Start,
     Space,
-    LowercaseOrDigit,
+    Separator,
     UnspacedLetter,
     Capital,
     CapitalRun,
+    Other,
 }
 
 impl Previous {
     fn after(self, piece: SuffixPiece) -> Self {
-        if piece.unspaced {
+        if piece.separator {
+            Self::Separator
+        } else if piece.unspaced {
             Self::UnspacedLetter
-        } else if piece.case == Case::Upper {
-            if self.is_a_capital() {
-                Self::CapitalRun
-            } else {
-                Self::Capital
-            }
-        } else if piece.case == Case::Lower || piece.step == Step::Digit || piece.leet {
-            Self::LowercaseOrDigit
-        } else {
+        } else if piece.case != Case::Upper {
             Self::Other
+        } else if self.is_a_capital() {
+            Self::CapitalRun
+        } else {
+            Self::Capital
         }
     }
 
     fn is_a_capital(self) -> bool {
         matches!(self, Self::Capital | Self::CapitalRun)
+    }
+
+    fn is_inside_a_word(self) -> bool {
+        !matches!(self, Self::Start | Self::Space | Self::Separator)
     }
 }
 
@@ -188,15 +189,11 @@ impl SuffixMark {
     }
 
     pub(super) fn holds_a_secret(self) -> bool {
-        self.marked || self.ends_a_suffix()
+        self.marked || self.suffix == Suffix::Plural
     }
 
     fn holds_a_loose_secret(self) -> bool {
         self.holds_a_secret() || self.suffix == Suffix::OrdinaryPlural
-    }
-
-    fn ends_a_suffix(self) -> bool {
-        matches!(self.suffix, Suffix::Digits | Suffix::Plural)
     }
 
     pub(super) fn begin(&mut self, decoded: char) -> bool {
@@ -212,10 +209,32 @@ impl SuffixMark {
     }
 
     pub(super) fn needs_the_prefix(self, piece: SuffixPiece) -> bool {
-        let starts_a_suffix =
-            self.suffix == Suffix::None && self.previous != Previous::Space && piece.step != Step::Other;
-        let starts_a_word = self.starts_a_glued_word(piece) || self.extends_a_capital_run(piece);
-        starts_a_suffix || (starts_a_word && !self.holds_a_loose_secret())
+        let reads_on = self.breaks_the_word(piece) || self.extends_a_capital_run(piece);
+        self.opens_a_plural(piece) || (reads_on && !self.holds_a_loose_secret())
+    }
+
+    fn opens_a_plural(self, piece: SuffixPiece) -> bool {
+        self.suffix == Suffix::None
+            && self.previous.is_inside_a_word()
+            && matches!(piece.step, Step::LetterE | Step::LetterS)
+    }
+
+    fn breaks_the_word(self, piece: SuffixPiece) -> bool {
+        self.previous.is_inside_a_word() && !piece.separator && !self.continues_the_word(piece)
+    }
+
+    fn continues_the_word(self, piece: SuffixPiece) -> bool {
+        if piece.unspaced {
+            return self.previous == Previous::UnspacedLetter;
+        }
+        if piece.leet {
+            return true;
+        }
+        match piece.case {
+            Case::Lower => true,
+            Case::Upper => self.previous.is_a_capital(),
+            Case::Uncased => false,
+        }
     }
 
     fn extends_a_capital_run(self, piece: SuffixPiece) -> bool {
@@ -226,38 +245,25 @@ impl SuffixMark {
         piece.case == Case::Lower && self.previous == Previous::CapitalRun
     }
 
-    fn starts_a_glued_word(self, piece: SuffixPiece) -> bool {
-        let camel = piece.case == Case::Upper && self.previous == Previous::LowercaseOrDigit;
-        let unspaced = piece.unspaced && !matches!(self.previous, Previous::Space | Previous::UnspacedLetter);
-        camel || unspaced
-    }
-
     pub(super) fn push(&mut self, piece: SuffixPiece, prefix: Prefix) {
-        if self.starts_a_glued_word(piece) && (self.holds_a_loose_secret() || prefix.is_loose()) {
+        let follows_a_secret = self.holds_a_loose_secret() || prefix.is_loose();
+        if self.breaks_the_word(piece) && follows_a_secret {
             self.marked = true;
         }
         if self.ends_a_capital_run(piece) && self.capital_run_prefix {
             self.marked = true;
         }
         if self.extends_a_capital_run(piece) {
-            self.capital_run_prefix = self.holds_a_loose_secret() || prefix.is_loose();
+            self.capital_run_prefix = follows_a_secret;
         }
-        let step = piece.step;
-        let starts = self.suffix == Suffix::None && self.previous != Previous::Space;
-        self.suffix = match (self.suffix, step) {
-            (Suffix::None, Step::Digit) if starts && prefix.is_loose() => Suffix::Digits,
-            (Suffix::None, Step::LetterE) if starts && prefix.is_strict() => Suffix::PluralE,
-            (Suffix::None, Step::LetterE) if starts && prefix.is_loose() => Suffix::OrdinaryPluralE,
-            (Suffix::None, Step::LetterS) if starts && prefix.is_strict() => Suffix::Plural,
-            (Suffix::None, Step::LetterS) if starts && prefix.is_loose() => Suffix::OrdinaryPlural,
-            (Suffix::Digits | Suffix::Plural | Suffix::OrdinaryPlural, Step::Digit) => Suffix::Digits,
-            (Suffix::Digits, Step::LetterE) => Suffix::PluralE,
-            (Suffix::Digits | Suffix::PluralE, Step::LetterS) => Suffix::Plural,
+        let opens = self.opens_a_plural(piece);
+        self.suffix = match (self.suffix, piece.step) {
+            (Suffix::None, Step::LetterE) if opens && prefix.is_strict() => Suffix::PluralE,
+            (Suffix::None, Step::LetterE) if opens && prefix.is_loose() => Suffix::OrdinaryPluralE,
+            (Suffix::None, Step::LetterS) if opens && prefix.is_strict() => Suffix::Plural,
+            (Suffix::None, Step::LetterS) if opens && prefix.is_loose() => Suffix::OrdinaryPlural,
+            (Suffix::PluralE, Step::LetterS) => Suffix::Plural,
             (Suffix::OrdinaryPluralE, Step::LetterS) => Suffix::OrdinaryPlural,
-            (Suffix::Digits | Suffix::Plural, Step::Other) => {
-                self.marked |= !piece.alphabetic;
-                Suffix::None
-            }
             _ => Suffix::None,
         };
         self.previous = self.previous.after(piece);

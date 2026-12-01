@@ -290,6 +290,8 @@ mod dash_joiner_tests;
 #[cfg(test)]
 mod digit_look_alike_tests;
 #[cfg(test)]
+mod digit_run_key_tests;
+#[cfg(test)]
 mod disguised_token_tests;
 #[cfg(test)]
 mod folded_suffix_key_tests;

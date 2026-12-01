@@ -125,8 +125,8 @@ fn reference_names_a_secret(key: &str) -> bool {
     let after_last_symbol = decoded.rsplit(['$', '@']).next().unwrap_or_default();
     reference_reads_a_secret(&decoded)
         || reference_reads_a_secret(after_last_symbol)
-        || reference_suffix_follows_a_secret(&decoded)
-        || reference_glued_word_follows_a_secret(&decoded)
+        || reference_plural_names_a_secret(&decoded)
+        || reference_word_break_follows_a_secret(&decoded)
         || reference_capital_run_follows_a_secret(&decoded)
         || reference_symbol_run_ends(&decoded)
             .filter_map(|end| decoded.get(end..))
@@ -176,78 +176,96 @@ fn reference_step(piece: char) -> char {
     }
 }
 
-fn reference_suffix_follows_a_secret(decoded: &str) -> bool {
-    let start = reference_last_word_start(decoded);
-    let pieces = reference_pieces(decoded, start);
-    let steps: Vec<char> = pieces.iter().map(|piece| reference_step(piece.piece)).collect();
-    let before_digits = |end: usize| {
-        let digits = steps
-            .get(..end)
+fn reference_word_pieces(decoded: &str) -> Vec<ReferencePiece> {
+    reference_pieces(decoded, reference_last_word_start(decoded))
+}
+
+fn reference_plural_ends_before(
+    decoded: &str,
+    pieces: &[ReferencePiece],
+    end: usize,
+    reads: fn(&str) -> bool,
+) -> bool {
+    [1_usize, 2].into_iter().any(|width| {
+        let Some(begin) = end.checked_sub(width) else {
+            return false;
+        };
+        let steps: Vec<char> = pieces
+            .get(begin..end)
             .unwrap_or_default()
             .iter()
-            .rev()
-            .take_while(|step| **step == 'd')
-            .count();
-        end.saturating_sub(digits)
-    };
-    let reads_before = |split: usize, reads: fn(&str) -> bool| {
-        split > 0
+            .map(|piece| reference_step(piece.piece))
+            .collect();
+        let inside_a_word = begin
+            .checked_sub(1)
+            .and_then(|before| pieces.get(before))
+            .is_some_and(|before| !is_name_separator(before.piece));
+        matches!(steps.as_slice(), ['s'] | ['e', 's'])
+            && inside_a_word
             && pieces
-                .get(split)
+                .get(begin)
                 .filter(|piece| piece.first)
                 .and_then(|piece| decoded.get(..piece.start))
                 .is_some_and(reads)
-    };
-    let after_digits = before_digits(steps.len());
-    let mut plural_starts = [1_usize, 2].into_iter().filter_map(|width| {
-        let begin = after_digits.checked_sub(width)?;
-        matches!(steps.get(begin..after_digits)?, ['s'] | ['e', 's']).then_some(begin)
-    });
-    let trailing_digits = after_digits < steps.len();
-    let plural_reads = |begin: usize| {
-        let digits_start = before_digits(begin);
-        if digits_start < begin || trailing_digits {
-            reads_before(digits_start, reference_reads_loosely)
-        } else {
-            reads_before(begin, reference_reads_a_secret)
-        }
-    };
-    (trailing_digits && reads_before(after_digits, reference_reads_loosely))
-        || plural_starts.any(plural_reads)
-}
-
-fn reference_glued_word_follows_a_secret(decoded: &str) -> bool {
-    let pieces = reference_pieces(decoded, reference_last_word_start(decoded));
-    pieces.windows(2).any(|pair| {
-        let [before, after] = pair else {
-            return false;
-        };
-        let lower_or_digit = !before.unspaced
-            && (before.piece.is_lowercase()
-                || decimal_value(before.piece).is_some()
-                || matches!(before.piece, '$' | '@'));
-        let camel = lower_or_digit && after.piece.is_uppercase();
-        let unspaced = after.unspaced && !before.unspaced;
-        (camel || unspaced) && after.first && decoded.get(..after.start).is_some_and(reference_reads_loosely)
     })
 }
 
+fn reference_follows_a_secret(decoded: &str, pieces: &[ReferencePiece], index: usize) -> bool {
+    let head_reads_loosely = pieces
+        .get(index)
+        .filter(|piece| piece.first)
+        .and_then(|piece| decoded.get(..piece.start))
+        .is_some_and(reference_reads_loosely);
+    head_reads_loosely || reference_plural_ends_before(decoded, pieces, index, reference_reads_loosely)
+}
+
+fn reference_is_capital(piece: &ReferencePiece) -> bool {
+    !is_name_separator(piece.piece) && !piece.unspaced && piece.piece.is_uppercase()
+}
+
+fn reference_continues_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
+    if after.unspaced {
+        before.unspaced
+    } else if matches!(after.piece, '$' | '@') || after.piece.is_lowercase() {
+        true
+    } else {
+        after.piece.is_uppercase() && reference_is_capital(before)
+    }
+}
+
+fn reference_breaks_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
+    !is_name_separator(before.piece)
+        && !is_name_separator(after.piece)
+        && !reference_continues_the_word(before, after)
+}
+
+fn reference_word_break_follows_a_secret(decoded: &str) -> bool {
+    let pieces = reference_word_pieces(decoded);
+    pieces.windows(2).enumerate().any(|(index, pair)| {
+        let [before, after] = pair else {
+            return false;
+        };
+        reference_breaks_the_word(before, after)
+            && reference_follows_a_secret(decoded, &pieces, index.saturating_add(1))
+    })
+}
+
+fn reference_plural_names_a_secret(decoded: &str) -> bool {
+    let pieces = reference_word_pieces(decoded);
+    reference_plural_ends_before(decoded, &pieces, pieces.len(), reference_reads_a_secret)
+}
+
 fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
-    let pieces = reference_pieces(decoded, reference_last_word_start(decoded));
-    pieces.windows(3).any(|triple| {
+    let pieces = reference_word_pieces(decoded);
+    pieces.windows(3).enumerate().any(|(index, triple)| {
         let [first, last_capital, lower] = triple else {
             return false;
         };
-        let capitals = [first, last_capital]
-            .iter()
-            .all(|piece| !piece.unspaced && piece.piece.is_uppercase());
-        capitals
+        reference_is_capital(first)
+            && reference_is_capital(last_capital)
             && !lower.unspaced
             && lower.piece.is_lowercase()
-            && last_capital.first
-            && decoded
-                .get(..last_capital.start)
-                .is_some_and(reference_reads_loosely)
+            && reference_follows_a_secret(decoded, &pieces, index.saturating_add(1))
     })
 }
 
