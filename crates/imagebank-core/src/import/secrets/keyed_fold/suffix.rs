@@ -154,10 +154,22 @@ impl Previous {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct Prefix {
-    pub(super) loose: bool,
-    pub(super) strict: bool,
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Prefix {
+    #[default]
+    None,
+    Loose,
+    Strict,
+}
+
+impl Prefix {
+    fn is_loose(self) -> bool {
+        self != Self::None
+    }
+
+    fn is_strict(self) -> bool {
+        self == Self::Strict
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -219,23 +231,23 @@ impl SuffixMark {
     }
 
     pub(super) fn push(&mut self, piece: SuffixPiece, prefix: Prefix) {
-        if self.starts_a_glued_word(piece) && (self.holds_a_loose_secret() || prefix.loose) {
+        if self.starts_a_glued_word(piece) && (self.holds_a_loose_secret() || prefix.is_loose()) {
             self.marked = true;
         }
         if self.ends_a_capital_run(piece) && self.capital_run_prefix {
             self.marked = true;
         }
         if self.extends_a_capital_run(piece) {
-            self.capital_run_prefix = self.holds_a_loose_secret() || prefix.loose;
+            self.capital_run_prefix = self.holds_a_loose_secret() || prefix.is_loose();
         }
         let step = piece.step;
         let starts = self.suffix == Suffix::None && self.previous != Previous::Space;
         self.suffix = match (self.suffix, step) {
-            (Suffix::None, Step::Digit) if starts && prefix.loose => Suffix::Digits,
-            (Suffix::None, Step::LetterE) if starts && prefix.strict => Suffix::PluralE,
-            (Suffix::None, Step::LetterE) if starts && prefix.loose => Suffix::OrdinaryPluralE,
-            (Suffix::None, Step::LetterS) if starts && prefix.strict => Suffix::Plural,
-            (Suffix::None, Step::LetterS) if starts && prefix.loose => Suffix::OrdinaryPlural,
+            (Suffix::None, Step::Digit) if starts && prefix.is_loose() => Suffix::Digits,
+            (Suffix::None, Step::LetterE) if starts && prefix.is_strict() => Suffix::PluralE,
+            (Suffix::None, Step::LetterE) if starts && prefix.is_loose() => Suffix::OrdinaryPluralE,
+            (Suffix::None, Step::LetterS) if starts && prefix.is_strict() => Suffix::Plural,
+            (Suffix::None, Step::LetterS) if starts && prefix.is_loose() => Suffix::OrdinaryPlural,
             (Suffix::Digits | Suffix::Plural | Suffix::OrdinaryPlural, Step::Digit) => Suffix::Digits,
             (Suffix::Digits, Step::LetterE) => Suffix::PluralE,
             (Suffix::Digits | Suffix::PluralE, Step::LetterS) => Suffix::Plural,

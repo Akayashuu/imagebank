@@ -347,10 +347,12 @@ impl KeyNames {
     }
 
     fn prefix(&self) -> Prefix {
-        let loose = self.names_a_secret_outside(&[]);
-        Prefix {
-            loose,
-            strict: loose && self.names_a_secret(),
+        if self.names_a_secret() {
+            Prefix::Strict
+        } else if self.names_a_secret_outside(&[]) {
+            Prefix::Loose
+        } else {
+            Prefix::None
         }
     }
 
