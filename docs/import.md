@@ -350,9 +350,11 @@ is redacted and the key is recorded as holding a credential:
   `passwordless: true` are kept. The suffix ends at whitespace, so
   `a passwordManager daily, x` is kept. A letter of a script written without
   word spacing (General Category Lo, which holds Han, Kana, Hangul, Thai,
-  Arabic and Hebrew letters, or an iteration mark such as U+3005 `々`, U+303B
-  or U+309D) glued after a secret word names a secret as well, so
-  `password々: x` and `pass山道: x` lose `x`, and so does `passwordª: x`
+  Arabic and Hebrew letters, an iteration mark such as U+3005 `々`, U+303B
+  or U+309D, or a modifier letter whose Script_Extensions hold a script
+  other than Latin, Greek, Cyrillic, Common or Inherited, such as the
+  repetition marks U+0E46 `ๆ` (Thai), U+0EC6 (Lao) and U+A9CF (Javanese)) glued after a secret word names a secret as well,
+  so `password々: x`, `passwordๆ: x` and `pass山道: x` lose `x`, and so does `passwordª: x`
   since `ª` is Lo too. After whitespace or a plain word it does not:
   `pass 山道: north` and `passage山: north` are kept. Such a secret word may
   be wrapped in quotes and may have spaces, tabs, a newline or a no-break

@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
+use unicode_script::{Script, UnicodeScript};
 
 use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
@@ -35,9 +36,24 @@ const ITERATION_MARKS: [char; 12] = [
 ];
 
 pub(super) fn is_unspaced_letter(character: char) -> bool {
-    !character.is_ascii()
-        && (ITERATION_MARKS.contains(&character)
-            || CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::OtherLetter)
+    if character.is_ascii() {
+        return false;
+    }
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    ITERATION_MARKS.contains(&character)
+        || category == GeneralCategory::OtherLetter
+        || (category == GeneralCategory::ModifierLetter
+            && character
+                .script_extension()
+                .iter()
+                .any(is_written_without_spacing))
+}
+
+fn is_written_without_spacing(script: Script) -> bool {
+    !matches!(
+        script,
+        Script::Latin | Script::Greek | Script::Cyrillic | Script::Common | Script::Inherited
+    )
 }
 
 pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[
