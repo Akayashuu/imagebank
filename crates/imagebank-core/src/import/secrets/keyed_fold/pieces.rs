@@ -84,14 +84,10 @@ fn pieces_of(character: char) -> impl Iterator<Item = FoldedPiece> {
 
 fn folded_letters(piece: char) -> String {
     let mut buffer = [0; 4];
-    cased_skeleton(piece.encode_utf8(&mut buffer))
+    unmarked_skeleton(piece.encode_utf8(&mut buffer))
 }
 
 pub(in crate::import::secrets) fn unmarked_skeleton(text: &str) -> String {
-    cased_skeleton(text).to_lowercase()
-}
-
-fn cased_skeleton(text: &str) -> String {
     skeleton_of(text)
         .chars()
         .filter(|piece| !is_ignorable(*piece))
