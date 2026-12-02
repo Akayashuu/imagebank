@@ -198,7 +198,7 @@ pub(super) fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
         || character.is_whitespace()
-        || matches!(as_key_symbol(character), '_' | '-' | '.' | '\\' | '$' | '@')
+        || is_key_symbol(as_key_symbol(character))
         || (!character.is_ascii() && is_letter_symbol(character))
 }
 
@@ -219,7 +219,7 @@ fn non_ascii_key_symbol(character: char) -> char {
         .filter(|piece| !is_ignorable(*piece))
         .map(look_alike_symbol);
     match (pieces.next(), pieces.next()) {
-        (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
+        (Some(symbol), None) if is_name_symbol(symbol) => symbol,
         _ => skeleton_key_symbol(character).unwrap_or(character),
     }
 }
@@ -229,14 +229,20 @@ fn skeleton_key_symbol(character: char) -> Option<char> {
         return None;
     }
     let mut buffer = [0; 4];
-    match skeleton_of(character.encode_utf8(&mut buffer)).as_str() {
-        "_" => Some('_'),
-        "-" => Some('-'),
-        "." => Some('.'),
-        "$" => Some('$'),
-        "@" => Some('@'),
+    let skeleton = skeleton_of(character.encode_utf8(&mut buffer));
+    let mut pieces = skeleton.chars();
+    match (pieces.next(), pieces.next()) {
+        (Some(symbol), None) if is_name_symbol(symbol) => Some(symbol),
         _ => None,
     }
+}
+
+fn is_key_symbol(character: char) -> bool {
+    character == '\\' || is_name_symbol(character)
+}
+
+fn is_name_symbol(character: char) -> bool {
+    matches!(character, '_' | '-' | '.' | '$' | '@')
 }
 
 const LOOK_ALIKE_SYMBOLS: [(char, char); 35] = [
