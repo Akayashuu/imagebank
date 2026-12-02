@@ -4,7 +4,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
     LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
-    is_key_character, is_name_separator, is_separator, is_unspaced_letter, keyed_spans, value_after,
+    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
 };
 use super::keyed_fold::pieces::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
@@ -18,7 +18,7 @@ const TOKENS: &[&str] = &[
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
     "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
-    "\u{20ae}",
+    "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -88,6 +88,17 @@ fn reference_key_symbol(character: char) -> char {
         .map(reference_look_alike)
         .collect();
     match pieces.as_slice() {
+        [symbol @ ('_' | '-' | '.' | '$' | '@')] => *symbol,
+        _ => reference_skeleton_symbol(character),
+    }
+}
+
+fn reference_skeleton_symbol(character: char) -> char {
+    if !character.is_alphabetic() || is_ignorable(character) {
+        return character;
+    }
+    let skeleton: Vec<char> = skeleton_of(&character.to_string()).chars().collect();
+    match skeleton.as_slice() {
         [symbol @ ('_' | '-' | '.' | '$' | '@')] => *symbol,
         _ => character,
     }
@@ -162,7 +173,6 @@ fn reference_last_word_start(decoded: &str) -> usize {
 struct ReferencePiece {
     piece: char,
     head: String,
-    unspaced: bool,
 }
 
 fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
@@ -172,12 +182,10 @@ fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
             .get(..from.saturating_add(index))
             .unwrap_or_default()
             .to_owned();
-        let folded = character.nfkd().filter(|piece| !is_ignorable(*piece));
-        for (position, piece) in folded.enumerate() {
+        for piece in character.nfkd().filter(|piece| !is_ignorable(*piece)) {
             pieces.push(ReferencePiece {
                 piece,
                 head: head.clone(),
-                unspaced: is_unspaced_letter(piece) || (position == 0 && is_unspaced_letter(character)),
             });
             head.push(piece);
         }
@@ -228,18 +236,35 @@ fn reference_follows_a_secret(pieces: &[ReferencePiece], index: usize) -> bool {
     head_reads_loosely || reference_plural_ends_before(pieces, index, reference_reads_loosely)
 }
 
+fn reference_latin_letter(piece: char) -> Option<char> {
+    let folded: Vec<char> = if piece.is_ascii() {
+        vec![piece]
+    } else {
+        skeleton_of(&piece.to_string())
+            .chars()
+            .filter(|letter| !is_ignorable(*letter))
+            .collect()
+    };
+    match folded.as_slice() {
+        [letter]
+            if letter.is_ascii_alphabetic() && !(piece.is_lowercase() && letter.is_ascii_uppercase()) =>
+        {
+            Some(*letter)
+        }
+        _ => None,
+    }
+}
+
+fn reference_is_lowercase_latin(piece: char) -> bool {
+    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_lowercase() && !piece.is_uppercase())
+}
+
 fn reference_is_capital(piece: &ReferencePiece) -> bool {
-    !is_name_separator(piece.piece) && !piece.unspaced && piece.piece.is_uppercase()
+    reference_latin_letter(piece.piece).is_some() && !reference_is_lowercase_latin(piece.piece)
 }
 
 fn reference_continues_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
-    if after.unspaced {
-        before.unspaced
-    } else if matches!(after.piece, '$' | '@') || after.piece.is_lowercase() {
-        true
-    } else {
-        after.piece.is_uppercase() && reference_is_capital(before)
-    }
+    reference_is_lowercase_latin(after.piece) || (reference_is_capital(after) && reference_is_capital(before))
 }
 
 fn reference_breaks_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
@@ -272,8 +297,7 @@ fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
         };
         reference_is_capital(first)
             && reference_is_capital(last_capital)
-            && !lower.unspaced
-            && lower.piece.is_lowercase()
+            && reference_is_lowercase_latin(lower.piece)
             && reference_follows_a_secret(&pieces, index.saturating_add(1))
     })
 }

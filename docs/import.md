@@ -306,13 +306,16 @@ is redacted and the key is recorded as holding a credential:
   of `đ` is `d` with a stroke), `ꓑassword:` (the skeleton of the Lisu `ꓑ` is a
   capital `P`) and `api key:` all name a secret. A separator is any other code
   point that is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
-  modifier letter whose confusables skeleton holds no alphanumeric, so `:`, `=`,
-  `：`, `＝`, `∶`, a spacing mark, a symbol such as `→`, and a modifier letter
-  that looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE, so `password` U+02BC
-  `, hunter` loses `hunter`) all separate a key from its value, while `ª` and
-  U+02E1 fold to a letter and stay in the key. Whitespace is not a separator.
-  The key is read on the pieces each character folds to, one piece at a time: a
-  character whose NFKD pieces hold a separator separates at that piece
+  letter whose confusables skeleton holds no alphanumeric, so `:`, `=`, `：`,
+  `＝`, `∶`, a spacing mark, a symbol such as `→`, and a modifier letter that
+  looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE, so `password` U+02BC `,
+  hunter` loses `hunter`), the saltillo U+A78C `ꞌ` (a quote) and U+2CC7 `ⳇ` (a
+  slash) all separate a key from its value, while `ª` and U+02E1 fold to a
+  letter and stay in the key. A letter whose skeleton is `$`, `@`, `_`, `-` or
+  `.` stays in the key as that symbol, so `paֆֆword: x` (the skeleton of the
+  Armenian `ֆ` is `$`) reads `pa$$word` and loses `x`. Whitespace is not a
+  separator. The key is read on the pieces each character folds to, one piece at
+  a time: a character whose NFKD pieces hold a separator separates at that piece
   (`password⑴hunter` folds to `password(1)hunter` and loses `hunter`, and so do
   `passwordŉ`, `credentiaŀ` and `credentia¼`), and a symbol whose NFKD pieces
   are all alphanumeric, or whose skeleton is, stays in the key as those letters
@@ -339,38 +342,40 @@ is redacted and the key is recorded as holding a credential:
   `apikey`, `api key`, `privatekey` and `accesskey` all name a secret. A secret
   word followed by a plural `s` or `es` (`passwords`, `secrets`, `tokens`,
   `passes`) names a secret too. Glued to anything else, a secret word or its
-  plural names a secret unless what follows is a lowercase letter of a spaced
-  script that continues the word (`tokenizer`, `secretary`, `passport`,
-  `passwordsx`): a digit (`password2`, `pass1`, `token2`, `password2fa`,
-  `token1st`, `passwords2x`), an uppercase letter that starts a camelCase word
-  (`SecretKey`, `passwordConfirm`, `tokenValue`, `apiKeyValue`, `SecretString`),
-  a letter of a script written without word spacing or any other character names
-  a secret whatever follows it, and so does the rest of that word
-  (`passwordHash_v2:`). Whitespace or a name separator (`_`, `-`, `.`) ends the
-  word first, so `password_x` is read as a name of its own. A `$` or `@` read as
-  a letter counts as a lowercase letter, so a capital after it starts a camel
-  word: `pa$$Value:`, `P@$$Id:` and `passphras@Value:` name a secret. An all
-  caps secret word followed by a camelCase word counts the same way, the last
-  capital of the run starting the camel word: `PASSWORDValue`, `TOKENId` and
-  `APIKEYValue` name a secret, while `TOKENizer` is kept. The suffix is read on
-  the folded name, so a letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is
-  a plural and a digit that folds to one (`²`, `₂`, `①`) is a digit: `passwordѕ:
-  x` and `pass²=x` lose `x`. A code point the fold drops (a zero width space, a
-  combining accent, a soft hyphen, a tatweel) does not break the word, so
-  `password\u200bValue: x` loses `x`. A lowercase suffix that is not a plural
-  does not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue` and
-  `passwordless: true` are kept. The suffix ends at whitespace, so `a
+  plural names a secret unless what follows folds to a lowercase Latin letter,
+  `a` to `z`, that continues the word (`tokenizer`, `secretary`, `passport`,
+  `passwordsx`, and `secretаry` with a Cyrillic `а`): a digit (`password2`,
+  `pass1`, `token2`, `password2fa`, `token1st`, `passwords2x`), an uppercase
+  letter that starts a camelCase word (`SecretKey`, `passwordConfirm`,
+  `tokenValue`, `apiKeyValue`, `SecretString`), any letter that folds to
+  something else, whatever its case or script (`passwordб` since the skeleton of
+  `б` is `6`, `passwordθ` since the skeleton of the lowercase `θ` is a capital
+  `O`, `passwordʦ` which reads `ts`), or any other character names a secret
+  whatever follows it, and so does the rest of that word (`passwordHash_v2:`).
+  Whitespace or a name separator (`_`, `-`, `.`) ends the word first, so
+  `password_x` is read as a name of its own. A `$` or `@` is not a letter and
+  does not continue the word, while the name before it is still read with it as
+  `s`, `a` or `e`: `pa$$Value:`, `P@$$Id:` and `passphras@Value:` name a secret.
+  An uncased letter whose skeleton is a capital (the Lisu `ꓑ`) counts as a
+  capital. An all caps secret word followed by a camelCase word counts the same
+  way, the last capital of the run starting the camel word: `PASSWORDValue`,
+  `TOKENId` and `APIKEYValue` name a secret, while `TOKENizer` is kept. The
+  suffix is read on the folded name, so a letter that folds to `s` or `e` (`ｓ`,
+  `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`, `₂`, `①`) is a
+  digit: `passwordѕ: x` and `pass²=x` lose `x`. A code point the fold drops (a
+  zero width space, a combining accent, a soft hyphen, a tatweel) does not break
+  the word, so `password\u200bValue: x` loses `x`. A lowercase suffix that is
+  not a plural does not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue`
+  and `passwordless: true` are kept. The suffix ends at whitespace, so `a
   passwordManager daily, x` is kept. A letter of a script written without word
-  spacing (General Category Lo, which holds Han, Kana, Hangul, Thai, Arabic and
-  Hebrew letters, an iteration mark such as U+3005 `々`, U+303B or U+309D, or a
-  modifier letter whose Script_Extensions hold a script other than Latin, Greek,
-  Cyrillic, Common or Inherited, such as the repetition marks U+0E46 `ๆ` (Thai),
-  U+0EC6 (Lao) and U+A9CF (Javanese)) glued after a secret word names a secret
-  as well, so `password々: x`, `passwordๆ: x` and `pass山道: x` lose `x`, and so
-  does `passwordª: x` since `ª` is Lo too. After whitespace or a plain word it
-  does not: `pass 山道: north` and `passage山: north` are kept. Such a secret word
-  may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
-  space before its value. The rest of the line after its separator is replaced,
+  spacing (Han, Kana, Hangul, Thai, Arabic and Hebrew letters, an iteration mark
+  such as U+3005 `々`, a repetition mark such as U+0E46 `ๆ`) folds to no Latin
+  letter, so glued after a secret word it names a secret: `password々: x`,
+  `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`, while `passwordª: x` is
+  kept since `ª` folds to `a`. After whitespace or a plain word it does not:
+  `pass 山道: north` and `passage山: north` are kept. Such a secret word may be
+  wrapped in quotes and may have spaces, tabs, a newline or a no-break space
+  before its value. The rest of the line after its separator is replaced,
   whatever its words, so `password: correct horse battery staple` loses all of
   it. A quoted value (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or
   a value holding a newline) is replaced through its closing unescaped quote and

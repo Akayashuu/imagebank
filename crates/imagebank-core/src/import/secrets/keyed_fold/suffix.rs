@@ -1,4 +1,3 @@
-use super::pieces::{decimal_value, leet_symbol, piece_skeleton};
 use crate::import::secrets::keyed::is_name_separator;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -19,14 +18,12 @@ enum Step {
 }
 
 impl Step {
-    fn of(piece: char) -> Self {
-        if decimal_value(piece).is_some() {
-            return Self::Other;
-        }
-        let skeleton = piece_skeleton(piece);
-        if skeleton.eq_ignore_ascii_case("e") {
+    fn of(digit: Option<u32>, folded: &str) -> Self {
+        if digit.is_some() {
+            Self::Other
+        } else if folded.eq_ignore_ascii_case("e") {
             Self::LetterE
-        } else if skeleton.eq_ignore_ascii_case("s") {
+        } else if folded.eq_ignore_ascii_case("s") {
             Self::LetterS
         } else {
             Self::Other
@@ -35,20 +32,33 @@ impl Step {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Case {
-    Upper,
+enum Shape {
     Lower,
-    Uncased,
+    Upper,
+    Other,
 }
 
-impl Case {
-    fn of(piece: char) -> Self {
-        if piece.is_uppercase() {
-            Self::Upper
-        } else if piece.is_lowercase() {
+impl Shape {
+    fn of(piece: char, folded: &str) -> Self {
+        if piece.is_ascii() {
+            return Self::of_latin(piece, piece);
+        }
+        let mut letters = folded.chars();
+        match (letters.next(), letters.next()) {
+            (Some(letter), None) if !(piece.is_lowercase() && letter.is_ascii_uppercase()) => {
+                Self::of_latin(piece, letter)
+            }
+            _ => Self::Other,
+        }
+    }
+
+    fn of_latin(piece: char, letter: char) -> Self {
+        if letter.is_ascii_lowercase() && !piece.is_uppercase() {
             Self::Lower
+        } else if letter.is_ascii_alphabetic() {
+            Self::Upper
         } else {
-            Self::Uncased
+            Self::Other
         }
     }
 }
@@ -56,20 +66,16 @@ impl Case {
 #[derive(Clone, Copy)]
 pub(super) struct SuffixPiece {
     step: Step,
-    case: Case,
-    unspaced: bool,
+    shape: Shape,
     separator: bool,
-    leet: bool,
 }
 
 impl SuffixPiece {
-    pub(super) fn of(piece: char, unspaced: bool) -> Self {
+    pub(super) fn of(piece: char, digit: Option<u32>, folded: &str) -> Self {
         Self {
-            step: Step::of(piece),
-            case: Case::of(piece),
-            unspaced,
+            step: Step::of(digit, folded),
+            shape: Shape::of(piece, folded),
             separator: is_name_separator(piece),
-            leet: leet_symbol(piece).is_some(),
         }
     }
 }
@@ -80,7 +86,6 @@ enum Previous {
     Start,
     Space,
     Separator,
-    UnspacedLetter,
     Capital,
     CapitalRun,
     Other,
@@ -90,9 +95,7 @@ impl Previous {
     fn after(self, piece: SuffixPiece) -> Self {
         if piece.separator {
             Self::Separator
-        } else if piece.unspaced {
-            Self::UnspacedLetter
-        } else if piece.case != Case::Upper {
+        } else if piece.shape != Shape::Upper {
             Self::Other
         } else if self.is_a_capital() {
             Self::CapitalRun
@@ -177,25 +180,19 @@ impl SuffixMark {
     }
 
     fn continues_the_word(self, piece: SuffixPiece) -> bool {
-        if piece.unspaced {
-            return self.previous == Previous::UnspacedLetter;
-        }
-        if piece.leet {
-            return true;
-        }
-        match piece.case {
-            Case::Lower => true,
-            Case::Upper => self.previous.is_a_capital(),
-            Case::Uncased => false,
+        match piece.shape {
+            Shape::Lower => true,
+            Shape::Upper => self.previous.is_a_capital(),
+            Shape::Other => false,
         }
     }
 
     fn extends_a_capital_run(self, piece: SuffixPiece) -> bool {
-        piece.case == Case::Upper && self.previous.is_a_capital()
+        piece.shape == Shape::Upper && self.previous.is_a_capital()
     }
 
     fn ends_a_capital_run(self, piece: SuffixPiece) -> bool {
-        piece.case == Case::Lower && self.previous == Previous::CapitalRun
+        piece.shape == Shape::Lower && self.previous == Previous::CapitalRun
     }
 
     pub(super) fn push(&mut self, piece: SuffixPiece, prefix: Prefix) {

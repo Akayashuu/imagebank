@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::LazyLock;
@@ -10,7 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use super::suffix::SuffixPiece;
 use crate::confusables::skeleton_of;
 use crate::import::secrets::character_memo::CharacterMemo;
-use crate::import::secrets::keyed::{is_ignorable, is_name_separator, is_unspaced_letter};
+use crate::import::secrets::keyed::{is_ignorable, is_name_separator};
 
 pub(super) struct FoldedPiece {
     pub(super) piece: char,
@@ -20,12 +19,14 @@ pub(super) struct FoldedPiece {
 }
 
 impl FoldedPiece {
-    fn of(piece: char, unspaced: bool) -> Self {
+    fn of(piece: char) -> Self {
+        let folded = folded_letters(piece);
+        let digit = decimal_value(piece);
         Self {
             piece,
-            digit: decimal_value(piece),
-            skeleton: piece_skeleton(piece).into(),
-            suffix: SuffixPiece::of(piece, unspaced),
+            digit,
+            skeleton: folded.to_lowercase().into(),
+            suffix: SuffixPiece::of(piece, digit, &folded),
         }
     }
 
@@ -75,40 +76,25 @@ fn folded_pieces_of(character: char) -> Rc<[FoldedPiece]> {
 }
 
 fn pieces_of(character: char) -> impl Iterator<Item = FoldedPiece> {
-    let unspaced_character = is_unspaced_letter(character);
     character
         .nfkd()
         .filter(|piece| !is_ignorable(*piece))
-        .enumerate()
-        .map(move |(index, piece)| {
-            FoldedPiece::of(
-                piece,
-                is_unspaced_letter(piece) || (index == 0 && unspaced_character),
-            )
-        })
+        .map(FoldedPiece::of)
 }
 
-static ASCII_SKELETONS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    (0..=127_u8)
-        .map(|byte| unmarked_skeleton(&char::from(byte).to_string()))
-        .collect()
-});
-
-pub(super) fn piece_skeleton(piece: char) -> Cow<'static, str> {
-    u8::try_from(piece)
-        .ok()
-        .and_then(|byte| ASCII_SKELETONS.get(usize::from(byte)))
-        .map_or_else(
-            || Cow::Owned(unmarked_skeleton(&piece.to_string())),
-            |skeleton| Cow::Borrowed(skeleton.as_str()),
-        )
+fn folded_letters(piece: char) -> String {
+    let mut buffer = [0; 4];
+    cased_skeleton(piece.encode_utf8(&mut buffer))
 }
 
 pub(in crate::import::secrets) fn unmarked_skeleton(text: &str) -> String {
+    cased_skeleton(text).to_lowercase()
+}
+
+fn cased_skeleton(text: &str) -> String {
     skeleton_of(text)
         .chars()
         .filter(|piece| !is_ignorable(*piece))
-        .flat_map(char::to_lowercase)
         .collect()
 }
 

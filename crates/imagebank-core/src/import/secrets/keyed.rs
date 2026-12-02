@@ -4,7 +4,6 @@ use std::rc::Rc;
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 use unicode_normalization::UnicodeNormalization;
-use unicode_script::{Script, UnicodeScript};
 
 use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
@@ -31,32 +30,6 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 ];
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
-
-const ITERATION_MARKS: [char; 12] = [
-    '\u{3005}', '\u{3031}', '\u{3032}', '\u{3033}', '\u{3034}', '\u{3035}', '\u{303b}', '\u{309d}',
-    '\u{309e}', '\u{30fd}', '\u{30fe}', '\u{a015}',
-];
-
-pub(super) fn is_unspaced_letter(character: char) -> bool {
-    if character.is_ascii() {
-        return false;
-    }
-    let category = CodePointMapData::<GeneralCategory>::new().get(character);
-    ITERATION_MARKS.contains(&character)
-        || category == GeneralCategory::OtherLetter
-        || (category == GeneralCategory::ModifierLetter
-            && character
-                .script_extension()
-                .iter()
-                .any(is_written_without_spacing))
-}
-
-fn is_written_without_spacing(script: Script) -> bool {
-    !matches!(
-        script,
-        Script::Latin | Script::Greek | Script::Cyrillic | Script::Common | Script::Inherited
-    )
-}
 
 pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[
     "bandpass",
@@ -194,7 +167,7 @@ fn is_non_ascii_separator(character: char) -> bool {
     !character.is_alphanumeric()
         || !character.nfkd().any(char::is_alphanumeric)
         || is_colon_or_equals_look_alike(character)
-        || (category == GeneralCategory::ModifierLetter && looks_like_no_letter(character))
+        || looks_like_no_letter(character)
 }
 
 fn is_letter_symbol(character: char) -> bool {
@@ -247,7 +220,22 @@ fn non_ascii_key_symbol(character: char) -> char {
         .map(look_alike_symbol);
     match (pieces.next(), pieces.next()) {
         (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
-        _ => character,
+        _ => skeleton_key_symbol(character).unwrap_or(character),
+    }
+}
+
+fn skeleton_key_symbol(character: char) -> Option<char> {
+    if !character.is_alphabetic() || is_ignorable(character) {
+        return None;
+    }
+    let mut buffer = [0; 4];
+    match skeleton_of(character.encode_utf8(&mut buffer)).as_str() {
+        "_" => Some('_'),
+        "-" => Some('-'),
+        "." => Some('.'),
+        "$" => Some('$'),
+        "@" => Some('@'),
+        _ => None,
     }
 }
 
