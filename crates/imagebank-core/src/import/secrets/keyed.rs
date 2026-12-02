@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
@@ -6,7 +7,7 @@ use unicode_normalization::UnicodeNormalization;
 
 use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
-use super::prose_break::ProseBreaks;
+use super::keyed_fold::pieces::unmarked_skeleton;
 use super::wrapped_value::WrappedValue;
 use crate::confusables::skeleton_of;
 
@@ -25,13 +26,34 @@ pub(super) const SECRET_WORDS: &[&str] = &[
     "privatekey",
     "accesskey",
     "accountkey",
+    "secretkey",
 ];
 
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
+pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[
+    "bandpass",
+    "bypass",
+    "compass",
+    "encompass",
+    "gyrocompass",
+    "highpass",
+    "impass",
+    "lowpass",
+    "multipass",
+    "overpass",
+    "surpass",
+    "trespass",
+    "underpass",
+];
+
+const ARABIC_TATWEEL: char = '\u{0640}';
+
 thread_local! {
     static SEPARATORS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
     static KEY_SYMBOLS: RefCell<CharacterMemo<char>> = RefCell::new(CharacterMemo::new());
+    static LETTER_SYMBOLS: RefCell<CharacterMemo<bool>> = RefCell::new(CharacterMemo::new());
+    static SEPARATING_PIECES: RefCell<CharacterMemo<Option<Rc<[char]>>>> = RefCell::new(CharacterMemo::new());
 }
 
 pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
@@ -41,19 +63,39 @@ pub(super) fn redact_keyed_values(text: &str) -> Option<String> {
 pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     let mut spans = Vec::new();
     let mut breaks = LineBreaks::default();
-    let mut prose = ProseBreaks::default();
     let mut scan = KeyScan::default();
-    for (separator, character) in text.char_indices() {
-        if is_separator(character)
-            && scan.names_a_secret()
-            && !prose.ends_a_sentence(text, separator, character)
-            && let Some(span) = value_after(text, value_start_after(text, separator, character), &mut breaks)
-        {
-            cover(&mut spans, span);
+    for (offset, character) in text.char_indices() {
+        let value_start = value_start_after(text, offset, character);
+        let mut scan_unit = |unit: char| {
+            if is_separator(unit)
+                && scan.names_a_secret()
+                && let Some(span) = value_after(text, value_start, &mut breaks)
+            {
+                cover(&mut spans, span);
+            }
+            scan.advance(unit);
+        };
+        match separating_pieces(character) {
+            Some(pieces) => pieces.iter().copied().for_each(scan_unit),
+            None => scan_unit(character),
         }
-        scan.advance(character);
     }
     spans
+}
+
+fn separating_pieces(character: char) -> Option<Rc<[char]>> {
+    if character.is_ascii() {
+        return None;
+    }
+    SEPARATING_PIECES.with_borrow_mut(|memo| memo.reading(character, pieces_holding_a_separator))
+}
+
+fn pieces_holding_a_separator(character: char) -> Option<Rc<[char]>> {
+    if is_separator(character) {
+        return None;
+    }
+    let pieces: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    (pieces.len() > 1 && pieces.iter().any(|piece| is_separator(*piece))).then(|| pieces.into())
 }
 
 pub(super) fn cover(spans: &mut Vec<(usize, usize)>, (start, end): (usize, usize)) {
@@ -118,15 +160,33 @@ fn is_non_ascii_separator(character: char) -> bool {
     if character.is_whitespace() || is_ignorable(character) {
         return false;
     }
-    if CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::SpacingMark {
+    let category = CodePointMapData::<GeneralCategory>::new().get(character);
+    if category == GeneralCategory::SpacingMark {
         return true;
     }
     !character.is_alphanumeric()
         || !character.nfkd().any(char::is_alphanumeric)
         || is_colon_or_equals_look_alike(character)
+        || looks_like_no_letter(character)
 }
 
-pub(super) fn is_colon_or_equals_look_alike(character: char) -> bool {
+fn is_letter_symbol(character: char) -> bool {
+    LETTER_SYMBOLS.with_borrow_mut(|memo| memo.reading(character, reads_as_letters))
+}
+
+fn reads_as_letters(character: char) -> bool {
+    let decomposed: String = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    !decomposed.is_empty()
+        && (decomposed.chars().all(char::is_alphanumeric)
+            || unmarked_skeleton(&decomposed).chars().all(char::is_alphanumeric))
+}
+
+fn looks_like_no_letter(character: char) -> bool {
+    let decomposed: String = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    !skeleton_of(&decomposed).chars().any(char::is_alphanumeric)
+}
+
+fn is_colon_or_equals_look_alike(character: char) -> bool {
     let mut buffer = [0; 4];
     matches!(
         skeleton_of(character.encode_utf8(&mut buffer)).as_str(),
@@ -138,7 +198,8 @@ pub(super) fn is_key_character(character: char) -> bool {
     character.is_alphanumeric()
         || is_ignorable(character)
         || character.is_whitespace()
-        || matches!(as_key_symbol(character), '_' | '-' | '.' | '\\' | '$' | '@')
+        || is_key_symbol(as_key_symbol(character))
+        || (!character.is_ascii() && is_letter_symbol(character))
 }
 
 pub(super) fn as_key_symbol(character: char) -> char {
@@ -158,9 +219,30 @@ fn non_ascii_key_symbol(character: char) -> char {
         .filter(|piece| !is_ignorable(*piece))
         .map(look_alike_symbol);
     match (pieces.next(), pieces.next()) {
-        (Some(symbol @ ('_' | '-' | '.' | '$' | '@')), None) => symbol,
-        _ => character,
+        (Some(symbol), None) if is_name_symbol(symbol) => symbol,
+        _ => skeleton_key_symbol(character).unwrap_or(character),
     }
+}
+
+fn skeleton_key_symbol(character: char) -> Option<char> {
+    if !character.is_alphabetic() || is_ignorable(character) {
+        return None;
+    }
+    let mut buffer = [0; 4];
+    let skeleton = skeleton_of(character.encode_utf8(&mut buffer));
+    let mut pieces = skeleton.chars();
+    match (pieces.next(), pieces.next()) {
+        (Some(symbol), None) if is_name_symbol(symbol) => Some(symbol),
+        _ => None,
+    }
+}
+
+fn is_key_symbol(character: char) -> bool {
+    character == '\\' || is_name_symbol(character)
+}
+
+fn is_name_symbol(character: char) -> bool {
+    matches!(character, '_' | '-' | '.' | '$' | '@')
 }
 
 const LOOK_ALIKE_SYMBOLS: [(char, char); 35] = [
@@ -212,7 +294,8 @@ pub(super) fn is_ignorable(character: char) -> bool {
     if character.is_ascii() {
         return false;
     }
-    CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
+    character == ARABIC_TATWEEL
+        || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
         || matches!(
             CodePointMapData::<GeneralCategory>::new().get(character),
             GeneralCategory::Format | GeneralCategory::NonspacingMark | GeneralCategory::EnclosingMark

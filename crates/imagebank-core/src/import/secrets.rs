@@ -13,7 +13,6 @@ mod character_memo;
 mod disguised_tokens;
 mod keyed;
 mod keyed_fold;
-mod prose_break;
 mod reaching_shapes;
 mod wrapped_value;
 
@@ -283,39 +282,75 @@ fn is_base64_blob(text: &str) -> bool {
 }
 
 #[cfg(test)]
+mod capital_run_key_tests;
+#[cfg(test)]
 mod compatibility_symbol_tests;
 #[cfg(test)]
 mod dash_joiner_tests;
 #[cfg(test)]
 mod digit_look_alike_tests;
 #[cfg(test)]
+mod digit_run_key_tests;
+#[cfg(test)]
 mod disguised_token_tests;
+#[cfg(test)]
+mod folded_letter_suffix_tests;
+#[cfg(test)]
+mod folded_piece_key_tests;
+#[cfg(test)]
+mod folded_suffix_key_tests;
+#[cfg(test)]
+mod glued_pass_word_tests;
 #[cfg(test)]
 mod glued_token_tests;
 #[cfg(test)]
 mod idempotence_tests;
 #[cfg(test)]
+mod ignorable_glue_key_tests;
+#[cfg(test)]
 mod keyed_reference_tests;
 #[cfg(test)]
 mod keyed_scale_tests;
+#[cfg(test)]
+mod leet_camel_key_tests;
 #[cfg(test)]
 mod multi_line_tests;
 #[cfg(test)]
 mod nested_key_tests;
 #[cfg(test)]
+mod ordinary_suffix_key_tests;
+#[cfg(test)]
 mod over_redaction_tests;
 #[cfg(test)]
 mod pem_tests;
+#[cfg(test)]
+mod prefix_scan_tests;
 #[cfg(test)]
 mod prefixed_token_tests;
 #[cfg(test)]
 mod prose_punctuation_tests;
 #[cfg(test)]
+mod quote_letter_tests;
+#[cfg(test)]
+mod repetition_mark_key_tests;
+#[cfg(test)]
 mod schemeless_userinfo_tests;
+#[cfg(test)]
+mod script_glued_key_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]
+mod skeleton_case_key_tests;
+#[cfg(test)]
+mod skeleton_mark_key_tests;
+#[cfg(test)]
+mod suffix_end_key_tests;
+#[cfg(test)]
+mod suffixed_key_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod unspaced_letter_key_tests;
 #[cfg(test)]
 mod url_userinfo_tests;
 #[cfg(test)]

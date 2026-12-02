@@ -1,5 +1,4 @@
 use super::keyed::REDACTED;
-use super::prose_break::PROSE_SECRET_WORDS;
 use super::{Redaction, scrub_text};
 
 const MARKER: &str = "Zq7LeakMark";
@@ -8,6 +7,51 @@ const IMPORT_DOC: &str = include_str!("../../../../../docs/import.md");
 
 fn scrub(text: &str) -> String {
     scrub_text(text, &mut Redaction::default())
+}
+
+const LETTER_ONLY_SECRETS_AFTER_PROSE_PUNCTUATION: [(&str, &str); 14] = [
+    ("password, hunter", "hunter"),
+    ("password - hunter", "hunter"),
+    ("my token. Swordfish", "swordfish"),
+    ("the secret! hunter", "hunter"),
+    ("(pass) hunter", "hunter"),
+    ("password\u{2014}hunter", "hunter"),
+    ("password \u{2014} hunter", "hunter"),
+    ("password\u{ff0c}hunter", "hunter"),
+    ("password\u{3001}hunter", "hunter"),
+    ("password, which is hunter", "hunter"),
+    ("pass, hunter", "hunter"),
+    ("password... hunter", "hunter"),
+    ("token, gold dragon", "dragon"),
+    ("\u{3042}\u{308a}password\u{3001}hunter", "hunter"),
+];
+
+#[test]
+fn a_letter_only_secret_after_a_bare_secret_word_and_prose_punctuation_is_redacted() {
+    let leaking: Vec<(&str, String)> = LETTER_ONLY_SECRETS_AFTER_PROSE_PUNCTUATION
+        .iter()
+        .map(|(text, secret)| (*text, secret, scrub(text)))
+        .filter(|(_, secret, clean)| clean.to_lowercase().contains(*secret))
+        .map(|(text, _, clean)| (text, clean))
+        .collect();
+    assert_eq!(leaking, Vec::<(&str, String)>::new());
+}
+
+#[test]
+fn every_letter_only_secret_after_prose_punctuation_is_documented_as_redacted() {
+    let undocumented: Vec<&str> = [
+        "password, hunter",
+        "password - hunter",
+        "my token. Swordfish",
+        "the secret! hunter",
+        "(pass) hunter",
+        "password, which is hunter",
+        "pass, hunter",
+    ]
+    .into_iter()
+    .filter(|text| !scrub(text).ends_with(REDACTED) || !IMPORT_DOC.contains(&format!("`{text}`")))
+    .collect();
+    assert_eq!(undocumented, Vec::<&str>::new());
 }
 
 const PROSE_AFTER_A_SECRET_WORD: &[&str] = &[
@@ -31,24 +75,36 @@ const PROSE_AFTER_A_SECRET_WORD: &[&str] = &[
     "a mountain pass\u{ff0c}snowy peaks",
     "\u{5c71}\u{9053} pass\u{3001} snowy peaks",
     "\u{5c71}\u{9053} pass\u{3002} snowy peaks",
-    "\u{5c71}\u{9053}pass\u{ff0c}\u{96ea}\u{5cf0}",
-    "\u{5c71}\u{9053}pass\u{3002}\u{96ea}\u{5cf0}",
     "a mountain pass \u{2013} snowy peaks",
     "a mountain pass,\nsnowy peaks",
-    "a mountain pass.",
-    "a mountain pass,",
     "a mountain pass\u{fe50} snowy peaks",
     "a mountain pass\u{fe56} snowy peaks",
 ];
 
 #[test]
-fn a_secret_word_ending_a_sentence_or_a_clause_keeps_the_rest_of_its_line() {
-    let changed: Vec<(&str, String)> = PROSE_AFTER_A_SECRET_WORD
+fn prose_after_a_secret_word_and_its_punctuation_is_over_redacted_by_design() {
+    let kept: Vec<(&str, String)> = PROSE_AFTER_A_SECRET_WORD
         .iter()
         .map(|text| (*text, scrub(text)))
-        .filter(|(text, clean)| clean != text)
+        .filter(|(_, clean)| !clean.ends_with(REDACTED))
         .collect();
-    assert_eq!(changed, Vec::<(&str, String)>::new());
+    assert_eq!(kept, Vec::<(&str, String)>::new());
+}
+
+#[test]
+fn the_documented_prose_over_redaction_is_redacted_as_documented() {
+    assert_eq!(
+        scrub("a mountain pass, snowy peaks"),
+        "a mountain pass, [redacted]"
+    );
+    assert!(IMPORT_DOC.contains("`a mountain pass, snowy peaks` becomes\n`a mountain pass, [redacted]`"));
+}
+
+#[test]
+fn a_secret_word_ending_the_text_has_no_value_to_redact() {
+    for text in ["a mountain pass.", "a mountain pass,", "the secret!"] {
+        assert_eq!(scrub(text), text);
+    }
 }
 
 const ASSIGNMENTS: &[&str] = &[
@@ -88,7 +144,7 @@ const ASSIGNMENTS: &[&str] = &[
 ];
 
 #[test]
-fn a_secret_word_before_an_assignment_separator_still_loses_its_value() {
+fn a_secret_word_before_an_assignment_separator_loses_its_value() {
     let leaking: Vec<(&str, String)> = ASSIGNMENTS
         .iter()
         .map(|text| (*text, scrub(text)))
@@ -117,7 +173,7 @@ const QUOTE_MARKS: [(char, char); 16] = [
 ];
 
 #[test]
-fn a_quote_of_any_script_after_prose_punctuation_still_opens_a_value() {
+fn a_quote_of_any_script_after_prose_punctuation_opens_a_quoted_value() {
     let leaking: Vec<String> = QUOTE_MARKS
         .iter()
         .flat_map(|(open, close)| {
@@ -130,7 +186,7 @@ fn a_quote_of_any_script_after_prose_punctuation_still_opens_a_value() {
 }
 
 #[test]
-fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() {
+fn a_value_with_a_digit_a_symbol_or_a_newline_after_prose_punctuation_is_redacted() {
     let leaking: Vec<&str> = [
         "password, Zq7LeakMark",
         "password, zq7leakmark2 Zq7LeakMark",
@@ -148,7 +204,7 @@ fn a_value_that_is_not_a_plain_word_after_prose_punctuation_is_still_redacted() 
     assert_eq!(leaking, Vec::<&str>::new());
 }
 
-const SECRETS_LATER_IN_THE_CLAUSE: [&str; 16] = [
+const SECRETS_LATER_ON_THE_LINE: [&str; 16] = [
     "my wifi password, which is Zq7LeakMark&3",
     "password, which is Zq7LeakMark9f8",
     "password - use Zq7LeakMark",
@@ -168,8 +224,8 @@ const SECRETS_LATER_IN_THE_CLAUSE: [&str; 16] = [
 ];
 
 #[test]
-fn a_value_that_is_not_a_plain_word_anywhere_later_in_the_clause_is_still_redacted() {
-    let leaking: Vec<(&str, String)> = SECRETS_LATER_IN_THE_CLAUSE
+fn a_secret_later_on_the_line_after_prose_punctuation_is_redacted() {
+    let leaking: Vec<(&str, String)> = SECRETS_LATER_ON_THE_LINE
         .iter()
         .map(|text| (*text, scrub(text)))
         .filter(|(_, clean)| clean.to_lowercase().contains(&MARKER.to_lowercase()))
@@ -177,33 +233,19 @@ fn a_value_that_is_not_a_plain_word_anywhere_later_in_the_clause_is_still_redact
     assert_eq!(leaking, Vec::<(&str, String)>::new());
 }
 
-const DOCUMENTED_LATER_IN_THE_CLAUSE: [&str; 5] = [
-    "password, which is Tr0ub4dor&3",
-    "pass - use x9",
-    "a mountain pass, cinematic lighting, 4k",
-    "password, which is nice, Zq7",
-    "password, correcthorsebatterystaple",
-];
-
 #[test]
-fn every_documented_secret_later_in_the_clause_loses_the_rest_of_its_line() {
-    let kept: Vec<(&str, String)> = DOCUMENTED_LATER_IN_THE_CLAUSE
-        .into_iter()
-        .map(|text| (text, scrub(text)))
-        .filter(|(text, clean)| !clean.ends_with(REDACTED) || !IMPORT_DOC.contains(&format!("`{text}`")))
-        .collect();
-    assert_eq!(kept, Vec::<(&str, String)>::new());
-}
-
-#[test]
-fn a_clause_of_plain_words_after_prose_punctuation_keeps_its_line_and_only_its_line_is_read() {
-    for text in [
-        "a mountain pass, snowy peaks at dawn, soft light",
-        "a mountain pass, snowy peaks\nlens: Zq7LeakMark 35mm",
-        "a mountain pass, snowy peaks\rlens: Zq7LeakMark 35mm",
-        "a mountain pass - It is late, \u{96ea}\u{5cf0} and fog.",
+fn prose_punctuation_after_a_secret_word_redacts_only_the_rest_of_its_line() {
+    for (text, clean) in [
+        (
+            "a mountain pass, snowy peaks\nlens: Zq7LeakMark 35mm",
+            "a mountain pass, [redacted]\nlens: Zq7LeakMark 35mm",
+        ),
+        (
+            "a mountain pass, snowy peaks\rlens: Zq7LeakMark 35mm",
+            "a mountain pass, [redacted]\rlens: Zq7LeakMark 35mm",
+        ),
     ] {
-        assert_eq!(scrub(text), text);
+        assert_eq!(scrub(text), clean);
     }
 }
 
@@ -227,7 +269,7 @@ const IDENTIFIER_NAMES: [&str; 16] = [
 ];
 
 #[test]
-fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
+fn prose_punctuation_after_an_identifier_name_is_a_separator() {
     let leaking: Vec<String> = IDENTIFIER_NAMES
         .iter()
         .flat_map(|name| {
@@ -250,40 +292,14 @@ fn prose_punctuation_after_an_identifier_name_is_still_a_separator() {
     assert_eq!(leaking, Vec::<String>::new());
 }
 
-const KEPT_BY_DESIGN: [&str; 5] = [
-    "password, hunter",
-    "password - hunter",
-    "my token. Swordfish",
-    "the secret! hunter",
-    "(pass) hunter",
-];
-
 #[test]
-fn every_value_kept_as_prose_by_design_is_kept_and_documented() {
-    let redacted: Vec<&str> = KEPT_BY_DESIGN
-        .into_iter()
-        .filter(|text| scrub(text) != *text)
-        .collect();
-    assert_eq!(redacted, Vec::<&str>::new());
-    let undocumented: Vec<&str> = KEPT_BY_DESIGN
-        .into_iter()
-        .filter(|text| !IMPORT_DOC.contains(&format!("`{text}`")))
-        .collect();
-    assert_eq!(
-        undocumented,
-        Vec::<&str>::new(),
-        "docs/import.md does not list these leaks"
-    );
-}
-
-#[test]
-fn whitespace_alone_after_a_secret_word_is_still_not_a_separator() {
+fn whitespace_alone_after_a_secret_word_is_not_a_separator() {
     assert_eq!(scrub("my db password is hunter2"), "my db password is hunter2");
     assert_eq!(scrub("pass Zq7LeakMark"), "pass Zq7LeakMark");
 }
 
 #[test]
-fn an_opening_bracket_after_a_secret_word_still_takes_the_rest_of_its_line() {
+fn an_opening_bracket_after_a_secret_word_takes_the_rest_of_its_line() {
     assert_eq!(scrub("pass (the ball), stadium"), "pass ([redacted]");
 }
 
@@ -296,77 +312,44 @@ fn scrubbing_prose_and_assignments_twice_is_the_same_as_once() {
 }
 
 #[test]
-fn a_long_run_of_full_stops_after_a_secret_word_ends_a_sentence_only_before_a_space() {
-    let text = format!("pass{} snowy peaks", ".".repeat(4096));
-    assert_eq!(scrub(&text), text);
-    let joined = format!("pass{}{MARKER}", ".".repeat(4096));
-    assert!(!scrub(&joined).contains(MARKER));
-}
-
-#[test]
-fn a_clause_that_starts_with_a_closing_mark_is_not_prose_on_an_already_measured_line() {
-    let text = "a mountain pass, snowy pass\u{3001}\u{3001} peaks";
-    assert_eq!(scrub(text), format!("a mountain pass, {REDACTED}"));
-}
-
-#[test]
-fn a_secret_word_glued_after_an_uncased_letter_is_still_bare() {
-    let text = "\u{3042}\u{308a}password\u{3001}snowy";
-    assert_eq!(scrub(text), text);
-}
-
-#[test]
-fn a_letter_only_word_longer_than_fourteen_letters_is_not_prose() {
-    let longest = format!("password, {}", "a".repeat(14));
-    assert_eq!(scrub(&longest), longest);
-    let longer = format!("password, {}", "a".repeat(15));
-    assert_eq!(scrub(&longer), "password, [redacted]");
+fn a_long_run_of_full_stops_after_a_secret_word_separates_a_value() {
     for text in [
-        "password, correcthorsebatterystaple",
-        "password, which is correcthorsebatterystaple and more",
-        "a mountain pass, snowy\u{2014}correcthorsebatterystaple",
+        format!("pass{} snowy peaks", ".".repeat(4096)),
+        format!("pass{}{MARKER}", ".".repeat(4096)),
     ] {
-        assert!(scrub(text).ends_with(REDACTED), "{text}");
+        assert!(scrub(&text).ends_with(REDACTED));
     }
-    let photo = "a mountain pass, photorealistic peaks";
-    assert_eq!(scrub(photo), photo);
 }
 
 #[test]
-fn more_than_eight_closing_marks_after_a_word_are_not_prose() {
-    let eight = format!("password, hunter{}", ")".repeat(8));
-    assert_eq!(scrub(&eight), eight);
-    let nine = format!("password, hunter{}", ")".repeat(9));
-    assert_eq!(scrub(&nine), "password, [redacted]");
+fn every_unspaced_prose_mark_after_a_secret_word_separates_a_value() {
+    let kept: Vec<String> = [
+        '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
+        '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
+        '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
+    ]
+    .iter()
+    .map(|mark| format!("pass{mark}hunter"))
+    .filter(|text| scrub(text).contains("hunter"))
+    .collect();
+    assert_eq!(kept, Vec::<String>::new());
 }
 
 #[test]
-fn a_letter_after_a_closing_mark_inside_a_word_is_not_prose() {
-    assert_eq!(scrub("password, hunter.bob"), "password, [redacted]");
-}
-
-const UNSPACED_PROSE_MARKS: [char; 22] = [
-    '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
-    '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
-    '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
-];
-
-#[test]
-fn every_unspaced_prose_mark_after_a_secret_word_keeps_its_line() {
-    let changed: Vec<String> = UNSPACED_PROSE_MARKS
-        .iter()
-        .map(|mark| format!("pass{mark}snowy"))
-        .filter(|text| scrub(text) != *text)
-        .collect();
-    assert_eq!(changed, Vec::<String>::new());
-}
-
-#[test]
-fn every_prose_secret_word_ending_a_clause_keeps_its_line() {
-    let changed: Vec<String> = PROSE_SECRET_WORDS
-        .iter()
-        .map(|word| format!("a {word}, snowy peaks"))
-        .filter(|text| scrub(text) != *text)
-        .collect();
-    assert_eq!(changed, Vec::<String>::new());
+fn every_bare_secret_word_before_prose_punctuation_separates_a_value() {
+    let kept: Vec<String> = [
+        "pass",
+        "password",
+        "passphrase",
+        "secret",
+        "token",
+        "credential",
+        "credentials",
+        "authorization",
+    ]
+    .iter()
+    .map(|word| format!("a {word}, hunter"))
+    .filter(|text| scrub(text).contains("hunter"))
+    .collect();
+    assert_eq!(kept, Vec::<String>::new());
 }

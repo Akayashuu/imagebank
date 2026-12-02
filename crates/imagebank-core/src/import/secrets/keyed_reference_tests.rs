@@ -1,14 +1,12 @@
-use std::mem;
-
 use icu_properties::CodePointMapData;
 use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    LineBreaks, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable, is_key_character,
-    is_name_separator, is_separator, keyed_spans, value_after,
+    LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
+    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
 };
-use super::keyed_fold::decimal_value;
+use super::keyed_fold::pieces::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
 
 const TOKENS: &[&str] = &[
@@ -16,12 +14,11 @@ const TOKENS: &[&str] = &[
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
     "1", "\n", ",", "\u{ff9e}", "\\u200b", "\\u0301", "\\uD800", "\\u0020", "é", "$", "@", "\\u0024",
     "\\u0040", "\\u005f", "\u{ff04}", "\u{ff20}", "\u{ff3f}", "\u{fe6b}", "\u{ff0e}", "\\uff04", "\\uff20",
-];
-
-const REFERENCE_UNSPACED_PUNCTUATION: [char; 22] = [
-    '\u{2014}', '\u{2015}', '\u{2e3a}', '\u{2e3b}', '\u{fe31}', '\u{3001}', '\u{3002}', '\u{3009}',
-    '\u{300b}', '\u{300d}', '\u{300f}', '\u{3011}', '\u{ff01}', '\u{ff09}', '\u{ff0c}', '\u{ff0e}',
-    '\u{ff1f}', '\u{ff3d}', '\u{ff5d}', '\u{ff61}', '\u{ff63}', '\u{ff64}',
+    "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
+    "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
+    "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
+    "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
+    "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -92,20 +89,35 @@ fn reference_key_symbol(character: char) -> char {
         .collect();
     match pieces.as_slice() {
         [symbol @ ('_' | '-' | '.' | '$' | '@')] => *symbol,
+        _ => reference_skeleton_symbol(character),
+    }
+}
+
+fn reference_skeleton_symbol(character: char) -> char {
+    if !character.is_alphabetic() || is_ignorable(character) {
+        return character;
+    }
+    let skeleton: Vec<char> = skeleton_of(&character.to_string()).chars().collect();
+    match skeleton.as_slice() {
+        [symbol @ ('_' | '-' | '.' | '$' | '@')] => *symbol,
         _ => character,
     }
 }
 
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut units = String::new();
+    let mut value_starts = Vec::new();
+    for (offset, character) in text.char_indices() {
+        for unit in reference_units(character) {
+            units.push(unit);
+            value_starts.push(offset.saturating_add(character.len_utf8()));
+        }
+    }
     let mut spans = Vec::new();
-    for (separator, character) in text.char_indices() {
-        if !is_separator(character)
-            || !reference_names_a_secret(reference_key_before(text, separator))
-            || reference_ends_a_sentence(text, separator, character)
-        {
+    for ((separator, character), value_start) in units.char_indices().zip(value_starts) {
+        if !is_separator(character) || !reference_names_a_secret(reference_key_before(&units, separator)) {
             continue;
         }
-        let value_start = separator.saturating_add(character.len_utf8());
         if let Some(span) = value_after(text, value_start, &mut LineBreaks::default()) {
             cover(&mut spans, span);
         }
@@ -113,100 +125,13 @@ fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     spans
 }
 
-fn reference_ends_a_sentence(text: &str, separator: usize, character: char) -> bool {
-    let before = text.get(..separator).unwrap_or_default();
-    let after = text
-        .get(separator.saturating_add(character.len_utf8())..)
-        .unwrap_or_default();
-    let quoted = before.trim_end().ends_with(['"', '\'']);
-    let is_stop = |next: char| {
-        let pieces: Vec<char> = next.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
-        reference_key_symbol(next) == '.'
-            || matches!(
-                pieces.as_slice(),
-                [',' | '.' | '!' | '?' | ')' | ']' | '}' | '"' | '\'']
-            )
-    };
-    let colon_like = |next: char| matches!(skeleton_of(&next.to_string()).as_str(), ":" | "=");
-    let closes_a_word =
-        |next: char| !colon_like(next) && (is_stop(next) || REFERENCE_UNSPACED_PUNCTUATION.contains(&next));
-    let reads_as_prose = |rest: &str| {
-        let value = rest.trim_start();
-        let line = value.split(['\n', '\r']).next().unwrap_or_default();
-        reference_prose_words(line).iter().all(|word| {
-            let core = word.trim_end_matches(closes_a_word);
-            let closing = word.chars().count().saturating_sub(core.chars().count());
-            let mut letters = core.chars();
-            letters.next().is_some_and(char::is_alphabetic)
-                && letters.all(|letter| letter.is_alphabetic() && !letter.is_uppercase())
-                && core.chars().count() <= 14
-                && closing <= 8
-        })
-    };
-    let blank_then_prose =
-        |rest: &str| rest.chars().next().is_none_or(char::is_whitespace) && reads_as_prose(rest);
-    if quoted || colon_like(character) {
-        return false;
-    }
-    if REFERENCE_UNSPACED_PUNCTUATION.contains(&character) {
-        return reference_follows_a_bare_word(before) && reads_as_prose(after);
-    }
-    if reference_key_symbol(character) == '-' {
-        let before_run = before.trim_end_matches(|previous| reference_key_symbol(previous) == '-');
-        return before_run.ends_with(char::is_whitespace)
-            && reference_follows_a_bare_word(before_run)
-            && blank_then_prose(after.trim_start_matches(|next| reference_key_symbol(next) == '-'));
-    }
-    is_stop(character)
-        && reference_follows_a_bare_word(before.trim_end_matches(is_stop))
-        && blank_then_prose(after.trim_start_matches(is_stop))
-}
-
-fn reference_prose_words(line: &str) -> Vec<String> {
-    let mut words = Vec::new();
-    for piece in line.split_whitespace() {
-        let mut word = String::new();
-        for character in piece.chars() {
-            let after_unspaced = word
-                .chars()
-                .next_back()
-                .is_some_and(|before| REFERENCE_UNSPACED_PUNCTUATION.contains(&before));
-            if after_unspaced && character.is_alphabetic() {
-                words.push(mem::take(&mut word));
-            }
-            word.push(character);
-        }
-        words.push(word);
-    }
-    words
-}
-
-fn reference_follows_a_bare_word(before: &str) -> bool {
-    let head = before.trim_end();
-    let word = head.trim_end_matches(|character: char| character.is_ascii_lowercase());
-    let opener = word.chars().next_back();
-    let word = head.get(word.len()..).unwrap_or_default();
-    [
-        "pass",
-        "password",
-        "passphrase",
-        "secret",
-        "token",
-        "credential",
-        "credentials",
-        "authorization",
-    ]
-    .contains(&word)
-        && opener.is_none_or(|character| {
-            character.is_whitespace()
-                || matches!(character, '"' | '\'' | '`' | '(' | '[' | '{')
-                || matches!(
-                    CodePointMapData::<GeneralCategory>::new().get(character),
-                    GeneralCategory::OpenPunctuation
-                        | GeneralCategory::InitialPunctuation
-                        | GeneralCategory::OtherLetter
-                )
-        })
+fn reference_units(character: char) -> Vec<char> {
+    let pieces: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    let splits = !character.is_ascii()
+        && !is_separator(character)
+        && pieces.len() > 1
+        && pieces.iter().copied().any(is_separator);
+    if splits { pieces } else { vec![character] }
 }
 
 fn reference_key_before(text: &str, separator: usize) -> &str {
@@ -228,9 +153,153 @@ fn reference_names_a_secret(key: &str) -> bool {
     let after_last_symbol = decoded.rsplit(['$', '@']).next().unwrap_or_default();
     reference_reads_a_secret(&decoded)
         || reference_reads_a_secret(after_last_symbol)
+        || reference_plural_names_a_secret(&decoded)
+        || reference_word_break_follows_a_secret(&decoded)
+        || reference_capital_run_follows_a_secret(&decoded)
         || reference_symbol_run_ends(&decoded)
             .filter_map(|end| decoded.get(end..))
             .any(|rest| PASS_WORDS.contains(&reference_fold_name(rest).as_str()))
+}
+
+fn reference_last_word_start(decoded: &str) -> usize {
+    decoded
+        .char_indices()
+        .rev()
+        .find(|(_, character)| character.is_whitespace())
+        .map_or(0, |(index, character)| index.saturating_add(character.len_utf8()))
+}
+
+#[derive(Clone)]
+struct ReferencePiece {
+    piece: char,
+    head: String,
+}
+
+fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
+    let mut pieces = Vec::new();
+    for (index, character) in decoded.get(from..).unwrap_or_default().char_indices() {
+        let mut head = decoded
+            .get(..from.saturating_add(index))
+            .unwrap_or_default()
+            .to_owned();
+        for piece in character.nfkd().filter(|piece| !is_ignorable(*piece)) {
+            pieces.push(ReferencePiece {
+                piece,
+                head: head.clone(),
+            });
+            head.push(piece);
+        }
+    }
+    pieces
+}
+
+fn reference_step(piece: char) -> char {
+    if decimal_value(piece).is_some() {
+        return 'd';
+    }
+    match unmarked_skeleton(&piece.to_string()).to_lowercase().as_str() {
+        "e" => 'e',
+        "s" => 's',
+        _ => '?',
+    }
+}
+
+fn reference_word_pieces(decoded: &str) -> Vec<ReferencePiece> {
+    reference_pieces(decoded, reference_last_word_start(decoded))
+}
+
+fn reference_plural_ends_before(pieces: &[ReferencePiece], end: usize, reads: fn(&str) -> bool) -> bool {
+    [1_usize, 2].into_iter().any(|width| {
+        let Some(begin) = end.checked_sub(width) else {
+            return false;
+        };
+        let steps: Vec<char> = pieces
+            .get(begin..end)
+            .unwrap_or_default()
+            .iter()
+            .map(|piece| reference_step(piece.piece))
+            .collect();
+        let inside_a_word = begin
+            .checked_sub(1)
+            .and_then(|before| pieces.get(before))
+            .is_some_and(|before| !is_name_separator(before.piece));
+        matches!(steps.as_slice(), ['s'] | ['e', 's'])
+            && inside_a_word
+            && pieces.get(begin).is_some_and(|piece| reads(&piece.head))
+    })
+}
+
+fn reference_follows_a_secret(pieces: &[ReferencePiece], index: usize) -> bool {
+    let head_reads_loosely = pieces
+        .get(index)
+        .is_some_and(|piece| reference_reads_loosely(&piece.head));
+    head_reads_loosely || reference_plural_ends_before(pieces, index, reference_reads_loosely)
+}
+
+fn reference_latin_letter(piece: char) -> Option<char> {
+    let folded: Vec<char> = if piece.is_ascii() {
+        vec![piece]
+    } else {
+        skeleton_of(&piece.to_string())
+            .chars()
+            .filter(|letter| !is_ignorable(*letter))
+            .collect()
+    };
+    match folded.as_slice() {
+        [letter]
+            if letter.is_ascii_alphabetic() && !(piece.is_lowercase() && letter.is_ascii_uppercase()) =>
+        {
+            Some(*letter)
+        }
+        _ => None,
+    }
+}
+
+fn reference_is_lowercase_latin(piece: char) -> bool {
+    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_lowercase() && !piece.is_uppercase())
+}
+
+fn reference_is_capital(piece: &ReferencePiece) -> bool {
+    reference_latin_letter(piece.piece).is_some() && !reference_is_lowercase_latin(piece.piece)
+}
+
+fn reference_continues_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
+    reference_is_lowercase_latin(after.piece) || (reference_is_capital(after) && reference_is_capital(before))
+}
+
+fn reference_breaks_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
+    !is_name_separator(before.piece)
+        && !is_name_separator(after.piece)
+        && !reference_continues_the_word(before, after)
+}
+
+fn reference_word_break_follows_a_secret(decoded: &str) -> bool {
+    let pieces = reference_word_pieces(decoded);
+    pieces.windows(2).enumerate().any(|(index, pair)| {
+        let [before, after] = pair else {
+            return false;
+        };
+        reference_breaks_the_word(before, after)
+            && reference_follows_a_secret(&pieces, index.saturating_add(1))
+    })
+}
+
+fn reference_plural_names_a_secret(decoded: &str) -> bool {
+    let pieces = reference_word_pieces(decoded);
+    reference_plural_ends_before(&pieces, pieces.len(), reference_reads_a_secret)
+}
+
+fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
+    let pieces = reference_word_pieces(decoded);
+    pieces.windows(3).enumerate().any(|(index, triple)| {
+        let [first, last_capital, lower] = triple else {
+            return false;
+        };
+        reference_is_capital(first)
+            && reference_is_capital(last_capital)
+            && reference_is_lowercase_latin(lower.piece)
+            && reference_follows_a_secret(&pieces, index.saturating_add(1))
+    })
 }
 
 fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ {
@@ -243,17 +312,47 @@ fn reference_symbol_run_ends(decoded: &str) -> impl Iterator<Item = usize> + '_ 
 }
 
 fn reference_reads_a_secret(decoded: &str) -> bool {
+    reference_reads_a_secret_outside(decoded, ORDINARY_PASS_WORDS)
+}
+
+fn reference_reads_loosely(decoded: &str) -> bool {
+    reference_reads_a_secret_outside(decoded, &[])
+}
+
+fn reference_reads_a_secret_outside(decoded: &str, ordinary: &[&str]) -> bool {
+    reference_leet_readings(decoded)
+        .iter()
+        .any(|reading| reference_reads_as_written(reading, ordinary))
+}
+
+fn reference_leet_readings(decoded: &str) -> [String; 3] {
+    let read_at_as = |at: char| {
+        decoded
+            .chars()
+            .map(|character| match character {
+                '$' => 's',
+                '@' => at,
+                other => other,
+            })
+            .collect()
+    };
+    [decoded.to_owned(), read_at_as('a'), read_at_as('e')]
+}
+
+fn reference_reads_as_written(decoded: &str, ordinary: &[&str]) -> bool {
     let joined = reference_fold_name(decoded);
     if SECRET_WORDS.iter().any(|word| joined.ends_with(word)) {
         return true;
     }
-    let last_word = decoded
+    let raw_last_word = decoded
         .trim_end_matches(is_name_separator)
         .rsplit(is_name_separator)
         .next()
-        .map(reference_fold_name)
         .unwrap_or_default();
-    PASS_WORDS.contains(&joined.as_str()) || PASS_WORDS.contains(&last_word.as_str())
+    let last_word = reference_fold_name(raw_last_word);
+    PASS_WORDS.contains(&joined.as_str())
+        || (PASS_WORDS.iter().any(|word| last_word.ends_with(word))
+            && !ordinary.iter().any(|word| skeleton_of(word) == last_word))
 }
 
 fn reference_fold_name(decoded: &str) -> String {
@@ -261,7 +360,7 @@ fn reference_fold_name(decoded: &str) -> String {
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
         .collect();
-    skeleton_of(&stripped)
+    unmarked_skeleton(&stripped).to_lowercase()
 }
 
 fn reference_decode(name: &str) -> String {

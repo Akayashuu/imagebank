@@ -3,7 +3,7 @@ use icu_properties::{CodePointMapData, CodePointSetData};
 use serde_json::{Map, json};
 use unicode_normalization::UnicodeNormalization;
 
-use super::keyed_fold::decimal_value;
+use super::keyed_fold::pieces::decimal_value;
 use super::{Redaction, strip_object};
 use crate::confusables::skeleton_of;
 
@@ -112,9 +112,9 @@ fn a_code_line_with_a_secret_word_before_its_equals_sign_is_accepted_over_redact
 }
 
 #[test]
-fn a_decimal_digit_inside_a_key_keeps_its_digit_value_like_its_ascii_form() {
-    assert!(scrubbed("pass\u{663}word: Zq7LeakMark").contains(MARKER));
-    assert!(scrubbed("pass3word: Zq7LeakMark").contains(MARKER));
+fn a_decimal_digit_glued_after_a_secret_word_names_a_key_like_its_ascii_form() {
+    assert!(!scrubbed("pass\u{663}word: Zq7LeakMark").contains(MARKER));
+    assert!(!scrubbed("pass3word: Zq7LeakMark").contains(MARKER));
 }
 
 #[test]

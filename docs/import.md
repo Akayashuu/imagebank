@@ -294,33 +294,100 @@ is redacted and the key is recorded as holding a credential:
   as `maintainer:bob@example.com`, becomes `[redacted]@example.com`, and a
   time glued to a dotted name (`10:30@cafe.paris`) becomes
   `[redacted]@cafe.paris`;
-- a `NAME=value` or `name: value` pair whose name holds a secret word keeps
-  the name and loses the value. The name is folded before it is matched:
-  literal `\uXXXX` escapes decoded once, before the name is split into words
-  or at a `$` or `@`, then NFKD applied, then every code point
-  that is Default_Ignorable_Code_Point, a variation selector, or a Format,
-  Nonspacing Mark or Enclosing Mark dropped, then every Unicode whitespace,
-  `_`, `-` and `.` removed, then the confusables skeleton, so `pаssword=`
-  (Cyrillic а), `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`
-  and `api key:` all name a secret. A separator is any other code point that
-  is not alphanumeric, or whose NFKD form holds no alphanumeric, so `:`, `=`,
-  `：`, `＝`, `∶`, a spacing mark, and a currency or letterlike symbol such as
-  `₨` and `℀` all separate a key from its value. Whitespace is not a
-  separator. `bypass` and `compass` do not name a secret;
+- a `NAME=value` or `name: value` pair whose name holds a secret word keeps the
+  name and loses the value. The name is folded before it is matched: literal
+  `\uXXXX` escapes decoded once, before the name is split into words or at a `$`
+  or `@`, then NFKD applied, then every code point that is
+  Default_Ignorable_Code_Point, a variation selector, the Arabic tatweel U+0640,
+  or a Format, Nonspacing Mark or Enclosing Mark dropped, then every Unicode
+  whitespace, `_`, `-` and `.` removed, then the confusables skeleton with the
+  marks it leaves dropped too and lowercased again, so `pаssword=` (Cyrillic а),
+  `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`, `passworđ:` (the skeleton
+  of `đ` is `d` with a stroke), `ꓑassword:` (the skeleton of the Lisu `ꓑ` is a
+  capital `P`) and `api key:` all name a secret. A separator is any other code
+  point that is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
+  letter whose confusables skeleton holds no alphanumeric, so `:`, `=`, `：`,
+  `＝`, `∶`, a spacing mark, a symbol such as `→`, and a modifier letter that
+  looks like a quote (U+02BC, U+02B9, U+02C8, U+02EE, so `password` U+02BC `,
+  hunter` loses `hunter`), the saltillo U+A78C `ꞌ` (a quote) and U+2CC7 `ⳇ` (a
+  slash) all separate a key from its value, while `ª` and U+02E1 fold to a
+  letter and stay in the key. A letter whose skeleton is `$`, `@`, `_`, `-` or
+  `.` stays in the key as that symbol, so `paֆֆword: x` (the skeleton of the
+  Armenian `ֆ` is `$`) reads `pa$$word` and loses `x`. Whitespace is not a
+  separator. The key is read on the pieces each character folds to, one piece at
+  a time: a character whose NFKD pieces hold a separator separates at that piece
+  (`password⑴hunter` folds to `password(1)hunter` and loses `hunter`, and so do
+  `passwordŉ`, `credentiaŀ` and `credentia¼`), and a symbol whose NFKD pieces
+  are all alphanumeric, or whose skeleton is, stays in the key as those letters
+  (`toke㎱` reads `tokens`, `passwor㏈` reads `passwordB`, `bypass™` reads
+  `bypassTM`, `secre₮` reads `secret`), so each of them before `: hunter` loses
+  `hunter`;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
-  `account_key`, and `pwd` or `pass` as whole words, so `db_pass`, Azure
-  `AccountKey=` and `SharedAccessKey=` match while `compass` does not)
-  may be wrapped in quotes and may have spaces, tabs, a newline or a no-break
-  space before its value. The rest of the line after its separator is
-  replaced, whatever its words, so `password: correct horse battery staple`
-  loses all of it. A quoted value (`"password": "two words"`, `token = 'a b'`,
-  `"ab\"c"`, or a value holding a newline) is replaced through its closing
-  unescaped quote and the rest of that line; without one, the rest of the
-  text is replaced. A secret
-  word inside a replaced value is still read, and when its own value reaches
-  further, the replacement grows to cover it, so in `pass: abc token:` with
-  the token on the next line, both lines are replaced;
+  `account_key`, `secret_key`, and `pwd` or `pass` at the end of a word, so
+  `db_pass`, `dbpass`, `mypass`, `rootpwd`, `adminpassword`, Azure `AccountKey=`
+  and `SharedAccessKey=` match). A closed list of ordinary words that end in
+  `pass` stays kept, with its plurals: `bandpass`, `bypass`, `compass`,
+  `encompass`, `gyrocompass`, `highpass`, `impass` (so `impasses`), `lowpass`,
+  `multipass`, `overpass`, `surpass`, `trespass` and `underpass`; no ordinary
+  word ends in `pwd`. Only the bare word, its plurals, a lowercase word it
+  starts (`compassion`) and the word before a name separator (`bypass_mode`)
+  stay kept: glued to anything else, an ordinary word names a secret like any
+  other, so `bypass2`, `bypass2x`, `compass1`, `surpassValue`, `compass山` and
+  `compasses2` lose their value. A word that only starts with `pass` is not a
+  secret word either (`passage`, `passport`). Any other word glued before
+  `pass`, Latin or not, names a secret, so `mycompass: x`, `山道pass，x`,
+  `ключpwd=x`, `パスワードpassword: x` and `山道compass: north` lose their value. A
+  compound name matches in one word or spaced: `secretkey`, `secret key`,
+  `apikey`, `api key`, `privatekey` and `accesskey` all name a secret. A secret
+  word followed by a plural `s` or `es` (`passwords`, `secrets`, `tokens`,
+  `passes`) names a secret too. Glued to anything else, a secret word or its
+  plural names a secret unless what follows folds to a lowercase Latin letter,
+  `a` to `z`, that continues the word (`tokenizer`, `secretary`, `passport`,
+  `passwordsx`, and `secretаry` with a Cyrillic `а`): a digit (`password2`,
+  `pass1`, `token2`, `password2fa`, `token1st`, `passwords2x`), an uppercase
+  letter that starts a camelCase word (`SecretKey`, `passwordConfirm`,
+  `tokenValue`, `apiKeyValue`, `SecretString`), any letter that folds to
+  something else, whatever its case or script (`passwordб` since the skeleton of
+  `б` is `6`, `passwordθ` since the skeleton of the lowercase `θ` is a capital
+  `O`, `passwordʦ` which reads `ts`), or any other character names a secret
+  whatever follows it, and so does the rest of that word (`passwordHash_v2:`).
+  Whitespace or a name separator (`_`, `-`, `.`) ends the word first, so
+  `password_x` is read as a name of its own. A `$` or `@` is not a letter and
+  does not continue the word, while the name before it is still read with it as
+  `s`, `a` or `e`: `pa$$Value:`, `P@$$Id:` and `passphras@Value:` name a secret.
+  An uncased letter whose skeleton is a capital (the Lisu `ꓑ`) counts as a
+  capital. An all caps secret word followed by a camelCase word counts the same
+  way, the last capital of the run starting the camel word: `PASSWORDValue`,
+  `TOKENId` and `APIKEYValue` name a secret, while `TOKENizer` is kept. The
+  suffix is read on the folded name, so a letter that folds to `s` or `e` (`ｓ`,
+  `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`, `₂`, `①`) is a
+  digit: `passwordѕ: x` and `pass²=x` lose `x`. A code point the fold drops (a
+  zero width space, a combining accent, a soft hyphen, a tatweel) does not break
+  the word, so `password\u200bValue: x` loses `x`. A lowercase suffix that is
+  not a plural does not: `tokenizer: bpe`, `secretary: Ann`, `passport: blue`
+  and `passwordless: true` are kept. The suffix ends at whitespace, so `a
+  passwordManager daily, x` is kept. A letter of a script written without word
+  spacing (Han, Kana, Hangul, Thai, Arabic and Hebrew letters, an iteration mark
+  such as U+3005 `々`, a repetition mark such as U+0E46 `ๆ`) folds to no Latin
+  letter, so glued after a secret word it names a secret: `password々: x`,
+  `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`, while `passwordª: x` is
+  kept since `ª` folds to `a`. The suffix is read on the NFKD pieces of a
+  character, so a Hangul syllable is read on its jamo: `password한: x` and
+  `password가: x` lose `x`, but a syllable whose first jamo is ieung U+110B
+  (skeleton `o`) continues the word, so `password아: x` and `token안=x` keep `x`,
+  and so does an Arabic ligature whose first piece folds to a Latin letter
+  (U+FC51). After whitespace or a plain word it does not: `pass 山道: north` and
+  `passage山: north` are kept. Such a secret word may be wrapped in quotes and
+  may have spaces, tabs, a newline or a no-break space before its value. The
+  rest of the line after its separator is replaced, whatever its words, so
+  `password: correct horse battery staple` loses all of it. A quoted value
+  (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or a value holding a
+  newline) is replaced through its closing unescaped quote and the rest of that
+  line; without one, the rest of the text is replaced. A secret word inside a
+  replaced value is still read, and when its own value reaches further, the
+  replacement grows to cover it, so in `pass: abc token:` with the token on the
+  next line, both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a token with a distinctive provider shape is replaced when its tail has the
@@ -429,62 +496,29 @@ is redacted and the key is recorded as holding a credential:
   to the end of the text when that line is missing. The line after it is
   kept;
 
-Ordinary prose and counts are not touched: `task-manager`, `max_tokens=256`,
+Ordinary prose and counts are not touched: `task-manager`, `max_steps=256`,
 `a red fox`, and sentences with no secret word before a separator stay as they
 are. A secret word followed by a separator (`a token: a gold coin`) loses the
 rest of its line, because the importer cannot tell a secret from prose there.
-Punctuation that ends a sentence or a clause is not a separator when it follows
-a bare secret word: one of the plain lowercase words `pass`, `password`,
-`passphrase`, `secret`, `token`, `credential`, `credentials` or `authorization`,
-not quoted, written alone after whitespace, an opening bracket or quote, a
-letter of an uncased script such as CJK, or the start of the text. A compound,
-snake case, camel case, dashed, dotted, all-caps or capitalised name is an
-identifier, so its punctuation stays a separator: `client_secret, x`,
-`db_password - x`, `AccountKey, x`, `PASSWORD, x`, `Password. x`, `passwd, x`
-and `api_key, x` all lose `x`. The punctuation that qualifies is a run of `,`,
-`.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or look-alike form
-of one) followed by whitespace or the end of the text, a run of hyphens with
-whitespace on both sides, an em dash (U+2014, U+2015, U+2E3A, U+2E3B, U+FE31)
-and a CJK full-width comma, full stop, closing bracket, `!` or `?`. So
-`a mountain pass, snowy peaks`, `the token. A gold coin`, `(a secret) door`,
-`a mountain pass - snowy peaks`, `a mountain pass` U+2014 `snowy peaks` and
-`pass` U+3001 `snowy` keep their line. The same punctuation is still a
-separator when any word of the clause after it is not a plain word. The clause
-starts at the first word after the punctuation, on the same line or a later
-one, and runs to the end of that line, past any further commas or full stops,
-because that whole line is the value the separator would redact. A plain word
-starts with a letter, has no capital letter after its first one, no digit and
-no symbol, is at most 14 letters long and may end with up to 8 of the
-punctuation marks above. Fourteen letters keeps long prompt words such as
-`photorealistic` and `hyperrealistic`, while a longer run of letters such as
-`correcthorsebatterystaple` reads as a passphrase, not as a word. Words are
-split at whitespace and after an em dash or a CJK mark, so `a token` U+2014
-`gold, round` U+2014 `on a table` reads as plain words. So
-`password, which is Tr0ub4dor&3`, `pass - use x9`,
-`a mountain pass, cinematic lighting, 4k`, `password, which is nice, Zq7` and
-`password, correcthorsebatterystaple` lose the rest of their line, and a quote
-of any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
-U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D), and so do
-`pass, hunter2`, `pass, Zq7Leak`, `pass, : x` and `pass,` then a line holding
-`"x"`. The punctuation is also a separator when the secret word is quoted
-(`"password", "x"`, `'token', x`), and when no whitespace follows it (`pass,x`,
-`token.value = x`, `pass-through`, `pass -> x`). A colon or equals look-alike is
-always a separator, and so is any other punctuation, such as an opening bracket:
-`pass (the ball), stadium` still becomes `pass ([redacted]`. Whitespace alone is
-still not a separator, so `my db password is hunter2` is kept as written.
-
-The prose rule has a leak side, accepted by design: a real secret that is a
-plain word and follows a bare secret word and prose punctuation is kept, with
-the rest of its line. `password, hunter`, `password - hunter`,
-`my token. Swordfish`, `the secret! hunter` and `(pass) hunter` stay as written,
-and so do the same shapes with an em dash (`password` U+2014 `hunter`, spaced or
-not) or a CJK comma or full stop (`password` U+FF0C `hunter`). The importer
-cannot tell such a word from prose, and redacting it would cut every prompt
-where a secret word ends a clause. Only a line made of plain words is kept: a
-word with a digit, a symbol, a quote of any script, a capital letter after its
-first letter or more than 14 letters, anywhere on the rest of the line, keeps
-the whole line redacted after the same punctuation, and so does any value after
-an identifier name or a quoted name.
+Punctuation that ends a sentence or a clause is a separator too, even after a
+plain lowercase secret word such as `pass`, `password`, `token` or `secret`:
+a run of `,`, `.`, `!`, `?`, `)`, `]`, `}`, `"` or `'` (or a compatibility or
+look-alike form of one), a hyphen, spaced or not, an em dash (U+2014, U+2015,
+U+2E3A, U+2E3B, U+FE31) and a CJK full-width comma, full stop, closing
+bracket, `!` or `?`. No word after it is read as prose, because a letter-only
+password such as `hunter`, `swordfish` or `dragon` is also a dictionary word
+and no rule on letters, words or clauses can tell the two apart. So
+`password, hunter`, `password - hunter`, `my token. Swordfish`,
+`the secret! hunter`, `(pass) hunter`, `password, which is hunter` and
+`pass, hunter` lose the rest of their line, and so do the same shapes with an
+em dash (`password` U+2014 `hunter`, spaced or not) or a CJK comma or full
+stop (`password` U+FF0C `hunter`). No leak remains for this shape. A quote of
+any script opens a value (`pass, "x"`, `pass,` U+201C `x` U+201D, `pass,`
+U+FF02 `x` U+FF02, `` pass, `x` ``, `pass` U+3001 U+300C `x` U+300D). A
+colon or equals look-alike is always a separator, and so is any other
+punctuation, such as an opening bracket: `pass (the ball), stadium` still
+becomes `pass ([redacted]`. Whitespace alone is still not a separator, so
+`my db password is hunter2` is kept as written.
 
 Some ordinary lines lose a value too, because the value after a secret word
 and its separator is replaced whatever it looks like. These are accepted
@@ -492,9 +526,23 @@ over-redactions, not bugs: `password_length = 12` becomes `password_[redacted]`,
 `let token = get_token();` becomes `let token = [redacted]`, `pwd = /home/shan/dev`
 becomes `pwd = [redacted]`, `Token: 12 tokens remain on the card.` becomes
 `Token: [redacted]`, and `name: pass-through mode` becomes `name: pass-[redacted]`.
+A suffixed secret word is in the same family: `max_tokens=256` becomes
+`max_tokens=[redacted]`, `let mut passes = 1;` becomes
+`let mut passes = [redacted]`, `"band_passes": [` becomes
+`"band_passes"[redacted]`, `Vec<TokenPattern>,` becomes
+`Vec<TokenPattern>[redacted]`, and `once the deadline passes")` becomes
+`once the deadline passes"[redacted]`. A word glued before `pass` that is not
+on the list of ordinary words is in the same family too:
+`images/battlepass/ticket.png` becomes `images/battlepass/[redacted]`.
 An address or handle whose local part, an `@` read as `e` and its domain label
 spell a secret word is in the same family: `mail privat@key.dev, thanks` becomes
 `mail privat@key.[redacted]`.
+A prompt where a secret word ends a clause loses the rest of its line for the
+same reason: `a mountain pass, snowy peaks` becomes
+`a mountain pass, [redacted]`, and `the token. A gold coin`,
+`keep the secret! a quiet forest`, `(a mountain pass) at dawn`,
+`a mountain pass - snowy peaks` and `a mountain pass` U+2014 `snowy peaks` are
+cut after the punctuation the same way.
 Narrowing them, for example by requiring a value that looks like a secret, is a
 product decision.
 
@@ -567,12 +615,9 @@ vowel marks and middle dots joining two words read as joiners the same way:
 U+2014, U+2015, U+2E3A, U+2E3B, U+FE31, U+05BE, U+1806, U+2E17, U+301C and
 U+30FC read as `-`, U+00B7, U+2027 and U+0589 read as `.`, and U+2017 and
 U+02CD read as `_`, so `api` U+2014 `key: x` and `pass` U+30FC `word = x`
-lose their value. The punctuation rule above still holds after the mapping: an
-em dash after a secret word ends the clause, so `a mountain pass` U+2014
-`snowy peaks` keeps its line, and a spaced U+00B7, U+2027, U+05BE, U+1806,
-U+2E17 or U+301C after a secret word reads as a spaced hyphen or full stop and
-keeps the line too. U+0589 is also a colon look-alike and U+2017 reads as
-`_`, so after a secret word both still separate a value.
+lose their value. Each of them after a secret word, spaced or not, separates
+a value like the punctuation above, so `password` U+2014 `hunter` and
+`password` U+00B7 `hunter` lose `hunter`.
 A circled or enclosed Latin letter after a key is a letter too, so `passwordⓐ` keeps its
 value exactly as `passworda` does. Only the other symbols separate a key from its value.
 
