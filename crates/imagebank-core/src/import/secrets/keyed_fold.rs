@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
 use std::mem;
 use std::sync::LazyLock;
 
@@ -17,6 +19,11 @@ mod tail;
 mod unescaper;
 
 const READINGS: usize = 5;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static NAME_SCANS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Default)]
 struct Readings {
@@ -272,16 +279,18 @@ impl KeyNames {
     }
 
     fn prefix(&self) -> Prefix {
-        if self.names_a_secret() {
-            Prefix::Strict
-        } else if self.names_a_secret_outside(&[]) {
-            Prefix::Loose
-        } else {
+        if !self.names_a_secret_outside(&[]) {
             Prefix::None
+        } else if self.names_a_secret() {
+            Prefix::Strict
+        } else {
+            Prefix::Loose
         }
     }
 
     fn names_a_secret_outside(&self, ordinary: &[String]) -> bool {
+        #[cfg(test)]
+        NAME_SCANS.with(|scans| scans.set(scans.get().saturating_add(1)));
         names_a_secret_key(&self.whole)
             || self.last_word.ends_with_a_pass_word_outside(ordinary)
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))

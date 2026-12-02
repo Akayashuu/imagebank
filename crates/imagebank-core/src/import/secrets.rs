@@ -324,6 +324,8 @@ mod over_redaction_tests;
 #[cfg(test)]
 mod pem_tests;
 #[cfg(test)]
+mod prefix_scan_tests;
+#[cfg(test)]
 mod prefixed_token_tests;
 #[cfg(test)]
 mod prose_punctuation_tests;
