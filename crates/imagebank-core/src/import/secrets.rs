@@ -336,6 +336,8 @@ mod script_glued_key_tests;
 #[cfg(test)]
 mod separator_tests;
 #[cfg(test)]
+mod skeleton_case_key_tests;
+#[cfg(test)]
 mod skeleton_mark_key_tests;
 #[cfg(test)]
 mod suffix_end_key_tests;

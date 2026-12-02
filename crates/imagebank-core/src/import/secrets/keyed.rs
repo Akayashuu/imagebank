@@ -8,6 +8,7 @@ use unicode_script::{Script, UnicodeScript};
 
 use super::character_memo::CharacterMemo;
 use super::keyed_fold::KeyScan;
+use super::keyed_fold::pieces::unmarked_skeleton;
 use super::wrapped_value::WrappedValue;
 use crate::confusables::skeleton_of;
 
@@ -197,12 +198,14 @@ fn is_non_ascii_separator(character: char) -> bool {
 }
 
 fn is_letter_symbol(character: char) -> bool {
-    LETTER_SYMBOLS.with_borrow_mut(|memo| memo.reading(character, decomposes_into_letters))
+    LETTER_SYMBOLS.with_borrow_mut(|memo| memo.reading(character, reads_as_letters))
 }
 
-fn decomposes_into_letters(character: char) -> bool {
-    let mut pieces = character.nfkd().filter(|piece| !is_ignorable(*piece)).peekable();
-    pieces.peek().is_some() && pieces.all(char::is_alphanumeric)
+fn reads_as_letters(character: char) -> bool {
+    let decomposed: String = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+    !decomposed.is_empty()
+        && (decomposed.chars().all(char::is_alphanumeric)
+            || unmarked_skeleton(&decomposed).chars().all(char::is_alphanumeric))
 }
 
 fn looks_like_no_letter(character: char) -> bool {

@@ -301,9 +301,10 @@ is redacted and the key is recorded as holding a credential:
   Default_Ignorable_Code_Point, a variation selector, the Arabic tatweel U+0640,
   or a Format, Nonspacing Mark or Enclosing Mark dropped, then every Unicode
   whitespace, `_`, `-` and `.` removed, then the confusables skeleton with the
-  marks it leaves dropped too, so `pаssword=` (Cyrillic а), `péssword=`,
-  `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`, `passworđ:` (the skeleton of `đ` is `d`
-  with a stroke) and `api key:` all name a secret. A separator is any other code
+  marks it leaves dropped too and lowercased again, so `pаssword=` (Cyrillic а),
+  `péssword=`, `ｐａｓｓｗｏｒｄ=`, `pass_word:`, `p.a.s.s=`, `passworđ:` (the skeleton
+  of `đ` is `d` with a stroke), `ꓑassword:` (the skeleton of the Lisu `ꓑ` is a
+  capital `P`) and `api key:` all name a secret. A separator is any other code
   point that is not alphanumeric, or whose NFKD form holds no alphanumeric, or a
   modifier letter whose confusables skeleton holds no alphanumeric, so `:`, `=`,
   `：`, `＝`, `∶`, a spacing mark, a symbol such as `→`, and a modifier letter
@@ -314,9 +315,10 @@ is redacted and the key is recorded as holding a credential:
   character whose NFKD pieces hold a separator separates at that piece
   (`password⑴hunter` folds to `password(1)hunter` and loses `hunter`, and so do
   `passwordŉ`, `credentiaŀ` and `credentia¼`), and a symbol whose NFKD pieces
-  are all alphanumeric stays in the key as those letters (`toke㎱` reads
-  `tokens`, `passwor㏈` reads `passwordB`, `bypass™` reads `bypassTM`), so each
-  of them before `: hunter` loses `hunter`;
+  are all alphanumeric, or whose skeleton is, stays in the key as those letters
+  (`toke㎱` reads `tokens`, `passwor㏈` reads `passwordB`, `bypass™` reads
+  `bypassTM`, `secre₮` reads `secret`), so each of them before `: hunter` loses
+  `hunter`;
 - a secret word (`password`, `token`, `secret`, `passwd`, `passphrase`,
   `credential`, `authorization`, `api_key`, `private_key`, `access_key`,
   `account_key`, `secret_key`, and `pwd` or `pass` at the end of a word, so

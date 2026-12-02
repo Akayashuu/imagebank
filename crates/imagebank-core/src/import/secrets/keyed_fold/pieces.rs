@@ -90,7 +90,7 @@ fn pieces_of(character: char) -> impl Iterator<Item = FoldedPiece> {
 
 static ASCII_SKELETONS: LazyLock<Vec<String>> = LazyLock::new(|| {
     (0..=127_u8)
-        .map(|byte| skeleton_of(&char::from(byte).to_string()))
+        .map(|byte| unmarked_skeleton(&char::from(byte).to_string()))
         .collect()
 });
 
@@ -108,6 +108,7 @@ pub(in crate::import::secrets) fn unmarked_skeleton(text: &str) -> String {
     skeleton_of(text)
         .chars()
         .filter(|piece| !is_ignorable(*piece))
+        .flat_map(char::to_lowercase)
         .collect()
 }
 

@@ -17,7 +17,8 @@ const TOKENS: &[&str] = &[
     "!", ")", " - ", "\u{2014}", "\u{3001}", "\u{ff0c}", "hunter", "(", "\u{5c71}", "\u{043a}", "\u{be44}",
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
-    "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}",
+    "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
+    "\u{20ae}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -335,7 +336,7 @@ fn reference_fold_name(decoded: &str) -> String {
         .nfkd()
         .filter(|character| !is_ignorable(*character) && !is_name_separator(*character))
         .collect();
-    unmarked_skeleton(&stripped)
+    unmarked_skeleton(&stripped).to_lowercase()
 }
 
 fn reference_decode(name: &str) -> String {
