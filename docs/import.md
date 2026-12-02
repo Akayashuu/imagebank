@@ -372,17 +372,22 @@ is redacted and the key is recorded as holding a credential:
   such as U+3005 `々`, a repetition mark such as U+0E46 `ๆ`) folds to no Latin
   letter, so glued after a secret word it names a secret: `password々: x`,
   `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`, while `passwordª: x` is
-  kept since `ª` folds to `a`. After whitespace or a plain word it does not:
-  `pass 山道: north` and `passage山: north` are kept. Such a secret word may be
-  wrapped in quotes and may have spaces, tabs, a newline or a no-break space
-  before its value. The rest of the line after its separator is replaced,
-  whatever its words, so `password: correct horse battery staple` loses all of
-  it. A quoted value (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or
-  a value holding a newline) is replaced through its closing unescaped quote and
-  the rest of that line; without one, the rest of the text is replaced. A secret
-  word inside a replaced value is still read, and when its own value reaches
-  further, the replacement grows to cover it, so in `pass: abc token:` with the
-  token on the next line, both lines are replaced;
+  kept since `ª` folds to `a`. The suffix is read on the NFKD pieces of a
+  character, so a Hangul syllable is read on its jamo: `password한: x` and
+  `password가: x` lose `x`, but a syllable whose first jamo is ieung U+110B
+  (skeleton `o`) continues the word, so `password아: x` and `token안=x` keep `x`,
+  and so does an Arabic ligature whose first piece folds to a Latin letter
+  (U+FC51). After whitespace or a plain word it does not: `pass 山道: north` and
+  `passage山: north` are kept. Such a secret word may be wrapped in quotes and
+  may have spaces, tabs, a newline or a no-break space before its value. The
+  rest of the line after its separator is replaced, whatever its words, so
+  `password: correct horse battery staple` loses all of it. A quoted value
+  (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or a value holding a
+  newline) is replaced through its closing unescaped quote and the rest of that
+  line; without one, the rest of the text is replaced. A secret word inside a
+  replaced value is still read, and when its own value reaches further, the
+  replacement grows to cover it, so in `pass: abc token:` with the token on the
+  next line, both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a token with a distinctive provider shape is replaced when its tail has the
