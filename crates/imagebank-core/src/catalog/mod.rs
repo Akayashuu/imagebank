@@ -198,7 +198,7 @@ pub(crate) fn id_of(
 fn open_failure(error: rusqlite::Error, path: &Path) -> BankError {
     let symlink = error
         .sqlite_error()
-        .is_some_and(|failure| failure.extended_code == SQLITE_CANTOPEN_SYMLINK);
+        .is_some_and(|failure| failure.extended_code.get() == SQLITE_CANTOPEN_SYMLINK);
     if symlink {
         refused(path, Refusal::Link)
     } else {
