@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::slice;
 
 use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
@@ -66,18 +67,17 @@ pub(super) fn keyed_spans(text: &str) -> Vec<(usize, usize)> {
     let mut scan = KeyScan::default();
     for (offset, character) in text.char_indices() {
         let value_start = value_start_after(text, offset, character);
-        let mut scan_unit = |unit: char| {
-            if is_separator(unit)
+        let split = separating_pieces(character);
+        let units = split.as_deref().unwrap_or(slice::from_ref(&character));
+        for (index, unit) in units.iter().copied().enumerate() {
+            let opens_a_split_character = index == 0 && split.is_some();
+            if (opens_a_split_character || is_separator(unit))
                 && scan.names_a_secret()
                 && let Some(span) = value_after(text, value_start, &mut breaks)
             {
                 cover(&mut spans, span);
             }
             scan.advance(unit);
-        };
-        match separating_pieces(character) {
-            Some(pieces) => pieces.iter().copied().for_each(scan_unit),
-            None => scan_unit(character),
         }
     }
     spans

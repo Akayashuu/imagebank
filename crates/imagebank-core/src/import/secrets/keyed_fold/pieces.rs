@@ -72,7 +72,13 @@ static ASCII_PIECES: LazyLock<Box<[Box<[FoldedPiece]>]>> = LazyLock::new(|| {
 });
 
 fn folded_pieces_of(character: char) -> Rc<[FoldedPiece]> {
-    pieces_of(character).collect()
+    let mut pieces: Vec<FoldedPiece> = pieces_of(character).collect();
+    if pieces.iter().any(|folded| folded.suffix.breaks_a_word()) {
+        for folded in &mut pieces {
+            folded.suffix = folded.suffix.breaking();
+        }
+    }
+    pieces.into()
 }
 
 fn pieces_of(character: char) -> impl Iterator<Item = FoldedPiece> {
