@@ -323,7 +323,7 @@ impl fmt::Display for Missing {
 }
 
 fn sqlite_codes(source: &rusqlite::Error) -> (ErrorCode, i32) {
-    source
-        .sqlite_error()
-        .map_or((ErrorCode::Unknown, 0), |error| (error.code, error.extended_code))
+    source.sqlite_error().map_or((ErrorCode::Unknown, 0), |error| {
+        (error.code, error.extended_code.get())
+    })
 }
