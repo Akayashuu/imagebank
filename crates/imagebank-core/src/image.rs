@@ -28,6 +28,8 @@ const GIF89_MAGIC: &[u8] = b"GIF89a";
 const RIFF_MAGIC: &[u8] = b"RIFF";
 const WEBP_MARK: &[u8] = b"WEBP";
 
+const HASH_CHUNK: usize = 16 * 1024;
+
 /// The SHA-256 of an image's bytes, as 64 lowercase hex digits.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -41,7 +43,15 @@ impl ImageHash {
 
     pub(crate) fn of_reader(reader: &mut impl io::Read) -> io::Result<Self> {
         let mut hasher = Sha256::new();
-        io::copy(reader, &mut hasher)?;
+        let mut buffer = [0_u8; HASH_CHUNK];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => hasher.update(buffer.get(..read).unwrap_or_default()),
+                Err(failure) if failure.kind() == io::ErrorKind::Interrupted => {}
+                Err(failure) => return Err(failure),
+            }
+        }
         Ok(Self::from_digest(&hasher.finalize()))
     }
 

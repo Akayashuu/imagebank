@@ -192,7 +192,7 @@ fn the_unique_index_maps_a_skeleton_clash_to_confusable_when_the_precheck_is_byp
     let Err(error @ rusqlite::Error::SqliteFailure(failure, _)) = raw else {
         panic!("the UNIQUE index must refuse a second row with the same skeleton: {raw:?}");
     };
-    assert_eq!(failure.extended_code, SQLITE_CONSTRAINT_UNIQUE);
+    assert_eq!(failure.extended_code.get(), SQLITE_CONSTRAINT_UNIQUE);
     let entry = NewEntry {
         project: "pets".parse().unwrap(),
         collection: "cats".parse().unwrap(),

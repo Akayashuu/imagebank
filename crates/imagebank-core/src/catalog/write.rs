@@ -205,7 +205,7 @@ pub(super) fn unique_clash(
 fn is_unique_violation(error: &Error) -> bool {
     matches!(
         error,
-        Error::SqliteFailure(failure, _) if failure.extended_code == ffi::SQLITE_CONSTRAINT_UNIQUE
+        Error::SqliteFailure(failure, _) if failure.extended_code.get() == ffi::SQLITE_CONSTRAINT_UNIQUE
     )
 }
 
