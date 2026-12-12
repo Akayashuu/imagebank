@@ -359,7 +359,9 @@ is redacted and the key is recorded as holding a credential:
   A capital that is not ASCII (the Lisu `ꓑ`, the Cyrillic `А`, the Greek `Α`,
   the fullwidth `Ａ`, the numeral `Ⅰ`, the Kelvin sign `K`, `İ`) never continues
   the word, not even after an all caps run, so `PASSWORDА: x` and `TOKENＡ=x`
-  lose `x`, while an uncased letter whose skeleton is a lowercase letter (the
+  lose `x`. A secret word written in such capitals loses its value even when
+  more of them follow, so `ＳＥＣＲＥＴＡＲＹ: x` loses `x` while `SECRETARY: x` is
+  kept. An uncased letter whose skeleton is a lowercase letter (the
   Lisu `ꓲ`, the Arabic `ه`, the Hangul jamo ieung) does not continue the word,
   so `passwordꓲ: x` loses `x`. An all caps secret word followed by a camelCase
   word counts the same way, the last capital of the run starting the camel word:

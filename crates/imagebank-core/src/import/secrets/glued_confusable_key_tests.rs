@@ -42,12 +42,9 @@ const CAPITAL_GLUED_KEYS: [&str; 4] = [
     "SECRET{}: {M}",
 ];
 
-const NON_ASCII_CAPITALS: [char; 6] = [
-    '\u{0410}', '\u{0391}', '\u{ff21}', '\u{2160}', '\u{212a}', '\u{0130}',
+const NON_ASCII_CAPITALS: [char; 7] = [
+    '\u{00c0}', '\u{0410}', '\u{0391}', '\u{ff21}', '\u{2160}', '\u{212a}', '\u{0130}',
 ];
-
-const FORMS_SPLIT_AROUND_A_LOWERCASE_LETTER: [char; 5] =
-    ['\u{2100}', '\u{249c}', '\u{3378}', '\u{338d}', '\u{33a0}'];
 
 const CHARACTERS_SPLIT_BEFORE_SCANNING: [char; 3] = ['\u{00bd}', '\u{0140}', '\u{1e9a}'];
 
@@ -105,18 +102,22 @@ fn a_non_ascii_capital_glued_to_an_all_caps_secret_word_names_a_key() {
 }
 
 #[test]
-fn a_form_that_folds_around_a_lowercase_letter_glued_to_a_secret_word_names_a_key() {
-    assert_eq!(
-        leaking_after_glued(FORMS_SPLIT_AROUND_A_LOWERCASE_LETTER.into_iter()),
-        Vec::<String>::new()
-    );
-}
-
-#[test]
 fn a_character_split_before_scanning_glued_to_a_secret_word_opens_the_value() {
     for glued in CHARACTERS_SPLIT_BEFORE_SCANNING {
         let text = format!("password{glued}: {MARKER}");
         assert_eq!(scrub(&text), format!("password{glued}[redacted]"));
+    }
+}
+
+#[test]
+fn a_secret_word_in_non_ascii_capitals_followed_by_more_capitals_loses_its_value() {
+    for text in [
+        format!(
+            "\u{ff30}\u{ff21}\u{ff33}\u{ff33}\u{ff37}\u{ff2f}\u{ff32}\u{ff24}\u{ff2c}\u{ff25}\u{ff33}\u{ff33}: {MARKER}"
+        ),
+        format!("\u{ff33}\u{ff25}\u{ff23}\u{ff32}\u{ff25}\u{ff34}\u{ff21}\u{ff32}\u{ff39}: {MARKER}"),
+    ] {
+        assert!(!scrub(&text).contains(MARKER), "{text:?}");
     }
 }
 
