@@ -40,25 +40,16 @@ enum Shape {
 
 impl Shape {
     fn of(piece: char, folded: &str) -> Self {
-        if piece.is_ascii() {
-            return Self::of_latin(piece, piece);
+        if piece.is_ascii_lowercase() {
+            return Self::Lower;
+        }
+        if piece.is_ascii_uppercase() {
+            return Self::Upper;
         }
         let mut letters = folded.chars();
         match (letters.next(), letters.next()) {
-            (Some(letter), None) if !(piece.is_lowercase() && letter.is_ascii_uppercase()) => {
-                Self::of_latin(piece, letter)
-            }
+            (Some(letter), None) if letter.is_ascii_lowercase() && piece.is_lowercase() => Self::Lower,
             _ => Self::Other,
-        }
-    }
-
-    fn of_latin(piece: char, letter: char) -> Self {
-        if letter.is_ascii_lowercase() && piece.is_lowercase() {
-            Self::Lower
-        } else if letter.is_ascii_uppercase() || (letter.is_ascii_lowercase() && piece.is_uppercase()) {
-            Self::Upper
-        } else {
-            Self::Other
         }
     }
 }
@@ -80,7 +71,7 @@ impl SuffixPiece {
     }
 
     pub(super) fn breaks_a_word(self) -> bool {
-        !self.separator && self.shape == Shape::Other
+        !self.separator && self.shape != Shape::Lower
     }
 
     pub(super) fn breaking(self) -> Self {

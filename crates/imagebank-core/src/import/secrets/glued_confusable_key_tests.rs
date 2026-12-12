@@ -35,6 +35,22 @@ const PIECEWISE_O_LETTERS: [char; 14] = [
     '\u{0140}',
 ];
 
+const CAPITAL_GLUED_KEYS: [&str; 4] = [
+    "PASSWORD{}: {M}",
+    "TOKEN{}={M}",
+    "PASSWORDS{}: {M}",
+    "SECRET{}: {M}",
+];
+
+const NON_ASCII_CAPITALS: [char; 6] = [
+    '\u{0410}', '\u{0391}', '\u{ff21}', '\u{2160}', '\u{212a}', '\u{0130}',
+];
+
+const FORMS_SPLIT_AROUND_A_LOWERCASE_LETTER: [char; 5] =
+    ['\u{2100}', '\u{249c}', '\u{3378}', '\u{338d}', '\u{33a0}'];
+
+const CHARACTERS_SPLIT_BEFORE_SCANNING: [char; 3] = ['\u{00bd}', '\u{0140}', '\u{1e9a}'];
+
 const FOLDED_LETTER_FORMS: [char; 2] = ['\u{1e9a}', '\u{a4f2}'];
 
 const SEPARATOR_LOOK_ALIKES: [char; 3] = ['\u{02cd}', '\u{30fc}', '\u{ff70}'];
@@ -45,9 +61,15 @@ fn ieung_syllables() -> impl Iterator<Item = char> {
 }
 
 fn leaking_after_glued(letters: impl Iterator<Item = char>) -> Vec<String> {
+    leaking_after_glued_to(&GLUED_KEYS, letters)
+}
+
+fn leaking_after_glued_to(templates: &[&str], letters: impl Iterator<Item = char>) -> Vec<String> {
     letters
         .flat_map(|letter| {
-            GLUED_KEYS.map(|template| template.replace("{}", &letter.to_string()).replace("{M}", MARKER))
+            templates
+                .iter()
+                .map(move |template| template.replace("{}", &letter.to_string()).replace("{M}", MARKER))
         })
         .filter(|text| scrub(text).contains(MARKER))
         .collect()
@@ -72,6 +94,30 @@ fn a_letter_form_read_as_the_letter_it_folds_to_glued_to_a_secret_word_names_a_k
         leaking_after_glued(FOLDED_LETTER_FORMS.into_iter()),
         Vec::<String>::new()
     );
+}
+
+#[test]
+fn a_non_ascii_capital_glued_to_an_all_caps_secret_word_names_a_key() {
+    assert_eq!(
+        leaking_after_glued_to(&CAPITAL_GLUED_KEYS, NON_ASCII_CAPITALS.into_iter()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_form_that_folds_around_a_lowercase_letter_glued_to_a_secret_word_names_a_key() {
+    assert_eq!(
+        leaking_after_glued(FORMS_SPLIT_AROUND_A_LOWERCASE_LETTER.into_iter()),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_character_split_before_scanning_glued_to_a_secret_word_opens_the_value() {
+    for glued in CHARACTERS_SPLIT_BEFORE_SCANNING {
+        let text = format!("password{glued}: {MARKER}");
+        assert_eq!(scrub(&text), format!("password{glued}[redacted]"));
+    }
 }
 
 #[test]
@@ -101,6 +147,10 @@ fn a_word_that_goes_on_in_latin_letters_after_a_secret_word_stays_plain() {
         "passp\u{043e}rt: 4",
         "secr\u{00e9}tary: north",
         "tok\u{00e9}nizer: north",
+        "SECRETARY: north",
+        "TOKENIZER: north",
+        "PASSPORT: 4",
+        "\u{ff53}\u{ff45}\u{ff43}\u{ff52}\u{ff45}\u{ff54}\u{ff41}\u{ff52}\u{ff59}: north",
     ] {
         assert_eq!(scrub(text), text);
     }

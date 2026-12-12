@@ -9,6 +9,8 @@ use super::keyed::{
 use super::keyed_fold::pieces::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
 
+mod glued;
+
 const TOKENS: &[&str] = &[
     "pass", "passw", "rd", "word", "pwd", "secret", "token", "password", "_", "-", ".", " ", "\"", "'", ":",
     "=", "\\u0070", "\\u00", "\\", "u", "\\u", "\u{200b}", "\u{301}", "\u{665}", "\u{130}", "ß", "ｐ", "a",
@@ -19,7 +21,8 @@ const TOKENS: &[&str] = &[
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
     "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
     "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}", "\u{c544}", "\u{0675}",
-    "\u{fc51}", "\u{1e9a}", "\u{a4f2}", "\u{02cd}", "\u{30fc}", "\u{ff70}",
+    "\u{fc51}", "\u{1e9a}", "\u{a4f2}", "\u{02cd}", "\u{30fc}", "\u{ff70}", "\u{0410}", "\u{ff21}",
+    "\u{2160}", "\u{2100}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -192,7 +195,8 @@ fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
             .unwrap_or_default()
             .to_owned();
         let folded: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
-        let in_a_breaking_character = folded.iter().copied().any(reference_piece_breaks_a_word);
+        let in_a_breaking_character =
+            !character.is_ascii() && folded.iter().copied().any(reference_piece_breaks_a_word);
         for piece in folded {
             pieces.push(ReferencePiece {
                 piece,
@@ -272,11 +276,11 @@ fn reference_reads_lowercase(piece: char) -> bool {
 }
 
 fn reference_reads_capital(piece: char) -> bool {
-    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_uppercase() || piece.is_uppercase())
+    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_uppercase())
 }
 
 fn reference_piece_breaks_a_word(piece: char) -> bool {
-    !is_name_separator(piece) && !reference_reads_lowercase(piece) && !reference_reads_capital(piece)
+    !is_name_separator(piece) && !reference_reads_lowercase(piece)
 }
 
 fn reference_is_lowercase_latin(piece: &ReferencePiece) -> bool {
@@ -476,23 +480,5 @@ fn every_decimal_digit_has_the_value_of_its_ascii_form_and_counts_up_in_blocks_o
         {
             assert_eq!(decimal_value(digit), Some(value), "U+{:04X}", u32::from(digit));
         }
-    }
-}
-
-#[test]
-fn the_reference_reads_a_confusable_glued_to_a_secret_word_as_a_key() {
-    for text in [
-        "password\u{c544}: hunter",
-        "token\u{c548}=hunter",
-        "pwd\u{c624}: hunter",
-        "password\u{0675}: hunter",
-        "password\u{0140}: hunter",
-        "password\u{1e9a}: hunter",
-        "password\u{a4f2}: hunter",
-        "passwords\u{02cd}: hunter",
-        "tokens\u{02cd}=hunter",
-        "secrets\u{30fc}: hunter",
-    ] {
-        assert!(!reference_spans(text).is_empty(), "{text:?}");
     }
 }
