@@ -53,9 +53,9 @@ impl Shape {
     }
 
     fn of_latin(piece: char, letter: char) -> Self {
-        if letter.is_ascii_lowercase() && !piece.is_uppercase() {
+        if letter.is_ascii_lowercase() && piece.is_lowercase() {
             Self::Lower
-        } else if letter.is_ascii_alphabetic() {
+        } else if letter.is_ascii_uppercase() || (letter.is_ascii_lowercase() && piece.is_uppercase()) {
             Self::Upper
         } else {
             Self::Other
@@ -76,6 +76,17 @@ impl SuffixPiece {
             step: Step::of(digit, folded),
             shape: Shape::of(piece, folded),
             separator: is_name_separator(piece),
+        }
+    }
+
+    pub(super) fn breaks_a_word(self) -> bool {
+        !self.separator && self.shape == Shape::Other
+    }
+
+    pub(super) fn breaking(self) -> Self {
+        Self {
+            shape: Shape::Other,
+            ..self
         }
     }
 }
@@ -214,6 +225,7 @@ impl SuffixMark {
             (Suffix::None, Step::LetterS) if opens && prefix.is_loose() => Suffix::OrdinaryPlural,
             (Suffix::PluralE, Step::LetterS) => Suffix::Plural,
             (Suffix::OrdinaryPluralE, Step::LetterS) => Suffix::OrdinaryPlural,
+            (Suffix::Plural | Suffix::OrdinaryPlural, _) if piece.separator => self.suffix,
             _ => Suffix::None,
         };
         self.previous = self.previous.after(piece);

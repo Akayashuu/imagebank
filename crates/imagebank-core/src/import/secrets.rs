@@ -300,6 +300,8 @@ mod folded_piece_key_tests;
 #[cfg(test)]
 mod folded_suffix_key_tests;
 #[cfg(test)]
+mod glued_confusable_key_tests;
+#[cfg(test)]
 mod glued_pass_word_tests;
 #[cfg(test)]
 mod glued_token_tests;

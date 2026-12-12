@@ -357,9 +357,12 @@ is redacted and the key is recorded as holding a credential:
   does not continue the word, while the name before it is still read with it as
   `s`, `a` or `e`: `pa$$Value:`, `P@$$Id:` and `passphras@Value:` name a secret.
   An uncased letter whose skeleton is a capital (the Lisu `ꓑ`) counts as a
-  capital. An all caps secret word followed by a camelCase word counts the same
-  way, the last capital of the run starting the camel word: `PASSWORDValue`,
-  `TOKENId` and `APIKEYValue` name a secret, while `TOKENizer` is kept. The
+  capital, while an uncased letter whose skeleton is a lowercase letter (the
+  Lisu `ꓲ`, the Arabic `ه`, the Hangul jamo ieung) does not continue the word,
+  so `passwordꓲ: x` loses `x`. An all caps secret word followed by a camelCase
+  word counts the same way, the last capital of the run starting the camel
+  word: `PASSWORDValue`, `TOKENId` and `APIKEYValue` name a secret, while
+  `TOKENizer` is kept. The
   suffix is read on the folded name, so a letter that folds to `s` or `e` (`ｓ`,
   `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`, `₂`, `①`) is a
   digit: `passwordѕ: x` and `pass²=x` lose `x`. A code point the fold drops (a
@@ -373,14 +376,17 @@ is redacted and the key is recorded as holding a credential:
   letter, so glued after a secret word it names a secret: `password々: x`,
   `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`, while `passwordª: x` is
   kept since `ª` folds to `a`. The suffix is read on the NFKD pieces of a
-  character, so a Hangul syllable is read on its jamo: `password한: x` and
-  `password가: x` lose `x`, but a syllable whose first jamo is ieung U+110B
-  (skeleton `o`) continues the word, so `password아: x` and `token안=x` keep `x`,
-  and so does an Arabic ligature whose first piece folds to a Latin letter
-  (U+FC51). After whitespace or a plain word it does not: `pass 山道: north` and
-  `passage山: north` are kept. Such a secret word may be wrapped in quotes and
-  may have spaces, tabs, a newline or a no-break space before its value. The
-  rest of the line after its separator is replaced, whatever its words, so
+  character, and a character continues the word only if every piece that is not
+  a name separator continues it, so a Hangul syllable whose first jamo is ieung
+  (`password아: x`, `token안=x`), an Arabic ligature whose first piece folds to a
+  Latin letter (U+FC51, U+0675) and a letter with a mark that folds to a
+  separator (`passwordẚ: x`, `passwordŀ: x`) all lose `x`. A plural keeps naming
+  a secret through a name separator or one of its look-alikes, so
+  `passwordsˍ: x`, `tokensー=x` and `passwords_: x` lose `x`. After whitespace
+  or a plain word it does not: `pass 山道: north` and `passage山: north` are
+  kept. Such a secret word may be wrapped in quotes and may have spaces, tabs,
+  a newline or a no-break space before its value. The rest of the line after
+  its separator is replaced, whatever its words, so
   `password: correct horse battery staple` loses all of it. A quoted value
   (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or a value holding a
   newline) is replaced through its closing unescaped quote and the rest of that

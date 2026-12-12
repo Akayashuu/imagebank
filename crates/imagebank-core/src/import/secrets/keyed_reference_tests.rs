@@ -18,7 +18,8 @@ const TOKENS: &[&str] = &[
     "\u{0430}", "\u{02bc}", "\u{02ee}", "\u{0640}", "s", "es", "2", "Key", "Value", "S", "db", "com", "by",
     "e", "\u{3005}", "\u{309d}", "PASSWORD", "TOKEN", "Id", "\u{ff53}", "\u{0455}", "\u{00b2}", "\u{0111}",
     "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
-    "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}",
+    "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}", "\u{c544}", "\u{0675}",
+    "\u{fc51}", "\u{1e9a}", "\u{a4f2}", "\u{02cd}", "\u{30fc}", "\u{ff70}",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -107,15 +108,22 @@ fn reference_skeleton_symbol(character: char) -> char {
 fn reference_spans(text: &str) -> Vec<(usize, usize)> {
     let mut units = String::new();
     let mut value_starts = Vec::new();
+    let mut split_openings = Vec::new();
     for (offset, character) in text.char_indices() {
-        for unit in reference_units(character) {
+        let character_units = reference_units(character);
+        let splits = character_units.len() > 1;
+        for (index, unit) in character_units.into_iter().enumerate() {
             units.push(unit);
             value_starts.push(offset.saturating_add(character.len_utf8()));
+            split_openings.push(splits && index == 0);
         }
     }
     let mut spans = Vec::new();
-    for ((separator, character), value_start) in units.char_indices().zip(value_starts) {
-        if !is_separator(character) || !reference_names_a_secret(reference_key_before(&units, separator)) {
+    for (((separator, character), value_start), opens_a_split_character) in
+        units.char_indices().zip(value_starts).zip(split_openings)
+    {
+        let checked = opens_a_split_character || is_separator(character);
+        if !checked || !reference_names_a_secret(reference_key_before(&units, separator)) {
             continue;
         }
         if let Some(span) = value_after(text, value_start, &mut LineBreaks::default()) {
@@ -173,6 +181,7 @@ fn reference_last_word_start(decoded: &str) -> usize {
 struct ReferencePiece {
     piece: char,
     head: String,
+    in_a_breaking_character: bool,
 }
 
 fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
@@ -182,10 +191,13 @@ fn reference_pieces(decoded: &str, from: usize) -> Vec<ReferencePiece> {
             .get(..from.saturating_add(index))
             .unwrap_or_default()
             .to_owned();
-        for piece in character.nfkd().filter(|piece| !is_ignorable(*piece)) {
+        let folded: Vec<char> = character.nfkd().filter(|piece| !is_ignorable(*piece)).collect();
+        let in_a_breaking_character = folded.iter().copied().any(reference_piece_breaks_a_word);
+        for piece in folded {
             pieces.push(ReferencePiece {
                 piece,
                 head: head.clone(),
+                in_a_breaking_character,
             });
             head.push(piece);
         }
@@ -255,16 +267,28 @@ fn reference_latin_letter(piece: char) -> Option<char> {
     }
 }
 
-fn reference_is_lowercase_latin(piece: char) -> bool {
-    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_lowercase() && !piece.is_uppercase())
+fn reference_reads_lowercase(piece: char) -> bool {
+    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_lowercase() && piece.is_lowercase())
+}
+
+fn reference_reads_capital(piece: char) -> bool {
+    reference_latin_letter(piece).is_some_and(|letter| letter.is_ascii_uppercase() || piece.is_uppercase())
+}
+
+fn reference_piece_breaks_a_word(piece: char) -> bool {
+    !is_name_separator(piece) && !reference_reads_lowercase(piece) && !reference_reads_capital(piece)
+}
+
+fn reference_is_lowercase_latin(piece: &ReferencePiece) -> bool {
+    !piece.in_a_breaking_character && reference_reads_lowercase(piece.piece)
 }
 
 fn reference_is_capital(piece: &ReferencePiece) -> bool {
-    reference_latin_letter(piece.piece).is_some() && !reference_is_lowercase_latin(piece.piece)
+    !piece.in_a_breaking_character && reference_reads_capital(piece.piece)
 }
 
 fn reference_continues_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
-    reference_is_lowercase_latin(after.piece) || (reference_is_capital(after) && reference_is_capital(before))
+    reference_is_lowercase_latin(after) || (reference_is_capital(after) && reference_is_capital(before))
 }
 
 fn reference_breaks_the_word(before: &ReferencePiece, after: &ReferencePiece) -> bool {
@@ -286,7 +310,13 @@ fn reference_word_break_follows_a_secret(decoded: &str) -> bool {
 
 fn reference_plural_names_a_secret(decoded: &str) -> bool {
     let pieces = reference_word_pieces(decoded);
-    reference_plural_ends_before(&pieces, pieces.len(), reference_reads_a_secret)
+    let trailing_separators = pieces
+        .iter()
+        .rev()
+        .take_while(|piece| is_name_separator(piece.piece))
+        .count();
+    let end = pieces.len().saturating_sub(trailing_separators);
+    reference_plural_ends_before(&pieces, end, reference_reads_a_secret)
 }
 
 fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
@@ -297,7 +327,7 @@ fn reference_capital_run_follows_a_secret(decoded: &str) -> bool {
         };
         reference_is_capital(first)
             && reference_is_capital(last_capital)
-            && reference_is_lowercase_latin(lower.piece)
+            && reference_is_lowercase_latin(lower)
             && reference_follows_a_secret(&pieces, index.saturating_add(1))
     })
 }
@@ -446,5 +476,23 @@ fn every_decimal_digit_has_the_value_of_its_ascii_form_and_counts_up_in_blocks_o
         {
             assert_eq!(decimal_value(digit), Some(value), "U+{:04X}", u32::from(digit));
         }
+    }
+}
+
+#[test]
+fn the_reference_reads_a_confusable_glued_to_a_secret_word_as_a_key() {
+    for text in [
+        "password\u{c544}: hunter",
+        "token\u{c548}=hunter",
+        "pwd\u{c624}: hunter",
+        "password\u{0675}: hunter",
+        "password\u{0140}: hunter",
+        "password\u{1e9a}: hunter",
+        "password\u{a4f2}: hunter",
+        "passwords\u{02cd}: hunter",
+        "tokens\u{02cd}=hunter",
+        "secrets\u{30fc}: hunter",
+    ] {
+        assert!(!reference_spans(text).is_empty(), "{text:?}");
     }
 }
