@@ -28,8 +28,7 @@ pub(super) fn reference_ends_on_a_field(joined: &str, last_word: &str) -> bool {
         .collect();
     one_field.iter().chain(&two_fields).any(|(before, glued)| {
         names(glued).any(|name| PASS_WORDS.contains(&name))
-            || (!glued.is_empty()
-                && names(before).any(|name| SECRET_WORDS.iter().any(|word| name.ends_with(word))))
+            || glued_names(before, glued).any(|name| SECRET_WORDS.iter().any(|word| name.ends_with(word)))
     })
 }
 
@@ -45,10 +44,21 @@ fn without_a_field(joined: &str, last_word: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+const PLURALS: [&str; 3] = ["", "s", "es"];
+
 fn names(glued: &str) -> impl Iterator<Item = &str> {
-    ["", "s", "es"]
+    PLURALS
         .into_iter()
         .filter_map(|plural| glued.strip_suffix(plural))
+}
+
+fn glued_names<'text>(before: &'text str, glued: &'text str) -> impl Iterator<Item = &'text str> {
+    PLURALS.into_iter().filter_map(|plural| {
+        glued
+            .strip_suffix(plural)
+            .filter(|name| !name.is_empty())
+            .and_then(|_| before.strip_suffix(plural))
+    })
 }
 
 #[test]

@@ -59,26 +59,30 @@ impl FoldedTail {
             .map(move |word| word.chars().count().saturating_add(trailing))
     }
 
-    pub(super) fn holds_a_name_before(&self, names: &[&str], trailing: usize) -> bool {
-        self.name_lengths_before(names, trailing).next().is_some()
+    pub(super) fn holds_a_name_glued_before(
+        &self,
+        names: &[&str],
+        trailing: usize,
+        last_word: usize,
+    ) -> bool {
+        self.plurals_before(trailing)
+            .filter(|after| *after < last_word)
+            .any(|after| names.iter().any(|name| self.ends_with_before(name, after)))
     }
 
     pub(super) fn is_only_a_name_before(&self, names: &[&str], trailing: usize) -> bool {
-        self.name_lengths_before(names, trailing)
-            .any(|length| length == self.total)
+        self.plurals_before(trailing).any(|after| {
+            names.iter().any(|name| {
+                self.ends_with_before(name, after) && name.chars().count().saturating_add(after) == self.total
+            })
+        })
     }
 
-    fn name_lengths_before(&self, names: &[&str], trailing: usize) -> impl Iterator<Item = usize> {
+    fn plurals_before(&self, trailing: usize) -> impl Iterator<Item = usize> {
         PLURALS
             .iter()
             .filter(move |plural| self.ends_with_before(plural, trailing))
             .map(move |plural| plural.chars().count().saturating_add(trailing))
-            .flat_map(move |after| {
-                names
-                    .iter()
-                    .filter(move |name| self.ends_with_before(name, after))
-                    .map(move |name| name.chars().count().saturating_add(after))
-            })
     }
 
     pub(super) fn is(&self, word: &str) -> bool {

@@ -310,7 +310,7 @@ impl KeyNames {
         let last_word = self.last_word.longest();
         self.whole.any_tail(|whole| {
             whole.any_run_of(&FIELD_SPELLINGS, |fields| {
-                last_word > fields && whole.holds_a_name_before(SECRET_WORDS, fields)
+                whole.holds_a_name_glued_before(SECRET_WORDS, fields, last_word)
             })
         })
     }

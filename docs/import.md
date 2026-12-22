@@ -379,42 +379,41 @@ is redacted and the key is recorded as holding a credential:
   `TOKENKEYVALUE`, `passwordfilename`, `API_KEYID`). Any other glued word keeps
   its value (`PASSWORDAB`), and so do three field words in a row. After `pass`
   or `pwd` the rule holds only when they start the word, so `COMPASSDATA: x` is
-  kept, and it needs the words glued, so `the token value: x` is kept. The `E`
-  that follows one of the ordinary words listed above (`impass`, `compass`) is
-  not a label, so `IMPASSE: x` is kept. Some ordinary words end on a lone
-  capital and lose their value: `PASSE`, `PASSE-PARTOUT`, `PASSY`, `SECRETE` and
-  `BIPASSE`. The suffix is read on the folded name, so a letter that folds to
-  `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one
-  (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x` lose `x`. A code
-  point the fold drops (a zero width space, a combining accent, a soft hyphen, a
-  tatweel) does not break the word, so `password\u200bValue: x` loses `x`. A
-  lowercase
-  suffix that is not a plural does not: `tokenizer: bpe`, `secretary: Ann`,
-  `passport: blue` and `passwordless: true` are kept. The suffix ends at
-  whitespace, so `a passwordManager daily, x` is kept. A letter of a script
-  written without word spacing (Han, Kana, Hangul, Thai, Arabic and Hebrew
-  letters, an iteration mark such as U+3005 `々`, a repetition mark such as
-  U+0E46 `ๆ`) folds to no Latin letter, so glued after a secret word it names a
-  secret: `password々: x`, `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`,
-  while `passwordª: x` is kept since `ª` folds to `a`. The suffix is read on the
-  NFKD pieces of a character, and a character continues the word only if every
-  piece that is not a name separator continues it, so a Hangul syllable whose
-  first jamo is ieung (`password아: x`, `token안=x`), an Arabic ligature whose
-  first piece folds to a Latin letter (U+FC51, U+0675) and a letter with a mark
-  that folds to a separator (`passwordẚ: x`, `passwordŀ: x`) all lose `x`. A
-  plural keeps naming a secret through a name separator or one of its
+  kept, and it needs the words glued, so `the token value: x` and `token sid: x`
+  are kept. The `E` that follows one of the ordinary words listed above
+  (`impass`, `compass`) is not a label, so `IMPASSE: x` is kept. Some ordinary
+  words end on a lone capital and lose their value: `PASSE`, `PASSE-PARTOUT`,
+  `PASSY`, `SECRETE` and `BIPASSE`. The suffix is read on the folded name, so a
+  letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit
+  that folds to one (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x`
+  lose `x`. A code point the fold drops (a zero width space, a combining accent,
+  a soft hyphen, a tatweel) does not break the word, so `password\u200bValue: x`
+  loses `x`. A lowercase suffix that is not a plural does not: `tokenizer: bpe`,
+  `secretary: Ann`, `passport: blue` and `passwordless: true` are kept. The
+  suffix ends at whitespace, so `a passwordManager daily, x` is kept. A letter
+  of a script written without word spacing (Han, Kana, Hangul, Thai, Arabic and
+  Hebrew letters, an iteration mark such as U+3005 `々`, a repetition mark such
+  as U+0E46 `ๆ`) folds to no Latin letter, so glued after a secret word it names
+  a secret: `password々: x`, `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose
+  `x`, while `passwordª: x` is kept since `ª` folds to `a`. The suffix is read
+  on the NFKD pieces of a character, and a character continues the word only if
+  every piece that is not a name separator continues it, so a Hangul syllable
+  whose first jamo is ieung (`password아: x`, `token안=x`), an Arabic ligature
+  whose first piece folds to a Latin letter (U+FC51, U+0675) and a letter with a
+  mark that folds to a separator (`passwordẚ: x`, `passwordŀ: x`) all lose `x`.
+  A plural keeps naming a secret through a name separator or one of its
   look-alikes, so `passwordsˍ: x`, `tokensー=x` and `passwords_: x` lose `x`.
-  After whitespace or a plain word it does not: `pass 山道: north` and
-  `passage山: north` are kept. Such a secret word may be wrapped in quotes and
-  may have spaces, tabs, a newline or a no-break space before its value. The
-  rest of the line after its separator is replaced, whatever its words, so
-  `password: correct horse battery staple` loses all of it. A quoted value
-  (`"password": "two words"`, `token = 'a b'`, `"ab\"c"`, or a value holding a
-  newline) is replaced through its closing unescaped quote and the rest of that
-  line; without one, the rest of the text is replaced. A secret word inside a
-  replaced value is still read, and when its own value reaches further, the
-  replacement grows to cover it, so in `pass: abc token:` with the token on the
-  next line, both lines are replaced;
+  After whitespace or a plain word it does not: `pass 山道: north` and `passage山:
+  north` are kept. Such a secret word may be wrapped in quotes and may have
+  spaces, tabs, a newline or a no-break space before its value. The rest of the
+  line after its separator is replaced, whatever its words, so `password:
+  correct horse battery staple` loses all of it. A quoted value (`"password":
+  "two words"`, `token = 'a b'`, `"ab\"c"`, or a value holding a newline) is
+  replaced through its closing unescaped quote and the rest of that line;
+  without one, the rest of the text is replaced. A secret word inside a replaced
+  value is still read, and when its own value reaches further, the replacement
+  grows to cover it, so in `pass: abc token:` with the token on the next line,
+  both lines are replaced;
 - a token with a well-known prefix (`ghp_`, `gho_`, `github_pat_`, `glpat-`,
   `xox?-`, `hf_`, `sk-`, `AKIA`, `AIza`) is replaced;
 - a token with a distinctive provider shape is replaced when its tail has the
