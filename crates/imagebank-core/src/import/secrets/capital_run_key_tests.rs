@@ -81,6 +81,7 @@ fn an_all_caps_word_that_continues_a_secret_word_past_one_capital_does_not_name_
         "COMPASSION: some",
         "IMPASSE: none",
         "IMPASSES: none",
+        "PASSWORDS\u{02cd}A: north",
     ] {
         assert_eq!(scrub(text), text);
     }
