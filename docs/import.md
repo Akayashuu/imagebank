@@ -366,8 +366,13 @@ is redacted and the key is recorded as holding a credential:
   so `passwordꓲ: x` loses `x`. An all caps secret word followed by a camelCase
   word counts the same way, the last capital of the run starting the camel word:
   `PASSWORDValue`, `TOKENId` and `APIKEYValue` name a secret, while `TOKENizer`
-  is kept. The suffix is read on the folded name, so a letter that folds to `s`
-  or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`,
+  is kept. One capital alone at the end of an all caps secret word is a label,
+  not the start of a longer word, so `PASSWORDA`, `TOKENX`, `SECRETZ`,
+  `PASSWORDA2` and `PASSWORDAValue` name a secret, while a second capital
+  continues the word and keeps it (`TOKENIZER`, `SECRETARY`, `PASSPORT`). The
+  `E` that ends an ordinary word is not a label, so `IMPASSE: x` is kept. The
+  suffix is read on the folded name, so a letter that folds to `s` or `e`
+  (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`,
   `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x` lose `x`. A code point the
   fold drops (a zero width space, a combining accent, a soft hyphen, a tatweel)
   does not break the word, so `password\u200bValue: x` loses `x`. A lowercase
