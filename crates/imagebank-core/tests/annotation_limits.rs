@@ -100,6 +100,7 @@ fn a_note_if_empty_is_written_once_and_leaves_a_held_note_alone() {
         note_if_empty: Some(text.to_owned()),
         ..AnnotationChange::default()
     };
+    assert!(!proposed("first").is_empty());
     let written = bank.annotate(added.id, &proposed("first"), &owner()).unwrap();
     assert_eq!(written.note, "first");
     let kept = bank.annotate(added.id, &proposed("second"), &owner()).unwrap();

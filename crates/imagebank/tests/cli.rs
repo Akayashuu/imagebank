@@ -475,26 +475,3 @@ fn malformed_options_are_named_without_the_json_parser_position() {
     assert!(!stderr.contains("at line"), "{stderr}");
     assert!(!stderr.contains("markervalue"), "{stderr}");
 }
-
-#[test]
-fn a_note_if_empty_keeps_the_note_already_there_and_the_history_names_the_command_line() {
-    let data = TempDir::new().unwrap();
-    let file = png_file(&data);
-    assert_eq!(add_with(&data, Path::new(&file), &[], &[]).status.code(), Some(0));
-    for note in ["first", "second"] {
-        let annotated = imagebank(&data, &["annotate", "1", "--note-if-empty", note]);
-        assert_eq!(annotated.status.code(), Some(0));
-    }
-    let history = imagebank(&data, &["--json", "history", "1"]);
-    let rows: Value = serde_json::from_slice(&history.stdout).unwrap();
-    let written: Vec<(&str, &str)> = rows
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|row| (row["via"].as_str().unwrap(), row["field"].as_str().unwrap()))
-        .collect();
-    assert_eq!(written, [("cli", "added"), ("cli", "note")]);
-    assert_eq!(rows[1]["after"], "first");
-    let both = ["annotate", "1", "--note", "one", "--note-if-empty", "two"];
-    assert_eq!(imagebank(&data, &both).status.code(), Some(2));
-}

@@ -93,7 +93,7 @@ fn a_lone_capital_after_a_secret_word_does_not_reach_past_the_next_word() {
     assert_eq!(scrub(text), text);
 }
 
-const FIELD_KEYS: [&str; 16] = [
+const FIELD_KEYS: [&str; 23] = [
     "PASSWORDHASH: ",
     "APIKEYID: ",
     "TOKENKEY: ",
@@ -110,6 +110,13 @@ const FIELD_KEYS: [&str; 16] = [
     "PASSWORDH\u{0410}SH: ",
     "passwordhash: ",
     "secretkeyid=",
+    "tokenvalue: ",
+    "secretcode: ",
+    "TOKENDATA: ",
+    "SECRETFILE: ",
+    "tokenpath: ",
+    "PASSWORDTEXT: ",
+    "TOKENURL: ",
 ];
 
 #[test]
