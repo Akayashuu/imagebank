@@ -11,7 +11,7 @@ use super::keyed::{
 use crate::confusables::skeleton_of;
 use pieces::{FoldedPiece, Pieces, leet_letter, leet_symbol};
 use suffix::{Prefix, SuffixMark, SuffixPiece};
-use tail::FoldedTail;
+use tail::{FoldedTail, Spellings};
 use unescaper::Unescaper;
 
 pub(super) mod pieces;
@@ -351,9 +351,10 @@ impl KeyRun {
 }
 
 fn is_a_field_of_a_pass_word(name: &FoldedTail) -> bool {
-    name.any_run_of(&FIELD_SPELLINGS, |fields| {
-        name.is_only_a_name_before(PASS_WORDS, fields)
-    })
+    name.is_held_whole()
+        && name.any_run_of(&FIELD_SPELLINGS, |fields| {
+            name.is_only_a_name_before(PASS_WORDS, fields)
+        })
 }
 
 fn names_a_secret_key(key: &Readings) -> bool {
@@ -363,17 +364,10 @@ fn names_a_secret_key(key: &Readings) -> bool {
 static ORDINARY_PASS_SKELETONS: LazyLock<Box<[String]>> =
     LazyLock::new(|| ORDINARY_PASS_WORDS.iter().map(|word| skeleton_of(word)).collect());
 
-static FIELD_SPELLINGS: LazyLock<Box<[String]>> = LazyLock::new(|| {
+static FIELD_SPELLINGS: LazyLock<Spellings> = LazyLock::new(|| {
+    let plain = FIELD_WORDS.iter().copied().map(str::to_owned);
     let folded = FIELD_WORDS.iter().map(|word| skeleton_of(word));
-    let mut spellings: Vec<String> = FIELD_WORDS
-        .iter()
-        .copied()
-        .map(str::to_owned)
-        .chain(folded)
-        .collect();
-    spellings.sort_unstable();
-    spellings.dedup();
-    spellings.into()
+    Spellings::new(plain.chain(folded))
 });
 
 static LONGEST_PASS_WORD: LazyLock<usize> = LazyLock::new(|| {
