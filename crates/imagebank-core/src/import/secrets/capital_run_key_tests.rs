@@ -32,7 +32,7 @@ fn an_all_caps_word_that_only_starts_with_a_secret_word_does_not_name_a_key() {
     }
 }
 
-const LONE_CAPITAL_KEYS: [&str; 16] = [
+const LONE_CAPITAL_KEYS: [&str; 19] = [
     "PASSWORDA: ",
     "TOKENX=",
     "SECRETZ: ",
@@ -49,6 +49,9 @@ const LONE_CAPITAL_KEYS: [&str; 16] = [
     "PASSWORDA2: ",
     "PASSWORDAValue: ",
     "TOKEN\u{200b}X: ",
+    "PASSWORDA\u{02cd}: ",
+    "PASSWORDA\u{30fc}: ",
+    "PASSWORDA \u{02cd}: ",
 ];
 
 #[test]

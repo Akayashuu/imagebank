@@ -158,7 +158,6 @@ impl SuffixMark {
     pub(super) fn begin(&mut self, decoded: char) -> bool {
         if decoded.is_whitespace() {
             self.suffix = Suffix::None;
-            self.lone_capital = false;
             self.previous = Previous::Space;
             return false;
         }
