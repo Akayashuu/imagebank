@@ -378,7 +378,8 @@ is redacted and the key is recorded as holding a credential:
   letters, an iteration mark such as U+3005 `々`, a repetition mark such as
   U+0E46 `ๆ`) folds to no Latin letter, so glued after a secret word it names a
   secret: `password々: x`, `passwordๆ: x`, `secreㄒ令: x` and `pass山道: x` lose `x`,
-  while `passwordª: x` is kept since `ª` folds to `a`. The suffix is read on the
+  while `passwordª: x` is kept since `ª` folds to `a`, and so is a letter that
+  Unicode 18 added when it folds to a Latin one, such as U+209D (subscript w). The suffix is read on the
   NFKD pieces of a character, and a character continues the word only if every
   piece that is not a name separator continues it, so a Hangul syllable whose
   first jamo is ieung (`password아: x`, `token안=x`), an Arabic ligature whose
