@@ -93,7 +93,7 @@ fn a_lone_capital_after_a_secret_word_does_not_reach_past_the_next_word() {
     assert_eq!(scrub(text), text);
 }
 
-const FIELD_KEYS: [&str; 23] = [
+const FIELD_KEYS: [&str; 41] = [
     "PASSWORDHASH: ",
     "APIKEYID: ",
     "TOKENKEY: ",
@@ -117,6 +117,24 @@ const FIELD_KEYS: [&str; 23] = [
     "tokenpath: ",
     "PASSWORDTEXT: ",
     "TOKENURL: ",
+    "tokensfile: ",
+    "SECRETSFILE: ",
+    "secretsurl=",
+    "passwordshash: ",
+    "API_KEYSFILE: ",
+    "passeshash: ",
+    "PWDSFILE: ",
+    "tokenkeyvalue: ",
+    "TOKENKEYVALUE: ",
+    "passwordfilename: ",
+    "passwordfilenames: ",
+    "TOKENNAME: ",
+    "secretname: ",
+    "PASSFILENAME=",
+    "pwdshashvalue=",
+    "TOKENSKEYVALUE: ",
+    "authorizationsstringstring: ",
+    "authorizationesstringstring: ",
 ];
 
 #[test]
@@ -139,6 +157,13 @@ fn a_field_word_that_no_secret_word_is_glued_to_does_not_name_a_key() {
         "pass text: north",
         "FILEHASH: abc",
         "PASSWORDAB: kept",
+        "COMPASSFILENAME: north",
+        "compasseshash: north",
+        "the token keyvalue: five",
+        "the tokens filename: list",
+        "TOKENIZERNAME: bpe",
+        "SECRETARYNAME: Ann",
+        "PASSPORTFILE: scan",
     ] {
         assert_eq!(scrub(text), text);
     }

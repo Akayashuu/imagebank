@@ -33,7 +33,7 @@ pub(super) const SECRET_WORDS: &[&str] = &[
 pub(super) const PASS_WORDS: &[&str] = &["pass", "pwd"];
 
 pub(super) const FIELD_WORDS: &[&str] = &[
-    "code", "data", "file", "hash", "id", "key", "path", "salt", "string", "text", "url", "value",
+    "code", "data", "file", "hash", "id", "key", "name", "path", "salt", "string", "text", "url", "value",
 ];
 
 pub(super) const ORDINARY_PASS_WORDS: &[&str] = &[

@@ -1,4 +1,6 @@
-const TAIL: usize = 20;
+const TAIL: usize = 27;
+
+const PLURALS: [&str; 3] = ["", "s", "es"];
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct FoldedTail {
@@ -45,22 +47,38 @@ impl FoldedTail {
                 .all(|(back, expected)| self.back_by(back.saturating_add(trailing)) == Some(expected))
     }
 
-    pub(super) fn ends_with_a_compound(&self, words: &[&str], field: &str) -> bool {
-        let trailing = field.chars().count();
-        self.ends_with(field) && words.iter().any(|word| self.ends_with_before(word, trailing))
+    pub(super) fn any_run_of(&self, words: &[String], mut check: impl FnMut(usize) -> bool) -> bool {
+        self.lengths_before(words, 0)
+            .any(|last| check(last) || self.lengths_before(words, last).any(&mut check))
     }
 
-    pub(super) fn is_a_compound(&self, words: &[&str], field: &str) -> bool {
-        let trailing = field.chars().count();
-        self.ends_with(field)
-            && words.iter().any(|word| {
-                self.ends_with_before(word, trailing)
-                    && self.total == word.chars().count().saturating_add(trailing)
+    fn lengths_before(&self, words: &[String], trailing: usize) -> impl Iterator<Item = usize> {
+        words
+            .iter()
+            .filter(move |word| self.ends_with_before(word, trailing))
+            .map(move |word| word.chars().count().saturating_add(trailing))
+    }
+
+    pub(super) fn holds_a_name_before(&self, names: &[&str], trailing: usize) -> bool {
+        self.name_lengths_before(names, trailing).next().is_some()
+    }
+
+    pub(super) fn is_only_a_name_before(&self, names: &[&str], trailing: usize) -> bool {
+        self.name_lengths_before(names, trailing)
+            .any(|length| length == self.total)
+    }
+
+    fn name_lengths_before(&self, names: &[&str], trailing: usize) -> impl Iterator<Item = usize> {
+        PLURALS
+            .iter()
+            .filter(move |plural| self.ends_with_before(plural, trailing))
+            .map(move |plural| plural.chars().count().saturating_add(trailing))
+            .flat_map(move |after| {
+                names
+                    .iter()
+                    .filter(move |name| self.ends_with_before(name, after))
+                    .map(move |name| name.chars().count().saturating_add(after))
             })
-    }
-
-    pub(super) fn ends_inside_a_word_with(&self, field: &str) -> bool {
-        self.ends_with(field) && self.total > field.chars().count()
     }
 
     pub(super) fn is(&self, word: &str) -> bool {

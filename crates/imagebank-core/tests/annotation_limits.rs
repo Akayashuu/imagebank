@@ -6,12 +6,17 @@ mod support;
 
 use std::fs;
 use std::path::Path;
+use std::sync::Barrier;
+use std::thread;
 
 use entries::new_entry;
 use imagebank_core::{
-    AnnotationChange, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY, Slug,
+    AnnotationChange, Bank, BankError, InvalidInput, MAX_NOTE_BYTES, MAX_TAGS_PER_CHANGE, MAX_TAGS_PER_ENTRY,
+    Slug,
 };
 use support::{bank, owner, png, slug};
+
+const RACES: usize = 200;
 
 #[test]
 fn a_change_over_the_tag_cap_is_refused_and_writes_nothing() {
@@ -106,6 +111,42 @@ fn a_note_if_empty_is_written_once_and_leaves_a_held_note_alone() {
     let kept = bank.annotate(added.id, &proposed("second"), &owner()).unwrap();
     assert_eq!(kept.note, "first");
     assert_eq!(bank.history(added.id).unwrap().len(), 2);
+}
+
+#[test]
+fn a_note_if_empty_never_replaces_a_note_another_opening_of_the_bank_writes_at_the_same_time() {
+    let (directory, ours) = bank();
+    let theirs = Bank::open(directory.path().join("data")).unwrap();
+    let added = ours.add(png(8, 8, 23), &new_entry("frog"), &owner()).unwrap();
+    let clear = AnnotationChange {
+        note: Some(String::new()),
+        ..AnnotationChange::default()
+    };
+    let written = AnnotationChange {
+        note: Some("written".to_owned()),
+        ..AnnotationChange::default()
+    };
+    let proposed = AnnotationChange {
+        note_if_empty: Some("proposed".to_owned()),
+        ..AnnotationChange::default()
+    };
+    let lost = (0..RACES)
+        .filter(|_| {
+            ours.annotate(added.id, &clear, &owner()).unwrap();
+            let barrier = Barrier::new(2);
+            thread::scope(|scope| {
+                for (bank, change) in [(&ours, &written), (&theirs, &proposed)] {
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        bank.annotate(added.id, change, &owner()).unwrap();
+                    });
+                }
+            });
+            ours.get(added.id).unwrap().annotation.note != "written"
+        })
+        .count();
+    assert_eq!(lost, 0);
 }
 
 #[test]

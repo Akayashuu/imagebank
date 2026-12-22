@@ -1,5 +1,6 @@
 //! The API through its router, request by request.
 
+mod annotation;
 mod echo;
 mod images;
 mod search_limits;

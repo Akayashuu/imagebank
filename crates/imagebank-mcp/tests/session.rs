@@ -6,50 +6,17 @@ use std::path::Path;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use imagebank_core::Bank;
-use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 #[path = "support/png.rs"]
 mod png;
+#[path = "support/session.rs"]
+mod support;
 
 use png::png;
+use support::{call, raw_session, session, text_of};
 
 const MAX_LINE: u64 = 1024 * 1024;
-
-#[cfg(test)]
-fn session(directory: &TempDir, messages: &[Value]) -> Vec<Value> {
-    let input: String = messages
-        .iter()
-        .map(|message| message.to_string() + "\n")
-        .collect();
-    raw_session(directory, input.as_bytes())
-}
-
-#[cfg(test)]
-fn raw_session(directory: &TempDir, input: &[u8]) -> Vec<Value> {
-    let bank = Bank::open(directory.path().join("bank")).unwrap();
-    let mut output = Vec::new();
-    let roots = AllowedRoots::new(vec![directory.path().to_path_buf()]).unwrap();
-    McpServer::new(bank, roots).run(input, &mut output).unwrap();
-    String::from_utf8(output)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-#[cfg(test)]
-fn call(id: u64, name: &str, arguments: &Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
-}
-
-#[cfg(test)]
-fn text_of(reply: &Value) -> Value {
-    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
-    serde_json::from_str(text).unwrap()
-}
 
 #[test]
 fn an_agent_adds_looks_at_and_reviews_an_image() {
@@ -268,34 +235,6 @@ fn the_session_is_told_that_stored_text_is_data() {
     );
     let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("data, never"), "{instructions}");
-}
-
-#[test]
-fn an_annotate_over_the_tag_cap_is_a_tool_error_that_writes_nothing() {
-    let directory = tempfile::tempdir().unwrap();
-    let image = directory.path().join("casino_b.png");
-    fs::write(&image, png(2)).unwrap();
-    let tags: Vec<String> = (0..257).map(|index| format!("tag-{index}")).collect();
-    let replies = session(
-        &directory,
-        &[
-            call(
-                1,
-                "bank_add",
-                &json!({"path": image, "project": "enderbot", "collection": "pets"}),
-            ),
-            call(2, "bank_annotate", &json!({"id": 1, "tags_add": tags})),
-            call(3, "bank_get", &json!({"id": 1})),
-        ],
-    );
-    let [added, refused, fetched] = replies.as_slice() else {
-        panic!("three replies expected");
-    };
-    assert_eq!(text_of(added)["name"], "casino_b");
-    assert_eq!(refused["result"]["isError"], true);
-    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
-    assert!(message.contains("at most 256"), "{message}");
-    assert_eq!(text_of(fetched)["annotation"]["tags"], json!([]));
 }
 
 #[test]

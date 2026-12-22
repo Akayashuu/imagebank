@@ -371,22 +371,24 @@ is redacted and the key is recorded as holding a credential:
   `PASSWORDA2` and `PASSWORDAValue` name a secret. A second capital continues
   the word, and a word that stays in capitals to its end is kept (`TOKENIZER`,
   `SECRETARY`, `PASSPORT`), while one that turns to lowercase is not
-  (`TOKENIZer`, `PASSWORDABvalue`). One word of a closed list glued to a secret
-  word names a field of that secret, so it names a secret in any case, even
-  though its letters would continue the word: `code`, `data`, `file`, `hash`,
-  `id`, `key`, `path`, `salt`, `string`, `text`, `url` and `value`
-  (`PASSWORDHASH`, `passwordhash`, `tokenvalue`, `API_KEYID`). Any other glued
-  word keeps its value (`PASSWORDAB`). After `pass` or `pwd` the rule holds only
-  when they start the word, so `COMPASSDATA: x` is kept, and it needs the two
-  words glued, so `the token value: x` is kept. The `E` that follows one of the ordinary
-  words listed above (`impass`, `compass`) is not a label, so `IMPASSE: x` is
-  kept. Some ordinary words end on a lone capital and lose their value: `PASSE`,
-  `PASSE-PARTOUT`, `PASSY`, `SECRETE` and `BIPASSE`. The suffix is read on the
-  folded name, so a letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a
-  plural and a digit that folds to one (`²`, `₂`, `①`) is a digit:
-  `passwordѕ: x` and `pass²=x` lose `x`. A code point the fold drops (a zero
-  width space, a combining accent, a soft hyphen, a tatweel) does not break the
-  word, so `password\u200bValue: x` loses `x`. A lowercase
+  (`TOKENIZer`, `PASSWORDABvalue`). One or two words of a closed list glued to a
+  secret word or to its plural name a field of that secret, so they name a
+  secret in any case, even though their letters would continue the word: `code`,
+  `data`, `file`, `hash`, `id`, `key`, `name`, `path`, `salt`, `string`, `text`,
+  `url` and `value` (`PASSWORDHASH`, `passwordhash`, `tokensfile`,
+  `TOKENKEYVALUE`, `passwordfilename`, `API_KEYID`). Any other glued word keeps
+  its value (`PASSWORDAB`), and so do three field words in a row. After `pass`
+  or `pwd` the rule holds only when they start the word, so `COMPASSDATA: x` is
+  kept, and it needs the words glued, so `the token value: x` is kept. The `E`
+  that follows one of the ordinary words listed above (`impass`, `compass`) is
+  not a label, so `IMPASSE: x` is kept. Some ordinary words end on a lone
+  capital and lose their value: `PASSE`, `PASSE-PARTOUT`, `PASSY`, `SECRETE` and
+  `BIPASSE`. The suffix is read on the folded name, so a letter that folds to
+  `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one
+  (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x` lose `x`. A code
+  point the fold drops (a zero width space, a combining accent, a soft hyphen, a
+  tatweel) does not break the word, so `password\u200bValue: x` loses `x`. A
+  lowercase
   suffix that is not a plural does not: `tokenizer: bpe`, `secretary: Ann`,
   `passport: blue` and `passwordless: true` are kept. The suffix ends at
   whitespace, so `a passwordManager daily, x` is kept. A letter of a script

@@ -301,17 +301,17 @@ impl KeyNames {
     }
 
     fn names_a_field_of_a_secret(&self) -> bool {
-        self.last_word.any_tail(|last_word| {
-            is_a_field_of_a_pass_word(last_word) || self.is_a_field_glued_to_a_secret(last_word)
-        }) || (self.restarts.seen && self.after_last_symbol.any_tail(is_a_field_of_a_pass_word))
+        self.last_word.any_tail(is_a_field_of_a_pass_word)
+            || self.ends_on_fields_glued_to_a_secret()
+            || (self.restarts.seen && self.after_last_symbol.any_tail(is_a_field_of_a_pass_word))
     }
 
-    fn is_a_field_glued_to_a_secret(&self, last_word: &FoldedTail) -> bool {
-        last_word.candidates(FIELD_WORDS).any(|field| {
-            last_word.ends_inside_a_word_with(field)
-                && self
-                    .whole
-                    .any_tail(|whole| whole.ends_with_a_compound(SECRET_WORDS, field))
+    fn ends_on_fields_glued_to_a_secret(&self) -> bool {
+        let last_word = self.last_word.longest();
+        self.whole.any_tail(|whole| {
+            whole.any_run_of(&FIELD_SPELLINGS, |fields| {
+                last_word > fields && whole.holds_a_name_before(SECRET_WORDS, fields)
+            })
         })
     }
 }
@@ -351,8 +351,9 @@ impl KeyRun {
 }
 
 fn is_a_field_of_a_pass_word(name: &FoldedTail) -> bool {
-    name.candidates(FIELD_WORDS)
-        .any(|field| name.is_a_compound(PASS_WORDS, field))
+    name.any_run_of(&FIELD_SPELLINGS, |fields| {
+        name.is_only_a_name_before(PASS_WORDS, fields)
+    })
 }
 
 fn names_a_secret_key(key: &Readings) -> bool {
@@ -361,6 +362,19 @@ fn names_a_secret_key(key: &Readings) -> bool {
 
 static ORDINARY_PASS_SKELETONS: LazyLock<Box<[String]>> =
     LazyLock::new(|| ORDINARY_PASS_WORDS.iter().map(|word| skeleton_of(word)).collect());
+
+static FIELD_SPELLINGS: LazyLock<Box<[String]>> = LazyLock::new(|| {
+    let folded = FIELD_WORDS.iter().map(|word| skeleton_of(word));
+    let mut spellings: Vec<String> = FIELD_WORDS
+        .iter()
+        .copied()
+        .map(str::to_owned)
+        .chain(folded)
+        .collect();
+    spellings.sort_unstable();
+    spellings.dedup();
+    spellings.into()
+});
 
 static LONGEST_PASS_WORD: LazyLock<usize> = LazyLock::new(|| {
     PASS_WORDS
