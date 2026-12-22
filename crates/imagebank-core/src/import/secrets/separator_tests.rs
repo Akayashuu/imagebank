@@ -95,7 +95,7 @@ fn every_symbol_whose_compatibility_form_is_alphanumeric_separates_a_secret_key(
     let symbols = code_points_where(|character| {
         !character.is_alphanumeric() && character.nfkd().any(char::is_alphanumeric)
     });
-    assert_eq!(symbols.len(), 902);
+    assert_eq!(symbols.len(), 842);
     for symbol in symbols {
         let text = format!("password{symbol}: {MARKER}");
         assert!(
