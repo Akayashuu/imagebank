@@ -1,5 +1,6 @@
 //! The API through its router, request by request.
 
+mod annotation;
 mod echo;
 mod images;
 mod search_limits;
@@ -58,6 +59,9 @@ async fn an_upload_is_found_served_annotated_and_journaled() {
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
     assert_eq!(actors, ["agent:test", "agent:test", "api", "api"]);
+    for row in history.as_array().unwrap() {
+        assert_eq!(row["via"], "http");
+    }
 }
 
 #[tokio::test]

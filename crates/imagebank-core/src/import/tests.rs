@@ -4,9 +4,9 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 
 use super::secrets::SCRUB_CALLS;
 use super::*;
-use crate::SearchQuery;
 use crate::annotation::MAX_TAGS_PER_CHANGE;
 use crate::image::fixture::png;
+use crate::{Actor, SearchQuery};
 
 fn staged(bytes: usize) -> StagedImage {
     StagedImage {
@@ -104,7 +104,7 @@ fn a_chunk_with_one_item_over_the_tag_cap_writes_none_of_its_rows() {
         },
     );
     let chunk = [staged_image("first", 1), over, staged_image("third", 3)];
-    let error = bank.add_chunk(&chunk, &actor).unwrap_err();
+    let error = bank.add_chunk(&chunk, (&actor).into()).unwrap_err();
     assert!(matches!(
         error,
         BankError::Input(InvalidInput::TooManyTags { .. })
@@ -143,7 +143,7 @@ fn a_chunk_that_fails_after_writing_one_blob_leaves_none_behind() {
         first.image.format.extension()
     ));
     assert!(matches!(
-        bank.add_chunk(&[first, second], &actor),
+        bank.add_chunk(&[first, second], (&actor).into()),
         Err(BankError::Refused { .. })
     ));
     assert!(!blob.exists());
@@ -154,11 +154,13 @@ fn a_confusable_refused_at_the_flush_is_a_failure_with_its_reason() {
     let directory = tempfile::tempdir().unwrap();
     let bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
-    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], (&actor).into())
+        .unwrap();
     let mut chunk = Chunk::default();
     chunk.push(staged_image("сор", 2));
     let mut report = ImportReport::default();
-    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    bank.flush_chunk(&mut chunk, (&actor).into(), &mut report)
+        .unwrap();
     assert_eq!((report.added, report.skipped), (0, 0));
     assert_eq!(report.failures().len(), 1);
     assert_eq!(report.failures()[0].path, PathBuf::from("сор.png"));
@@ -173,13 +175,15 @@ fn a_cleanup_failure_after_the_rows_are_stored_keeps_them_stored() {
     let directory = tempfile::tempdir().unwrap();
     let mut bank = Bank::open(directory.path().join("data")).unwrap();
     let actor: Actor = "owner".parse().unwrap();
-    bank.add_chunk(&[staged_image("cop", 1)], &actor).unwrap();
+    bank.add_chunk(&[staged_image("cop", 1)], (&actor).into())
+        .unwrap();
     bank.blobs.refuse_removal = true;
     let mut chunk = Chunk::default();
     chunk.push(staged_image("fresh", 2));
     chunk.push(staged_image("cop", 3));
     let mut report = ImportReport::default();
-    bank.flush_chunk(&mut chunk, &actor, &mut report).unwrap();
+    bank.flush_chunk(&mut chunk, (&actor).into(), &mut report)
+        .unwrap();
     assert_eq!((report.added, report.skipped), (1, 1));
     assert_eq!(report.failures(), Vec::new());
     let leftover = staged_image("cop", 3).image.hash;

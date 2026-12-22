@@ -150,6 +150,9 @@ pub(crate) struct AnnotationArgs {
     /// Free text; an empty text clears it.
     #[arg(long)]
     pub(crate) note: Option<String>,
+    /// A note written only when the entry holds none.
+    #[arg(long, value_name = "NOTE", conflicts_with = "note")]
+    pub(crate) note_if_empty: Option<String>,
     /// Tags to add.
     #[arg(long = "tag")]
     pub(crate) tags: Vec<Slug>,

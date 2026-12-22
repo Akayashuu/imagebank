@@ -17,7 +17,7 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 
 | Status | `code` | When |
 |---|---|---|
-| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags, would leave the entry with more than 1024 tags, or sends a note over 64 KiB, or the request has more than one `Host` header |
+| 400 | `invalid` | a field, a query parameter or the body does not parse, a rating is not a whole number, an annotation change adds and removes more than 256 tags, would leave the entry with more than 1024 tags, sends a note over 64 KiB, or sends both `note` and `note_if_empty`, or the request has more than one `Host` header |
 | 403 | `forbidden_origin` | an `Origin` header that is not `http://localhost` |
 | 403 | `cross_site` | a `Sec-Fetch-Site` header of `cross-site` or `same-site`, which browsers send for a request started by another site |
 | 403 | `client_header_required` | a write without a non-empty `X-Imagebank-Client` header |
@@ -29,6 +29,11 @@ Every response body is JSON except `GET /v1/images/{hash}`. Errors are
 | 421 | `misdirected` | a `Host` header that is not `localhost`, or an absolute-form request URI whose authority is not `localhost` |
 | 503 | `busy` | the server already runs 4 writes and none freed a slot within 10 seconds, the request bodies in flight reach 128 MiB, the index stayed locked by another writer for five seconds, or a collection held the bank for 10 seconds |
 | 500 | `internal` | anything else; the cause is in the server log only |
+
+A body that does not fit names the field at fault when it is a field of this
+API: ``the body does not fit the request at `annotation.tags_add[3]` ``. The
+path stops before the first name the client chose, and the refused value is
+never repeated.
 
 The actor of a write is the `X-Imagebank-Actor` header, `api` when absent.
 
@@ -260,7 +265,8 @@ answers 404 `not_found`, not an empty page.
 The response is `{"entries", "total", "next"}`. `total` counts every match on a
 page read without `after`, and is `null` on a page read from a cursor, so a walk
 counts once instead of on every page. `next` is the cursor of the last
-entry of a full page, and `null` when there is no following page. Send it back
+entry of the page when another entry follows it, and `null` otherwise, so a
+walk never ends on an empty page. Send it back
 as `after` to read the page that follows. The cursor is opaque: a forged one
 reads from some position in the bank, and a malformed one answers 400 `invalid`.
 A walk is not a snapshot: entries added during it are not returned, and none
@@ -321,6 +327,12 @@ are created when missing. `name` defaults to the `image` part's file stem.
 {"status": "keep", "rating": 4, "note": "best silhouette", "tags_add": ["hero"], "tags_remove": ["casino"]}
 ```
 
-`JournalRow` is `{"at", "actor", "field", "before", "after"}`.
+`note_if_empty` takes the place of `note` to write a note only when the entry
+holds none. The bank decides inside the write, so a note another client wrote
+in between is kept. Sending both answers 400 `invalid`.
+
+`JournalRow` is `{"at", "actor", "via", "field", "before", "after"}`. `via` is the
+door the change came through, `cli`, `http` or `mcp`, and `null` on a row written
+before it was recorded.
 
 The image of an entry is served at `/v1/images/{image.hash}`.

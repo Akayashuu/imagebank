@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Cursor, Generation, ImportOptions, InvalidInput, NewEntry,
-    Origin, SearchQuery, read_at_most, source_label,
+    Actor, AnnotationChange, Bank, BankError, Cursor, Door, Generation, ImportOptions, InvalidInput,
+    NewEntry, Origin, SearchQuery, read_at_most, source_label,
 };
 use imagebank_mcp::{AllowedRoots, McpServer};
 use serde_json::{Map, Value};
@@ -45,7 +45,8 @@ impl<Sink: Write> Session<Sink> {
             } => {
                 let mut change = annotation_change(annotation);
                 change.tags_remove = untags;
-                self.output.show(&self.bank.annotate(id, &change, &self.actor)?)
+                self.output
+                    .show(&self.bank.annotate(id, &change, Door::Cli.by(&self.actor))?)
             }
             Command::History { id } => self.output.show(&self.bank.history(id)?),
             Command::Import {
@@ -59,8 +60,11 @@ impl<Sink: Write> Session<Sink> {
                     generator,
                     dry_run,
                 };
-                self.output
-                    .show(&self.bank.import(&directory, &options, &self.actor)?)
+                self.output.show(
+                    &self
+                        .bank
+                        .import(&directory, &options, Door::Cli.by(&self.actor))?,
+                )
             }
             Command::Export {
                 project,
@@ -98,8 +102,11 @@ impl<Sink: Write> Session<Sink> {
             generation: generation(args.generation)?,
             annotation: annotation_change(args.annotation),
         };
-        self.output
-            .show(&self.bank.add_reporting(&bytes, &entry, &self.actor)?)
+        self.output.show(
+            &self
+                .bank
+                .add_reporting(&bytes, &entry, Door::Cli.by(&self.actor))?,
+        )
     }
 }
 
@@ -160,6 +167,7 @@ fn annotation_change(args: AnnotationArgs) -> AnnotationChange {
         status: args.status,
         rating: args.rating,
         note: args.note,
+        note_if_empty: args.note_if_empty,
         tags_add: args.tags,
         tags_remove: Vec::new(),
     }

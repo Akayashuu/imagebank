@@ -13,6 +13,7 @@ use serde::Serialize;
 use thiserror::Error;
 use tokio::task::JoinError;
 
+use crate::field_path::FieldPath;
 use crate::progress::BodyBudgetExceeded;
 
 #[derive(Debug, Error)]
@@ -21,8 +22,8 @@ pub(crate) enum ApiError {
     Bank(#[from] BankError),
     #[error("{reason}")]
     Invalid { reason: String },
-    #[error("the body does not fit the request")]
-    Malformed { detail: String },
+    #[error("the body does not fit the request{field}")]
+    Malformed { detail: String, field: FieldPath },
     #[error("the body is over the size limit")]
     TooLarge,
     #[error("the Host header is not this server's address")]
@@ -53,6 +54,14 @@ impl ApiError {
     pub(crate) fn malformed(detail: impl Display) -> Self {
         Self::Malformed {
             detail: detail.to_string(),
+            field: FieldPath::default(),
+        }
+    }
+
+    pub(crate) fn misfit(error: &(dyn StdError + 'static)) -> Self {
+        Self::Malformed {
+            detail: error.to_string(),
+            field: FieldPath::blamed_by(error),
         }
     }
 
@@ -115,7 +124,7 @@ impl IntoResponse for ApiError {
             tracing::error!(error = %Report(&self), detail = ?self, "request failed");
             "the server failed, its log has the cause".to_owned()
         } else {
-            if let Self::Malformed { detail } = &self {
+            if let Self::Malformed { detail, .. } = &self {
                 tracing::debug!(%detail, "request body rejected");
             }
             self.to_string()
@@ -167,7 +176,7 @@ impl From<JsonRejection> for ApiError {
         } else if timed_out(&rejection) {
             Self::Stalled
         } else {
-            Self::malformed(rejection.body_text())
+            Self::misfit(&rejection)
         }
     }
 }

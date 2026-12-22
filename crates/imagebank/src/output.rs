@@ -1,7 +1,7 @@
 use std::io::{self, StdoutLock, Write};
 
 use imagebank_core::{
-    Added, Annotation, CollectionSummary, Entry, ExportReport, GcReport, ImportReport, JournalRow,
+    Added, Annotation, CollectionSummary, Door, Entry, ExportReport, GcReport, ImportReport, JournalRow,
     ProjectSummary, SearchPage, Slug,
 };
 use serde::Serialize;
@@ -170,9 +170,10 @@ impl Printable for Vec<JournalRow> {
         self.iter().try_for_each(|row| {
             writeln!(
                 sink,
-                "{}\t{}\t{}\t{} -> {}",
+                "{}\t{}\t{}\t{}\t{} -> {}",
                 row.at,
                 Visible(row.actor.as_ref()),
+                row.via.map_or(NONE, Door::as_str),
                 row.field,
                 Visible(row.before.as_deref().unwrap_or(NONE)),
                 Visible(row.after.as_deref().unwrap_or(NONE))

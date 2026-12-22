@@ -67,6 +67,7 @@ erDiagram
         int entry_id FK
         int at "unix ms"
         text actor "owner, agent:declared:name, herrscher, …"
+        text via "cli, http or mcp, null on older rows"
         text field "added, status, rating, note, tag"
         text before
         text after
@@ -132,6 +133,8 @@ allowed key such as `description` or `prompt` is still stored
 
 Every entry has exactly one annotation, created as `unreviewed`, rating 0,
 no note, no tag. A change names the fields it moves; untouched fields stay.
+A change may carry a note to write only when the entry holds none
+(`note_if_empty`), decided inside the write; it cannot come with a `note`.
 Tags are lowercase slugs, added and removed one by one so two agents tagging
 the same entry do not overwrite each other. One change adds and removes at
 most 256 tags together, and a note holds at most 64 KiB (65 536 bytes). A change
@@ -141,12 +144,15 @@ annotation stays as it was and no journal row is added.
 ## Journal
 
 Every add and every annotation change writes one journal row per field that
-moved, with the actor and the value before and after
+moved, with the actor, the door and the value before and after
 ([ADR 0006](adr/0006-every-change-is-journaled.md)). The actor is a short
 free label: `owner` from the CLI by default, `agent:declared:<name>` from MCP
 (`<name>` is the client's self-declared name, a label and not a verified
 identity, `agent:unknown` when it has none usable), the `X-Imagebank-Actor`
 header over HTTP.
+The door (`via`) is `cli`, `http` or `mcp`. The server sets it, never the client,
+so it tells which way a change came in even when two clients use the same actor.
+It is null on rows written before it was recorded.
 Rows written before the `agent:declared:` prefix keep `agent:<name>`, so a
 filter on the actor must match both forms.
 An actor is at most 79 characters: the 15-character `agent:declared:` prefix

@@ -107,6 +107,9 @@ pub enum InvalidInput {
         /// The most a note may hold.
         max: usize,
     },
+    /// A change that carries a note to write and a note to write only when none is held.
+    #[error("`note` and `note_if_empty` cannot be given together")]
+    TwoNotes,
     /// A folder to import that holds more entries than the scan admits.
     #[error("more than {limit} entries under the folder, the import is refused")]
     ScanTooLarge {
@@ -181,7 +184,8 @@ impl InvalidInput {
             | Self::TooManyTagsOnEntry { .. }
             | Self::TextTooLong { .. }
             | Self::OptionsTooDeep { .. }
-            | Self::NoteTooLong { .. }) => other,
+            | Self::NoteTooLong { .. }
+            | Self::TwoNotes) => other,
         }
     }
 }

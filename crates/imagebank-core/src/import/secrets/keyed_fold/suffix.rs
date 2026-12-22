@@ -139,6 +139,7 @@ pub(super) struct SuffixMark {
     marked: bool,
     previous: Previous,
     capital_run_prefix: bool,
+    lone_capital: bool,
 }
 
 impl SuffixMark {
@@ -147,7 +148,7 @@ impl SuffixMark {
     }
 
     pub(super) fn holds_a_secret(self) -> bool {
-        self.marked || self.suffix == Suffix::Plural
+        self.marked || self.lone_capital || self.suffix == Suffix::Plural
     }
 
     fn holds_a_loose_secret(self) -> bool {
@@ -156,11 +157,11 @@ impl SuffixMark {
 
     pub(super) fn begin(&mut self, decoded: char) -> bool {
         if decoded.is_whitespace() {
-            self.suffix = Suffix::None;
             self.previous = Previous::Space;
             return false;
         }
-        if self.previous == Previous::Space {
+        if self.previous == Previous::Space && !is_name_separator(decoded) {
+            self.suffix = Suffix::None;
             self.marked = false;
         }
         true
@@ -173,8 +174,13 @@ impl SuffixMark {
 
     fn opens_a_plural(self, piece: SuffixPiece) -> bool {
         self.suffix == Suffix::None
+            && !self.lone_capital
             && self.previous.is_inside_a_word()
             && matches!(piece.step, Step::LetterE | Step::LetterS)
+    }
+
+    fn opens_with_an_s(self, piece: SuffixPiece) -> bool {
+        self.opens_a_plural(piece) && piece.step == Step::LetterS
     }
 
     fn breaks_the_word(self, piece: SuffixPiece) -> bool {
@@ -197,6 +203,17 @@ impl SuffixMark {
         piece.shape == Shape::Lower && self.previous == Previous::CapitalRun
     }
 
+    fn leaves_a_lone_capital(self, piece: SuffixPiece, prefix: Prefix) -> bool {
+        if piece.separator {
+            return self.lone_capital;
+        }
+        if self.lone_capital || self.opens_with_an_s(piece) || !self.extends_a_capital_run(piece) {
+            return false;
+        }
+        let ends_an_ordinary_word = piece.step == Step::LetterE && !prefix.is_strict();
+        self.holds_a_loose_secret() || (prefix.is_loose() && !ends_an_ordinary_word)
+    }
+
     pub(super) fn push(&mut self, piece: SuffixPiece, prefix: Prefix) {
         let follows_a_secret = self.holds_a_loose_secret() || prefix.is_loose();
         if self.breaks_the_word(piece) && follows_a_secret {
@@ -209,6 +226,7 @@ impl SuffixMark {
             self.capital_run_prefix = follows_a_secret;
         }
         let opens = self.opens_a_plural(piece);
+        let lone_capital = self.leaves_a_lone_capital(piece, prefix);
         self.suffix = match (self.suffix, piece.step) {
             (Suffix::None, Step::LetterE) if opens && prefix.is_strict() => Suffix::PluralE,
             (Suffix::None, Step::LetterE) if opens && prefix.is_loose() => Suffix::OrdinaryPluralE,
@@ -219,6 +237,7 @@ impl SuffixMark {
             (Suffix::Plural | Suffix::OrdinaryPlural, _) if piece.separator => self.suffix,
             _ => Suffix::None,
         };
+        self.lone_capital = lone_capital;
         self.previous = self.previous.after(piece);
     }
 }

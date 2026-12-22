@@ -5,12 +5,13 @@ use std::mem;
 use std::sync::LazyLock;
 
 use super::keyed::{
-    ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_key_character, is_name_separator,
+    FIELD_WORDS, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_key_character,
+    is_name_separator,
 };
 use crate::confusables::skeleton_of;
 use pieces::{FoldedPiece, Pieces, leet_letter, leet_symbol};
 use suffix::{Prefix, SuffixMark, SuffixPiece};
-use tail::FoldedTail;
+use tail::{FoldedTail, Spellings};
 use unescaper::Unescaper;
 
 pub(super) mod pieces;
@@ -293,9 +294,25 @@ impl KeyNames {
         NAME_SCANS.with(|scans| scans.set(scans.get().saturating_add(1)));
         names_a_secret_key(&self.whole)
             || self.last_word.ends_with_a_pass_word_outside(ordinary)
+            || self.names_a_field_of_a_secret()
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
             || self.suffix.holds_a_secret()
+    }
+
+    fn names_a_field_of_a_secret(&self) -> bool {
+        self.last_word.any_tail(is_a_field_of_a_pass_word)
+            || self.ends_on_fields_glued_to_a_secret()
+            || (self.restarts.seen && self.after_last_symbol.any_tail(is_a_field_of_a_pass_word))
+    }
+
+    fn ends_on_fields_glued_to_a_secret(&self) -> bool {
+        let last_word = self.last_word.longest();
+        self.whole.any_tail(|whole| {
+            whole.any_run_of(&FIELD_SPELLINGS, |fields| {
+                whole.holds_a_name_glued_before(SECRET_WORDS, fields, last_word)
+            })
+        })
     }
 }
 
@@ -333,12 +350,25 @@ impl KeyRun {
     }
 }
 
+fn is_a_field_of_a_pass_word(name: &FoldedTail) -> bool {
+    name.is_held_whole()
+        && name.any_run_of(&FIELD_SPELLINGS, |fields| {
+            name.is_only_a_name_before(PASS_WORDS, fields)
+        })
+}
+
 fn names_a_secret_key(key: &Readings) -> bool {
     key.could_hold_a_name() && (key.ends_with_any(SECRET_WORDS) || key.is_any(PASS_WORDS))
 }
 
 static ORDINARY_PASS_SKELETONS: LazyLock<Box<[String]>> =
     LazyLock::new(|| ORDINARY_PASS_WORDS.iter().map(|word| skeleton_of(word)).collect());
+
+static FIELD_SPELLINGS: LazyLock<Spellings> = LazyLock::new(|| {
+    let plain = FIELD_WORDS.iter().copied().map(str::to_owned);
+    let folded = FIELD_WORDS.iter().map(|word| skeleton_of(word));
+    Spellings::new(plain.chain(folded))
+});
 
 static LONGEST_PASS_WORD: LazyLock<usize> = LazyLock::new(|| {
     PASS_WORDS

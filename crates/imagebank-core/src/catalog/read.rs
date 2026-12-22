@@ -6,6 +6,7 @@ use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use super::plan::plan_for;
 use super::row::{ENTRY_COLUMNS, ENTRY_JOINS, RawEntry};
 use super::{Catalog, from_millis, id_of, to_millis};
+use crate::author::Door;
 use crate::confusables::casefold;
 use crate::entry::{Entry, EntryId};
 use crate::error::{BankError, IndexAction, Missing};
@@ -37,10 +38,10 @@ impl Catalog {
             let page = Filter::from_query(query, choice.joins, choice.tag).after(query.after);
             let page_sql = format!("{} LIMIT ? OFFSET ?", page.ordered_entries_sql());
             let mut values = page.values;
-            values.push(SqlValue::Integer(i64::from(query.limit)));
+            values.push(SqlValue::Integer(i64::from(query.limit).saturating_add(1)));
             values.push(SqlValue::Integer(i64::from(query.offset)));
-            let entries = read_entries(connection, &page_sql, &values)?;
-            let next = next_cursor(&entries, query.limit);
+            let mut entries = read_entries(connection, &page_sql, &values)?;
+            let next = cut_to_page(&mut entries, query.limit);
             Ok(SearchPage { entries, total, next })
         })
     }
@@ -98,22 +99,24 @@ impl Catalog {
         self.read(IndexAction::Read, |connection| {
             entry_in(connection, id)?;
             let mut statement = connection.prepare(
-                "SELECT at, actor, field, before, after FROM journal WHERE entry_id = ? ORDER BY id",
+                "SELECT at, actor, via, field, before, after FROM journal WHERE entry_id = ? ORDER BY id",
             )?;
             let rows = statement.query_map([id.get()], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
                     row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, String>(3)?,
                     row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<String>>(5)?,
                 ))
             })?;
             rows.map(|row| {
-                let (at, actor, field, before, after) = row?;
+                let (at, actor, via, field, before, after) = row?;
                 Ok(JournalRow {
                     at: from_millis(at)?,
                     actor: actor.parse()?,
+                    via: via.map(|door| stored_door(&door)).transpose()?,
                     field: JournalField::parse_stored(&field)
                         .ok_or_else(|| BankError::corrupt(format!("journal field `{field}`")))?,
                     before,
@@ -300,9 +303,15 @@ pub(super) fn search_plan(connection: &Connection, query: &SearchQuery) -> Resul
     Ok(lines.join("\n"))
 }
 
-fn next_cursor(entries: &[Entry], limit: u32) -> Option<Cursor> {
-    let full = usize::try_from(limit).is_ok_and(|limit| entries.len() >= limit);
-    entries.last().filter(|_| full).map(|last| Cursor {
+fn stored_door(text: &str) -> Result<Door, BankError> {
+    Door::parse_stored(text).ok_or_else(|| BankError::corrupt(format!("journal door `{text}`")))
+}
+
+fn cut_to_page(entries: &mut Vec<Entry>, limit: u32) -> Option<Cursor> {
+    let limit = usize::try_from(limit).unwrap_or(usize::MAX);
+    let more = entries.len() > limit;
+    entries.truncate(limit);
+    entries.last().filter(|_| more).map(|last| Cursor {
         created_at: last.created_at,
         id: last.id,
     })

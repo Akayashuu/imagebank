@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::annotation::{Annotation, AnnotationChange};
+use crate::author::Author;
 use crate::blob::{BlobStore, Garbage, GcReport};
 use crate::catalog::Catalog;
 use crate::entry::{Entry, EntryId, NewEntry};
@@ -16,18 +17,12 @@ use crate::listing::{
     CollectionSummary, JournalRow, MAX_PAGE, ProjectCollections, ProjectSummary, SearchPage, SearchQuery,
 };
 use crate::lock::{LockAnchor, hand_over, lock_exclusive_within, lock_shared_within, lock_sweep_within};
-use crate::name::{Actor, Slug};
+use crate::name::Slug;
 use crate::root::PinnedDir;
 use crate::text::{MAX_SEARCH_TEXT_BYTES, check_text};
 
 pub use crate::added::Added;
-pub(crate) use crate::staged::{ScrubbedEntry, StagedImage};
-
-#[derive(Debug)]
-pub(crate) struct ChunkOutcome {
-    pub(crate) outcomes: Vec<Result<Option<Entry>, BankError>>,
-    pub(crate) leftovers: Vec<ImageHash>,
-}
+pub(crate) use crate::staged::{ChunkOutcome, ScrubbedEntry, StagedImage};
 
 const INDEX_FILE: &str = "imagebank.db";
 pub(crate) const BLOB_DIR: &str = "blobs";
@@ -148,8 +143,13 @@ impl Bank {
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
     ///
     /// Secrets in the generation are dropped or redacted first, as [`Bank::add_reporting`] reports.
-    pub fn add(&self, bytes: impl AsRef<[u8]>, entry: &NewEntry, actor: &Actor) -> Result<Entry, BankError> {
-        self.add_reporting(bytes, entry, actor).map(|added| added.entry)
+    pub fn add<'actor>(
+        &self,
+        bytes: impl AsRef<[u8]>,
+        entry: &NewEntry,
+        author: impl Into<Author<'actor>>,
+    ) -> Result<Entry, BankError> {
+        self.add_reporting(bytes, entry, author).map(|added| added.entry)
     }
 
     /// Stores an image like [`Bank::add`] and reports what was dropped or redacted from its generation.
@@ -161,11 +161,11 @@ impl Bank {
     /// [`BankError::Conflict`] when the name is taken in that collection,
     /// [`BankError::Confusable`] when another name there reads the same, and
     /// [`BankError::Io`] or [`BankError::Database`] when storage fails.
-    pub fn add_reporting(
+    pub fn add_reporting<'actor>(
         &self,
         bytes: impl AsRef<[u8]>,
         entry: &NewEntry,
-        actor: &Actor,
+        author: impl Into<Author<'actor>>,
     ) -> Result<Added, BankError> {
         let bytes = bytes.as_ref();
         let image = ImageInfo::read(bytes)?;
@@ -178,7 +178,7 @@ impl Bank {
         let outcome = self
             .blobs
             .put_all([(&image, bytes)], &mut written)
-            .and_then(|()| self.catalog.add_entry(&entry, &image, actor));
+            .and_then(|()| self.catalog.add_entry(&entry, &image, author.into()));
         drop(writing);
         match outcome {
             Ok(added) => Ok(Added {
@@ -192,7 +192,11 @@ impl Bank {
         }
     }
 
-    pub(crate) fn add_chunk(&self, chunk: &[StagedImage], actor: &Actor) -> Result<ChunkOutcome, BankError> {
+    pub(crate) fn add_chunk(
+        &self,
+        chunk: &[StagedImage],
+        author: Author<'_>,
+    ) -> Result<ChunkOutcome, BankError> {
         let writing = lock_shared_within(&self.anchor, SHARED_LOCK_WAIT)?;
         let items: Vec<(&NewEntry, &ImageInfo)> = chunk
             .iter()
@@ -207,7 +211,7 @@ impl Bank {
                     .map(|staged| (&staged.image, staged.bytes.as_slice())),
                 &mut written,
             )
-            .and_then(|()| self.catalog.add_entries(&items, actor));
+            .and_then(|()| self.catalog.add_entries(&items, author));
         drop(writing);
         match outcomes {
             Ok(outcomes) => {
@@ -315,13 +319,13 @@ impl Bank {
     ///
     /// Returns [`BankError::Input`] when the change moves more tags or a longer note than the bank
     /// accepts, and [`BankError::NotFound`] when no entry has that id.
-    pub fn annotate(
+    pub fn annotate<'actor>(
         &self,
         id: EntryId,
         change: &AnnotationChange,
-        actor: &Actor,
+        author: impl Into<Author<'actor>>,
     ) -> Result<Annotation, BankError> {
-        self.catalog.annotate(id, change, actor)
+        self.catalog.annotate(id, change, author.into())
     }
 
     /// The journal of an entry, oldest first.

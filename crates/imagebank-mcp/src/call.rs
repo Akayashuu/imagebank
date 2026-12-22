@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use imagebank_core::{
-    Actor, AnnotationChange, Bank, BankError, Cursor, DEFAULT_PAGE, EntryId, EntryName, Generation,
+    AnnotationChange, Author, Bank, BankError, Cursor, DEFAULT_PAGE, EntryId, EntryName, Generation,
     ImportOptions, NewEntry, Origin, Rating, SearchQuery, Slug, Status, source_label,
 };
 use serde::de::DeserializeOwned;
@@ -79,6 +79,7 @@ struct AnnotateArgs {
     status: Option<Status>,
     rating: Option<Rating>,
     note: Option<String>,
+    note_if_empty: Option<String>,
     #[serde(default)]
     tags_add: Vec<Slug>,
     #[serde(default)]
@@ -98,13 +99,13 @@ struct ImportArgs {
 pub(crate) fn call(
     bank: &Bank,
     roots: &AllowedRoots,
-    actor: &Actor,
+    author: Author<'_>,
     name: &str,
     arguments: Value,
 ) -> Result<Answer, ToolError> {
     match name {
         "bank_get" => get(bank, arguments),
-        _ => call_json(bank, roots, actor, name, arguments)
+        _ => call_json(bank, roots, author, name, arguments)
             .map(|content| Answer::Json(json!({"content": content, "isError": false}))),
     }
 }
@@ -127,7 +128,7 @@ fn get(bank: &Bank, arguments: Value) -> Result<Answer, ToolError> {
 fn call_json(
     bank: &Bank,
     roots: &AllowedRoots,
-    actor: &Actor,
+    author: Author<'_>,
     name: &str,
     arguments: Value,
 ) -> Result<Vec<Value>, ToolError> {
@@ -149,7 +150,7 @@ fn call_json(
             let admitted = roots.admit(&args.path)?;
             let bytes = admitted.read_image()?;
             let entry = new_entry(args, admitted.relative())?;
-            Ok(vec![text(&bank.add_reporting(&bytes, &entry, actor)?)])
+            Ok(vec![text(&bank.add_reporting(&bytes, &entry, author)?)])
         }
         "bank_annotate" => {
             let args: AnnotateArgs = parse(arguments)?;
@@ -157,10 +158,11 @@ fn call_json(
                 status: args.status,
                 rating: args.rating,
                 note: args.note,
+                note_if_empty: args.note_if_empty,
                 tags_add: args.tags_add,
                 tags_remove: args.tags_remove,
             };
-            Ok(vec![text(&bank.annotate(args.id, &change, actor)?)])
+            Ok(vec![text(&bank.annotate(args.id, &change, author)?)])
         }
         "bank_history" => {
             let args: IdArgs = parse(arguments)?;
@@ -181,7 +183,7 @@ fn call_json(
                 admitted.root(),
                 admitted.relative(),
                 &options,
-                actor,
+                author,
             )?)])
         }
         _unknown => Err(ToolError::Unknown),

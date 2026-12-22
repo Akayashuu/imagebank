@@ -6,6 +6,7 @@ use serde::{Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::annotation::{Rating, Status};
+use crate::author::Door;
 use crate::entry::{Entry, EntryId};
 use crate::error::InvalidInput;
 use crate::name::{Actor, Slug};
@@ -131,7 +132,7 @@ pub struct SearchPage {
     pub entries: Vec<Entry>,
     /// How many entries match in all pages, counted only for a first page (no [`SearchQuery::after`]).
     pub total: Option<u64>,
-    /// Where the next page starts, when this page is full; pass it as [`SearchQuery::after`].
+    /// Where the next page starts, when another entry follows this page; pass it as [`SearchQuery::after`].
     pub next: Option<Cursor>,
 }
 
@@ -224,6 +225,8 @@ pub struct JournalRow {
     pub at: Timestamp,
     /// Who.
     pub actor: Actor,
+    /// Through which door, absent when the row was written without one.
+    pub via: Option<Door>,
     /// What.
     pub field: JournalField,
     /// The value before, absent for an addition.

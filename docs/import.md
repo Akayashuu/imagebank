@@ -366,7 +366,25 @@ is redacted and the key is recorded as holding a credential:
   so `passwordꓲ: x` loses `x`. An all caps secret word followed by a camelCase
   word counts the same way, the last capital of the run starting the camel word:
   `PASSWORDValue`, `TOKENId` and `APIKEYValue` name a secret, while `TOKENizer`
-  is kept. The suffix is read on the folded name, so a letter that folds to `s`
+  is kept. One capital alone at the end of an all caps secret word is a label,
+  not the start of a longer word, so `PASSWORDA`, `TOKENX`, `SECRETZ`,
+  `PASSWORDA2` and `PASSWORDAValue` name a secret. A second capital continues
+  the word, and a word that stays in capitals to its end is kept (`TOKENIZER`,
+  `SECRETARY`, `PASSPORT`), while one that turns to lowercase is not
+  (`TOKENIZer`, `PASSWORDABvalue`). One or two words of a closed list glued to a
+  secret word or to its plural name a field of that secret, so they name a
+  secret in any case, even though their letters would continue the word: `code`,
+  `data`, `file`, `hash`, `id`, `key`, `name`, `path`, `salt`, `string`, `text`,
+  `url` and `value` (`PASSWORDHASH`, `passwordhash`, `tokensfile`,
+  `TOKENKEYVALUE`, `passwordfilename`, `API_KEYID`). Any other glued word keeps
+  its value (`PASSWORDAB`), and so do three field words in a row. After `pass`
+  or `pwd` the rule holds only when they start the word, so `COMPASSDATA: x` is
+  kept, and it needs the words glued, so `the token value: x` and `token sid: x`
+  are kept. The `E` that follows one of the ordinary words listed above
+  (`impass`, `compass`) is not a label, so `IMPASSE: x` is kept. Some ordinary
+  words end on a lone capital and lose their value: `PASSE`, `PASSE-PARTOUT`,
+  `PASSY`, `SECRETE` and `BIPASSE`.
+  The suffix is read on the folded name, so a letter that folds to `s`
   or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit that folds to one (`²`,
   `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x` lose `x`. A code point the
   fold drops (a zero width space, a combining accent, a soft hyphen, a tatweel)

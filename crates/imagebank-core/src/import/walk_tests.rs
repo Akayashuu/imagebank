@@ -5,9 +5,9 @@ use std::os::unix::fs::symlink;
 use rustix::fs::{Mode, OFlags, mkdirat, open, openat};
 
 use super::*;
-use crate::SearchQuery;
 use crate::error::Refusal;
 use crate::image::fixture::png;
+use crate::{Actor, SearchQuery};
 
 #[test]
 fn a_refused_path_gives_an_import_reason_that_never_names_it() {

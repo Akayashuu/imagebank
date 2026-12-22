@@ -128,6 +128,7 @@ impl ErrorSamples {
             },
             InvalidInput::OptionsTooDeep { max: 32 },
             InvalidInput::NoteTooLong { bytes: 99, max: 32 },
+            InvalidInput::TwoNotes,
             InvalidInput::ScanTooLarge { limit: 10 },
             InvalidInput::NothingToImport {
                 path: HostText::path("batch").into(),
