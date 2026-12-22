@@ -83,7 +83,7 @@ impl Run {
     }
 
     fn worst(&self) -> Duration {
-        self.slowest().map(|write| write.waited).unwrap_or_default()
+        self.slowest().map_or_default(|write| write.waited)
     }
 }
 
@@ -211,8 +211,7 @@ fn evidence(run: &Run) -> String {
     );
     let overlapping = run
         .slowest()
-        .map(|write| overlapping_holds(&run.holds, write))
-        .unwrap_or_default();
+        .map_or_default(|write| overlapping_holds(&run.holds, write));
     format!(
         "{slowest}\n{overlapping}\nsweep elapsed {:?}, failures {}\n{}",
         run.elapsed,
