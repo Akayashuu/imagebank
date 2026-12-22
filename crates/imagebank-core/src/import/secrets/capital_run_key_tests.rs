@@ -92,3 +92,47 @@ fn a_lone_capital_after_a_secret_word_does_not_reach_past_the_next_word() {
     let text = "my PASSWORDA note, nothing more";
     assert_eq!(scrub(text), text);
 }
+
+const FIELD_KEYS: [&str; 16] = [
+    "PASSWORDHASH: ",
+    "APIKEYID: ",
+    "TOKENKEY: ",
+    "SECRETHASH: ",
+    "PWDHASH: ",
+    "PASSHASH=",
+    "DB_PASSKEY=",
+    "API_KEYID: ",
+    "AUTHORIZATIONSTRING: ",
+    "PASSWORDHASHES: ",
+    "PASSWORDHASHB: ",
+    "TOKENIDValue: ",
+    "\"PASSWORDSALT\": \"",
+    "PASSWORDH\u{0410}SH: ",
+    "passwordhash: ",
+    "secretkeyid=",
+];
+
+#[test]
+fn a_secret_word_glued_to_the_name_of_one_of_its_fields_names_a_key() {
+    let leaking: Vec<String> = FIELD_KEYS
+        .iter()
+        .map(|key| format!("{key}{MARKER}"))
+        .filter(|text| scrub(text).contains(MARKER))
+        .collect();
+    assert_eq!(leaking, Vec::<String>::new());
+}
+
+#[test]
+fn a_field_word_that_no_secret_word_is_glued_to_does_not_name_a_key() {
+    for text in [
+        "TOKENIDEA: some",
+        "TOKENKEYBOARD: azerty",
+        "COMPASSDATA: north",
+        "the token value: five",
+        "pass text: north",
+        "FILEHASH: abc",
+        "PASSWORDAB: kept",
+    ] {
+        assert_eq!(scrub(text), text);
+    }
+}

@@ -157,11 +157,11 @@ impl SuffixMark {
 
     pub(super) fn begin(&mut self, decoded: char) -> bool {
         if decoded.is_whitespace() {
-            self.suffix = Suffix::None;
             self.previous = Previous::Space;
             return false;
         }
-        if self.previous == Previous::Space {
+        if self.previous == Previous::Space && !is_name_separator(decoded) {
+            self.suffix = Suffix::None;
             self.marked = false;
         }
         true

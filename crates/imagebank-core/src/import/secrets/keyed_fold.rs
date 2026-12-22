@@ -5,7 +5,8 @@ use std::mem;
 use std::sync::LazyLock;
 
 use super::keyed::{
-    ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_key_character, is_name_separator,
+    FIELD_WORDS, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, as_key_symbol, is_key_character,
+    is_name_separator,
 };
 use crate::confusables::skeleton_of;
 use pieces::{FoldedPiece, Pieces, leet_letter, leet_symbol};
@@ -293,9 +294,25 @@ impl KeyNames {
         NAME_SCANS.with(|scans| scans.set(scans.get().saturating_add(1)));
         names_a_secret_key(&self.whole)
             || self.last_word.ends_with_a_pass_word_outside(ordinary)
+            || self.names_a_field_of_a_secret()
             || (self.restarts.seen && names_a_secret_key(&self.after_last_symbol))
             || self.restarts.hold_a_pass_word()
             || self.suffix.holds_a_secret()
+    }
+
+    fn names_a_field_of_a_secret(&self) -> bool {
+        self.last_word.any_tail(|last_word| {
+            is_a_field_of_a_pass_word(last_word) || self.is_a_field_glued_to_a_secret(last_word)
+        }) || (self.restarts.seen && self.after_last_symbol.any_tail(is_a_field_of_a_pass_word))
+    }
+
+    fn is_a_field_glued_to_a_secret(&self, last_word: &FoldedTail) -> bool {
+        last_word.candidates(FIELD_WORDS).any(|field| {
+            last_word.ends_inside_a_word_with(field)
+                && self
+                    .whole
+                    .any_tail(|whole| whole.ends_with_a_compound(SECRET_WORDS, field))
+        })
     }
 }
 
@@ -331,6 +348,11 @@ impl KeyRun {
     fn names_a_secret(&self) -> bool {
         self.finish().names_a_secret()
     }
+}
+
+fn is_a_field_of_a_pass_word(name: &FoldedTail) -> bool {
+    name.candidates(FIELD_WORDS)
+        .any(|field| name.is_a_compound(PASS_WORDS, field))
 }
 
 fn names_a_secret_key(key: &Readings) -> bool {

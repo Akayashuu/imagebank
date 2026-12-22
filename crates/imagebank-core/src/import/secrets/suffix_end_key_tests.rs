@@ -48,3 +48,27 @@ fn whitespace_inside_a_quoted_key_after_a_secret_suffix_still_names_the_key() {
     ];
     assert_eq!(leaking(&texts), Vec::<String>::new());
 }
+
+#[test]
+fn a_separator_look_alike_after_a_space_does_not_drop_the_suffix_before_it() {
+    let texts = [
+        "password2 \u{02cd}: ",
+        "passwords \u{02cd}: ",
+        "PASSWORD\u{0410} \u{02cd}: ",
+        "tokens \u{30fc} \u{02cd}: ",
+        "password2 \u{02cd}name: ",
+    ]
+    .map(|key| format!("{key}{MARKER}"));
+    assert_eq!(leaking(&texts), Vec::<String>::new());
+}
+
+#[test]
+fn a_word_after_a_space_drops_the_suffix_before_it() {
+    for text in [
+        "password2 note: north",
+        "passwords note: north",
+        "passwords \u{02cd}note: north",
+    ] {
+        assert_eq!(scrub(text), text);
+    }
+}

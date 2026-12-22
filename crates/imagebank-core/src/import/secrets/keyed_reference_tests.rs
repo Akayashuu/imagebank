@@ -3,8 +3,8 @@ use icu_properties::props::GeneralCategory;
 use unicode_normalization::UnicodeNormalization;
 
 use super::keyed::{
-    LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character, is_ignorable,
-    is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
+    FIELD_WORDS, LineBreaks, ORDINARY_PASS_WORDS, PASS_WORDS, SECRET_WORDS, cover, hex_character,
+    is_ignorable, is_key_character, is_name_separator, is_separator, keyed_spans, value_after,
 };
 use super::keyed_fold::pieces::{decimal_value, unmarked_skeleton};
 use crate::confusables::skeleton_of;
@@ -22,7 +22,7 @@ const TOKENS: &[&str] = &[
     "\u{0282}", "\u{0e46}", "pa$$", "P@$$", "\u{2474}", "\u{33b1}", "\u{2122}", "\u{0140}", "\u{a4d3}",
     "\u{20ae}", "\u{0431}", "\u{03b8}", "\u{a78c}", "\u{0586}", "\u{3112}", "\u{c544}", "\u{0675}",
     "\u{fc51}", "\u{1e9a}", "\u{a4f2}", "\u{02cd}", "\u{30fc}", "\u{ff70}", "\u{0410}", "\u{ff21}",
-    "\u{2160}", "\u{2100}",
+    "\u{2160}", "\u{2100}", "HASH", "ID", "KEY", "hash", "api",
 ];
 
 const REFERENCE_DASHES: [char; 22] = [
@@ -176,7 +176,10 @@ fn reference_last_word_start(decoded: &str) -> usize {
     decoded
         .char_indices()
         .rev()
-        .find(|(_, character)| character.is_whitespace())
+        .find(|(index, character)| {
+            let next_word = decoded.get(*index..).unwrap_or_default().trim_start();
+            character.is_whitespace() && next_word.starts_with(|first| !is_name_separator(first))
+        })
         .map_or(0, |(index, character)| index.saturating_add(character.len_utf8()))
 }
 
@@ -385,8 +388,18 @@ fn reference_reads_as_written(decoded: &str, ordinary: &[&str]) -> bool {
         .unwrap_or_default();
     let last_word = reference_fold_name(raw_last_word);
     PASS_WORDS.contains(&joined.as_str())
+        || reference_ends_on_a_field(&joined, &last_word)
         || (PASS_WORDS.iter().any(|word| last_word.ends_with(word))
             && !ordinary.iter().any(|word| skeleton_of(word) == last_word))
+}
+
+fn reference_ends_on_a_field(joined: &str, last_word: &str) -> bool {
+    FIELD_WORDS.iter().any(|field| {
+        let glued = last_word.strip_suffix(field).unwrap_or_default();
+        let before = joined.strip_suffix(field).unwrap_or_default();
+        PASS_WORDS.contains(&glued)
+            || (!glued.is_empty() && SECRET_WORDS.iter().any(|word| before.ends_with(word)))
+    })
 }
 
 fn reference_fold_name(decoded: &str) -> String {
