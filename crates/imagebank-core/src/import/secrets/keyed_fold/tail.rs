@@ -53,8 +53,10 @@ impl FoldedTail {
     }
 
     fn lengths_before(&self, words: &[String], trailing: usize) -> impl Iterator<Item = usize> {
+        let last = self.back_by(trailing);
         words
             .iter()
+            .filter(move |word| last.is_some_and(|last| word.ends_with(last)))
             .filter(move |word| self.ends_with_before(word, trailing))
             .map(move |word| word.chars().count().saturating_add(trailing))
     }
