@@ -371,15 +371,15 @@ is redacted and the key is recorded as holding a credential:
   `PASSWORDA2` and `PASSWORDAValue` name a secret. A second capital continues
   the word, and a word that stays in capitals to its end is kept (`TOKENIZER`,
   `SECRETARY`, `PASSPORT`), while one that turns to lowercase is not
-  (`TOKENIZer`, `PASSWORDABvalue`). The `E` that ends a word where `PASS`
-  follows other letters is not a label, so `IMPASSE: x` is kept. Some ordinary
-  words end on a lone capital and lose their value: `PASSE`, `PASSE-PARTOUT`,
-  `PASSY`, `SECRETE` and `BIPASSE`. The suffix is read on the folded name, so a
-  letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a plural and a digit
-  that folds to one (`²`, `₂`, `①`) is a digit: `passwordѕ: x` and `pass²=x`
-  lose `x`. A code point the fold drops (a zero width space, a combining accent,
-  a soft hyphen, a tatweel)
-  does not break the word, so `password\u200bValue: x` loses `x`. A lowercase
+  (`TOKENIZer`, `PASSWORDABvalue`). The `E` that follows one of the ordinary
+  words listed above (`impass`, `compass`) is not a label, so `IMPASSE: x` is
+  kept. Some ordinary words end on a lone capital and lose their value: `PASSE`,
+  `PASSE-PARTOUT`, `PASSY`, `SECRETE` and `BIPASSE`. The suffix is read on the
+  folded name, so a letter that folds to `s` or `e` (`ｓ`, `ѕ`, `ſ`, `ś`) is a
+  plural and a digit that folds to one (`²`, `₂`, `①`) is a digit:
+  `passwordѕ: x` and `pass²=x` lose `x`. A code point the fold drops (a zero
+  width space, a combining accent, a soft hyphen, a tatweel) does not break the
+  word, so `password\u200bValue: x` loses `x`. A lowercase
   suffix that is not a plural does not: `tokenizer: bpe`, `secretary: Ann`,
   `passport: blue` and `passwordless: true` are kept. The suffix ends at
   whitespace, so `a passwordManager daily, x` is kept. A letter of a script
