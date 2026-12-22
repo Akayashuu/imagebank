@@ -52,11 +52,11 @@ fn a_cursor_walk_visits_every_entry_once_in_the_order_of_one_page() -> Result<()
 }
 
 #[test]
-fn a_full_last_page_is_followed_by_one_empty_page_and_no_cursor() -> Result<(), BankError> {
+fn a_full_last_page_has_no_next_cursor() -> Result<(), BankError> {
     let (_directory, bank) = filled(6)?;
     let (walked, sizes) = walk(&bank, 3, 6)?;
     assert_eq!(walked.len(), 6);
-    assert_eq!(sizes, vec![3, 3, 0]);
+    assert_eq!(sizes, vec![3, 3]);
     Ok(())
 }
 

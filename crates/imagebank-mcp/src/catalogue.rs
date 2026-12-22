@@ -55,7 +55,7 @@ pub(crate) fn tools() -> Value {
         ),
         tool(
             "bank_history",
-            "The journal of one entry, oldest first: who changed what, from what, to what.",
+            "The journal of one entry, oldest first: who changed what through which door, from what, to what.",
             &json!({"id": {"type": "integer", "minimum": 1}}),
             &["id"],
         ),
@@ -149,6 +149,7 @@ fn annotate_change() -> Value {
         "status": {"enum": STATUSES},
         "rating": rating(),
         "note": {"type": "string", "description": "an empty text clears it"},
+        "note_if_empty": {"type": "string", "description": "written only when the entry holds no note; not with note"},
         "tags_add": tags(),
         "tags_remove": tags()
     })

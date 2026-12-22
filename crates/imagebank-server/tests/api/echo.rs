@@ -44,6 +44,56 @@ async fn a_body_that_does_not_fit_is_answered_without_its_text() {
 }
 
 #[tokio::test]
+async fn a_body_that_does_not_fit_names_the_published_field_at_fault() {
+    let (_directory, app) = app();
+    let entry = |extra: Value| {
+        let mut entry = json!({"project": "enderbot", "collection": "pets"});
+        entry
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        upload(&png(1), "casino_a.png", &entry)
+    };
+    let requests = [
+        (
+            json_post("/v1/projects", format!("{{\"name\": \"{MARKER} \"}}")),
+            " at `name`",
+        ),
+        (
+            entry(json!({"annotation": {"tags_add": ["casino", MARKER, "No Slug"]}})),
+            " at `annotation.tags_add[2]`",
+        ),
+        (
+            entry(json!({"generation": {"generator": "pixellab", "seed": MARKER}})),
+            " at `generation.seed`",
+        ),
+        (entry(json!({"annotation": {MARKER: 1}})), " at `annotation`"),
+        (entry(json!({MARKER: {"rating": 9}})), ""),
+    ];
+    for (request, field) in requests {
+        let (status, bytes) = send(&app, request).await;
+        assert_quiet(status, &bytes);
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body["error"]["message"],
+            format!("the body does not fit the request{field}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_entry_part_followed_by_more_text_is_refused() {
+    let (_directory, app) = app();
+    let whole = json!({"project": "enderbot", "collection": "pets"}).to_string();
+    let (status, bytes) = send(
+        &app,
+        upload(&png(1), "casino_a.png", &format!("{whole} {MARKER}")),
+    )
+    .await;
+    assert_quiet(status, &bytes);
+}
+
+#[tokio::test]
 async fn a_bad_entry_id_is_answered_without_its_text() {
     let (_directory, app) = app();
     let annotate = Request::patch(format!("/v1/entries/{MARKER}/annotation"))

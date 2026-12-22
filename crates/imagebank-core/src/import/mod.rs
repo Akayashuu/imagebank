@@ -16,13 +16,14 @@ pub use self::report::{DroppedKeys, ImportFailure, ImportReport};
 use self::secrets::Redaction;
 use self::tree::Tree;
 use crate::annotation::AnnotationChange;
+use crate::author::Author;
 use crate::bank::{Bank, ScrubbedEntry, StagedImage};
 use crate::confusables::skeleton_of;
 use crate::entry::{NewEntry, Origin, source_label};
 use crate::error::{BankError, FileAction, InvalidInput};
 use crate::file::{HeldRoot, Kind};
 use crate::image::{ImageInfo, MAX_IMAGE_BYTES};
-use crate::name::{Actor, Slug};
+use crate::name::Slug;
 
 pub(super) const MANIFEST_FILE: &str = "manifest.json";
 pub(super) const LINK_NOT_FOLLOWED: &str =
@@ -89,11 +90,11 @@ impl Bank {
     /// Returns [`BankError::Input`] when the folder holds no image, and
     /// [`BankError::Io`] or [`BankError::Database`] when reading or writing
     /// fails. A file that is not a valid image is reported, not fatal.
-    pub fn import(
+    pub fn import<'actor>(
         &self,
         root: &Path,
         options: &ImportOptions,
-        actor: &Actor,
+        author: impl Into<Author<'actor>>,
     ) -> Result<ImportReport, BankError> {
         let absolute = root
             .canonicalize()
@@ -104,7 +105,7 @@ impl Bank {
             )));
         }
         let held = HeldRoot::open(&absolute)?;
-        self.import_within(&held, Path::new(""), options, actor)
+        self.import_within(&held, Path::new(""), options, author.into())
     }
 
     /// Imports a folder of an admitted root; every step walks from the root.
@@ -116,14 +117,14 @@ impl Bank {
     ///
     /// Returns [`BankError::Refused`] when a link is on the way to a folder the
     /// walk starts from, and otherwise the errors of [`Bank::import`].
-    pub fn import_held(
+    pub fn import_held<'actor>(
         &self,
         root: &HeldRoot,
         folder: &Path,
         options: &ImportOptions,
-        actor: &Actor,
+        author: impl Into<Author<'actor>>,
     ) -> Result<ImportReport, BankError> {
-        self.import_within(root, folder, options, actor)
+        self.import_within(root, folder, options, author.into())
     }
 
     fn import_within(
@@ -131,7 +132,7 @@ impl Bank {
         root: &HeldRoot,
         folder: &Path,
         options: &ImportOptions,
-        actor: &Actor,
+        author: Author<'_>,
     ) -> Result<ImportReport, BankError> {
         let tree = Tree::new(root, folder);
         let discovery = discover(&tree)?;
@@ -145,7 +146,7 @@ impl Bank {
         report.dry_run = options.dry_run;
         for batch in discovery.batches {
             let added_before = report.added;
-            self.import_batch(&tree, &batch, options, actor, &mut report)?;
+            self.import_batch(&tree, &batch, options, author, &mut report)?;
             if report.added > added_before {
                 report.collections = report.collections.saturating_add(1);
             }
@@ -158,7 +159,7 @@ impl Bank {
         tree: &Tree<'_>,
         batch: &Batch,
         options: &ImportOptions,
-        actor: &Actor,
+        author: Author<'_>,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let manifest_path = batch.directory.join(MANIFEST_FILE);
@@ -189,10 +190,10 @@ impl Bank {
         for (path, named) in image_names(batch) {
             Self::import_image(&intake, &mut taken, path, named, &mut chunk, report);
             if chunk.is_full() {
-                self.flush_chunk(&mut chunk, actor, report)?;
+                self.flush_chunk(&mut chunk, author, report)?;
             }
         }
-        self.flush_chunk(&mut chunk, actor, report)
+        self.flush_chunk(&mut chunk, author, report)
     }
 
     fn describe_batch(
@@ -336,14 +337,14 @@ impl Bank {
     fn flush_chunk(
         &self,
         chunk: &mut Chunk,
-        actor: &Actor,
+        author: Author<'_>,
         report: &mut ImportReport,
     ) -> Result<(), BankError> {
         let staged = chunk.take();
         if staged.is_empty() {
             return Ok(());
         }
-        let stored = self.add_chunk(&staged, actor)?;
+        let stored = self.add_chunk(&staged, author)?;
         for hash in stored.leftovers {
             report.leave_for_gc(format!("blob {hash}: left for garbage collection"));
         }

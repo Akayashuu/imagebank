@@ -20,8 +20,8 @@ use axum::routing::{get, patch};
 use axum::{Extension, Json, Router};
 use futures_util::stream::{self, Stream};
 use imagebank_core::{
-    Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Entry, EntryId, FileAction,
-    ImageFormat, ImageHash, JournalRow, ProjectSummary, SearchPage, Slug,
+    Actor, Annotation, AnnotationChange, Bank, BankError, CollectionSummary, Door, Entry, EntryId,
+    FileAction, ImageFormat, ImageHash, JournalRow, ProjectSummary, SearchPage, Slug,
 };
 use serde::{Deserialize, Serialize};
 use tokio::fs::File;
@@ -313,7 +313,7 @@ async fn add(
     let added = task::spawn_blocking(move || {
         let _permit = permit;
         let _held = held;
-        bank.add_reporting(upload.bytes, &upload.entry, &actor)
+        bank.add_reporting(upload.bytes, &upload.entry, Door::Http.by(&actor))
     })
     .await??;
     Ok((StatusCode::CREATED, Json(added)).into_response())
@@ -337,7 +337,10 @@ async fn annotate(
     let actor = actor(&headers)?;
     let Json(change) = body?;
     Ok(Json(
-        blocking(bank, move |bank| bank.annotate(id, &change, &actor)).await?,
+        blocking(bank, move |bank| {
+            bank.annotate(id, &change, Door::Http.by(&actor))
+        })
+        .await?,
     ))
 }
 

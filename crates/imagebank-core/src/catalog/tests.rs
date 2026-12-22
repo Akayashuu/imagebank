@@ -49,7 +49,7 @@ fn add(catalog: &Catalog, collection: &str, name: &str) -> Result<(), BankError>
         annotation: AnnotationChange::default(),
     };
     let actor: Actor = "owner".parse().unwrap();
-    catalog.add_entry(&entry, &image, &actor).map(drop)
+    catalog.add_entry(&entry, &image, (&actor).into()).map(drop)
 }
 
 fn names_in(catalog: &Catalog, collection: &str) -> usize {
@@ -251,7 +251,8 @@ fn a_bank_keyed_before_the_final_sigma_rule_is_rekeyed_on_open() {
              ALTER TABLE entry DROP COLUMN name_casefold;
              ALTER TABLE generation DROP COLUMN prompt_casefold;
              ALTER TABLE generation DROP COLUMN negative_casefold;
-             ALTER TABLE annotation DROP COLUMN note_casefold;",
+             ALTER TABLE annotation DROP COLUMN note_casefold;
+             ALTER TABLE journal DROP COLUMN via;",
         )
         .unwrap();
     connection.pragma_update(None, "user_version", 3).unwrap();

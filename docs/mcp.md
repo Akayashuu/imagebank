@@ -33,8 +33,8 @@ proof of who made a change.
 | `bank_search` | finds entries; same filters as the HTTP search, and `after` takes the `next` of the previous page (a malformed one is a tool error); `total` is counted on the first page only and is `null` on a page read from `after` |
 | `bank_get` | one entry with its generation and annotation; `view: true` also returns the image itself so the agent can look at it |
 | `bank_add` | adds a local image file with its generation parameters and an optional first annotation |
-| `bank_annotate` | changes status, rating, note, tags of one entry; one change moves at most 256 tags, an entry holds at most 1024 tags, and a note holds at most 64 KiB; over any of these the tool answers an error and writes nothing |
-| `bank_history` | the journal of one entry |
+| `bank_annotate` | changes status, rating, note, tags of one entry; one change moves at most 256 tags, an entry holds at most 1024 tags, and a note holds at most 64 KiB; over any of these the tool answers an error and writes nothing; `note_if_empty` writes the note only when the entry holds none, and cannot come with `note` |
+| `bank_history` | the journal of one entry, each row with the door it came through (`via`: `cli`, `http`, `mcp`, or `null` on older rows) |
 | `bank_import` | imports a folder of generation batches ([import.md](import.md)) |
 
 Results are JSON text content. `bank_get` with `view: true` adds an `image`

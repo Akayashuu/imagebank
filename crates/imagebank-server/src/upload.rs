@@ -77,6 +77,13 @@ async fn received_part(mut field: Field<'_>, mut assembly: PartAssembly) -> Resu
     }
 }
 
+fn entry_form(text: &str) -> Result<EntryForm, ApiError> {
+    let mut json = serde_json::Deserializer::from_str(text);
+    let form = serde_path_to_error::deserialize(&mut json).map_err(|error| ApiError::misfit(&error))?;
+    json.end().map_err(ApiError::malformed)?;
+    Ok(form)
+}
+
 pub(crate) async fn read_upload(
     mut multipart: Multipart,
     declared_length: Option<usize>,
@@ -99,7 +106,7 @@ pub(crate) async fn read_upload(
             Some("entry") => {
                 let raw = received_part(field, PartAssembly::new(None, None)).await?;
                 let text = from_utf8(&raw.bytes).map_err(ApiError::malformed)?;
-                form = Some(serde_json::from_str::<EntryForm>(text).map_err(ApiError::malformed)?);
+                form = Some(entry_form(text)?);
             }
             Some(_) | None => {
                 return Err(ApiError::invalid(

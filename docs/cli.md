@@ -14,11 +14,11 @@ terminal. `--actor` defaults to `owner`.
 |---|---|
 | `projects` | lists projects with entry counts |
 | `collections <project>` | lists the collections of a project |
-| `add <file> --project <p> --collection <c> [--name] [--generator --prompt --negative --seed --size --model --options <json>] [--status --rating --tag… --note]` | adds an image |
+| `add <file> --project <p> --collection <c> [--name] [--generator --prompt --negative --seed --size --model --options <json>] [--status --rating --tag… --note \| --note-if-empty]` | adds an image |
 | `search [--project --collection --status… --tag… --min-rating --generator --seed --text --limit --offset --after <cursor>]` | finds entries |
 | `show <id>` | one entry in full |
-| `annotate <id> [--status --rating --note --tag… --untag…]` | changes the annotation |
-| `history <id>` | the journal of an entry |
+| `annotate <id> [--status --rating --note \| --note-if-empty --tag… --untag…]` | changes the annotation; `--note-if-empty` writes the note only when the entry holds none |
+| `history <id>` | the journal of an entry: when, who, through which door (`cli`, `http`, `mcp`, `-` when not recorded), the field and its change |
 | `import <dir> --project <p> [--generator <name>] [--dry-run]` | imports generation batches |
 | `export <project> <collection> <dir>` | writes the collection as `manifest.json` plus `sources/` |
 | `gc` | removes unreferenced blobs and leftover `.tmp` files |
@@ -27,8 +27,9 @@ terminal. `--actor` defaults to `owner`.
 
 `search` ends with `n of total entries` on a first page and `n entries` on a
 page read with `--after`, which does not count the matches again. It prints a
-`next<TAB><cursor>` line after the entries when the page is full. Pass that
-cursor to `--after` to read the following page. A malformed cursor exits 65.
+`next<TAB><cursor>` line after the entries when another entry follows the page.
+Pass that cursor to `--after` to read the following page. A malformed cursor
+exits 65.
 
 `add --options-file` reads its JSON from a file, or from stdin when given `-`,
 and reads at most 1 MiB: a longer one exits 65 before it is parsed.

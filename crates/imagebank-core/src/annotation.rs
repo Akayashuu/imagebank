@@ -137,6 +137,8 @@ pub struct AnnotationChange {
     pub rating: Option<Rating>,
     /// The new note; an empty text clears it.
     pub note: Option<String>,
+    /// The note to write only when the entry holds none; a note already there stays.
+    pub note_if_empty: Option<String>,
     /// Tags to add.
     pub tags_add: Vec<Slug>,
     /// Tags to remove.
@@ -191,7 +193,7 @@ impl Annotation {
             moved.push(FieldChange::moved(JournalField::Rating, &self.rating, &rating));
             self.rating = rating;
         }
-        if let Some(note) = change.note.as_ref().filter(|&note| *note != self.note) {
+        if let Some(note) = change.note_over(&self.note).filter(|&note| *note != self.note) {
             moved.push(FieldChange::moved(JournalField::Note, &self.note, &note));
             self.note.clone_from(note);
         }
@@ -231,13 +233,22 @@ impl AnnotationChange {
                 max: MAX_TAGS_PER_CHANGE,
             });
         }
-        match &self.note {
-            Some(note) if note.len() > MAX_NOTE_BYTES => Err(InvalidInput::NoteTooLong {
-                bytes: note.len(),
-                max: MAX_NOTE_BYTES,
-            }),
+        match (&self.note, &self.note_if_empty) {
+            (Some(_), Some(_)) => Err(InvalidInput::TwoNotes),
+            (Some(note), None) | (None, Some(note)) if note.len() > MAX_NOTE_BYTES => {
+                Err(InvalidInput::NoteTooLong {
+                    bytes: note.len(),
+                    max: MAX_NOTE_BYTES,
+                })
+            }
             _ => Ok(()),
         }
+    }
+
+    fn note_over(&self, held: &str) -> Option<&String> {
+        self.note
+            .as_ref()
+            .or_else(|| self.note_if_empty.as_ref().filter(|_| held.is_empty()))
     }
 
     /// Whether the change moves nothing at all.
@@ -245,6 +256,7 @@ impl AnnotationChange {
         self.status.is_none()
             && self.rating.is_none()
             && self.note.is_none()
+            && self.note_if_empty.is_none()
             && self.tags_add.is_empty()
             && self.tags_remove.is_empty()
     }

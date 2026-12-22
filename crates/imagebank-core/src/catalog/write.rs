@@ -5,12 +5,13 @@ use serde_json::{Map, Value};
 use super::read::{entry_in, project_id};
 use super::{Catalog, id_of, now, to_millis};
 use crate::annotation::{Annotation, AnnotationChange, FieldChange};
+use crate::author::{Author, Door};
 use crate::confusables::{casefold, skeleton_of};
 use crate::entry::{Entry, EntryId, Generation, NewEntry};
 use crate::error::{BankError, IndexAction};
 use crate::image::ImageInfo;
 use crate::listing::JournalField;
-use crate::name::{Actor, Slug};
+use crate::name::Slug;
 use crate::text::{MAX_DESCRIPTION_BYTES, check_text};
 
 #[derive(Debug, Clone, Copy)]
@@ -23,11 +24,11 @@ impl Catalog {
         &self,
         entry: &NewEntry,
         image: &ImageInfo,
-        actor: &Actor,
+        author: Author<'_>,
     ) -> Result<Entry, BankError> {
         self.write(IndexAction::Add, |transaction| {
             entry.annotation.check_limits()?;
-            add_in(transaction, entry, image, actor)
+            add_in(transaction, entry, image, author)
         })?
         .ok_or_else(|| BankError::Conflict {
             project: entry.project.clone(),
@@ -39,14 +40,14 @@ impl Catalog {
     pub(crate) fn add_entries(
         &self,
         items: &[(&NewEntry, &ImageInfo)],
-        actor: &Actor,
+        author: Author<'_>,
     ) -> Result<Vec<Result<Option<Entry>, BankError>>, BankError> {
         self.write(IndexAction::Add, |transaction| {
             items
                 .iter()
                 .map(|(entry, image)| {
                     entry.annotation.check_limits()?;
-                    match add_in(transaction, entry, image, actor) {
+                    match add_in(transaction, entry, image, author) {
                         Err(refusal @ BankError::Confusable { .. }) => Ok(Err(refusal)),
                         outcome => outcome.map(Ok),
                     }
@@ -63,7 +64,7 @@ impl Catalog {
         &self,
         id: EntryId,
         change: &AnnotationChange,
-        actor: &Actor,
+        author: Author<'_>,
     ) -> Result<Annotation, BankError> {
         change.check_limits()?;
         self.write(IndexAction::Annotate, |transaction| {
@@ -74,7 +75,7 @@ impl Catalog {
             if !moved.is_empty() {
                 save_annotation(transaction, id, &annotation)?;
                 save_tag_changes(transaction, id, &moved)?;
-                journal(transaction, id, actor, at, &moved)?;
+                journal(transaction, id, author, at, &moved)?;
             }
             Ok(annotation)
         })
@@ -119,7 +120,7 @@ fn add_in(
     transaction: &Transaction<'_>,
     entry: &NewEntry,
     image: &ImageInfo,
-    actor: &Actor,
+    author: Author<'_>,
 ) -> Result<Option<Entry>, BankError> {
     let at = now();
     let placement = ensure_collection(transaction, &entry.project, &entry.collection, at)?;
@@ -149,8 +150,8 @@ fn add_in(
         before: None,
         after: Some(format!("{}/{}/{}", entry.project, entry.collection, entry.name)),
     };
-    journal(transaction, id, actor, at, &[added])?;
-    journal(transaction, id, actor, at, &moved)?;
+    journal(transaction, id, author, at, &[added])?;
+    journal(transaction, id, author, at, &moved)?;
     entry_in(transaction, id).map(Some)
 }
 
@@ -377,18 +378,19 @@ fn save_tag_changes(
 fn journal(
     transaction: &Transaction<'_>,
     id: EntryId,
-    actor: &Actor,
+    author: Author<'_>,
     at: Timestamp,
     changes: &[FieldChange],
 ) -> Result<(), BankError> {
     let mut statement = transaction.prepare_cached(
-        "INSERT INTO journal (entry_id, at, actor, field, before, after) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO journal (entry_id, at, actor, via, field, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )?;
     for change in changes {
         statement.execute(params![
             id.get(),
             to_millis(at),
-            actor.as_str(),
+            author.actor.as_str(),
+            author.door.map(Door::as_str),
             change.field.as_str(),
             change.before,
             change.after

@@ -93,6 +93,45 @@ fn an_upload_over_the_tag_cap_is_refused_and_stores_nothing() {
 }
 
 #[test]
+fn a_note_if_empty_is_written_once_and_leaves_a_held_note_alone() {
+    let (_directory, bank) = bank();
+    let added = bank.add(png(8, 8, 21), &new_entry("newt"), &owner()).unwrap();
+    let proposed = |text: &str| AnnotationChange {
+        note_if_empty: Some(text.to_owned()),
+        ..AnnotationChange::default()
+    };
+    let written = bank.annotate(added.id, &proposed("first"), &owner()).unwrap();
+    assert_eq!(written.note, "first");
+    let kept = bank.annotate(added.id, &proposed("second"), &owner()).unwrap();
+    assert_eq!(kept.note, "first");
+    assert_eq!(bank.history(added.id).unwrap().len(), 2);
+}
+
+#[test]
+fn a_note_if_empty_is_bounded_and_never_goes_with_a_note() {
+    let (_directory, bank) = bank();
+    let added = bank.add(png(8, 8, 22), &new_entry("toad"), &owner()).unwrap();
+    let too_long = AnnotationChange {
+        note_if_empty: Some("n".repeat(MAX_NOTE_BYTES + 1)),
+        ..AnnotationChange::default()
+    };
+    assert!(matches!(
+        bank.annotate(added.id, &too_long, &owner()).unwrap_err(),
+        BankError::Input(InvalidInput::NoteTooLong { .. })
+    ));
+    let both = AnnotationChange {
+        note: Some("one".to_owned()),
+        note_if_empty: Some("two".to_owned()),
+        ..AnnotationChange::default()
+    };
+    assert!(matches!(
+        bank.annotate(added.id, &both, &owner()).unwrap_err(),
+        BankError::Input(InvalidInput::TwoNotes)
+    ));
+    assert_eq!(bank.history(added.id).unwrap().len(), 1);
+}
+
+#[test]
 fn an_upload_over_the_note_limit_is_refused() {
     let (_directory, bank) = bank();
     let mut entry = new_entry("otter");

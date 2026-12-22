@@ -102,6 +102,9 @@ fn an_agent_adds_looks_at_and_reviews_an_image() {
         .map(|row| row["actor"].as_str().unwrap())
         .collect();
     assert_eq!(actors, ["agent:declared:claude-code"; 3]);
+    for row in rows.as_array().unwrap() {
+        assert_eq!(row["via"], "mcp");
+    }
     assert_eq!(text_of(projects)[0]["collections"][0]["entries"], 1);
 }
 

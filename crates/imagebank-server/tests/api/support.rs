@@ -1,4 +1,5 @@
-pub(crate) use std::sync::Arc;
+use std::fmt::Display;
+use std::sync::Arc;
 pub(crate) use std::time::Duration;
 
 pub(crate) use axum::Router;
@@ -29,7 +30,7 @@ pub(crate) fn app() -> (TempDir, Router) {
 }
 
 #[cfg(test)]
-pub(crate) fn multipart(image: &[u8], file_name: &str, entry: &Value) -> Body {
+pub(crate) fn multipart(image: &[u8], file_name: &str, entry: &impl Display) -> Body {
     let mut body = format!(
         "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"entry\"\r\n\r\n{entry}\r\n\
          --{BOUNDARY}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"{file_name}\"\r\n\
@@ -73,7 +74,7 @@ pub(crate) fn get(uri: &str) -> Request<Body> {
 }
 
 #[cfg(test)]
-pub(crate) fn upload(image: &[u8], file_name: &str, entry: &Value) -> Request<Body> {
+pub(crate) fn upload(image: &[u8], file_name: &str, entry: &impl Display) -> Request<Body> {
     Request::post("/v1/entries")
         .header("host", HOST)
         .header(

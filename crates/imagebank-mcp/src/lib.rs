@@ -29,7 +29,7 @@ pub use roots::{AllowedRoots, RootError};
 
 use std::io::{self, BufRead, Write};
 
-use imagebank_core::{Actor, Bank, BankError, Slug};
+use imagebank_core::{Actor, Bank, BankError, Door, Slug};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use thiserror::Error;
@@ -213,7 +213,7 @@ impl McpServer {
         let outcome = self
             .actor()
             .map_err(call::ToolError::from)
-            .and_then(|actor| call::call(&self.bank, &self.roots, &actor, name, arguments));
+            .and_then(|actor| call::call(&self.bank, &self.roots, Door::Mcp.by(&actor), name, arguments));
         match outcome {
             Ok(answer) => answer,
             Err(error) => {

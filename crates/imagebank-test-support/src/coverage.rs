@@ -5,7 +5,7 @@ use imagebank_core::{BankError, InvalidInput, UnsupportedImage};
 use crate::samples::SampleError;
 
 const BANK_VARIANTS: usize = 15;
-const INPUT_VARIANTS: usize = 20;
+const INPUT_VARIANTS: usize = 21;
 const IMAGE_VARIANTS: usize = 7;
 
 pub(crate) struct Coverage;
@@ -73,6 +73,7 @@ impl Coverage {
             InvalidInput::NothingToImport { .. } => 17,
             InvalidInput::NotARegularFile { .. } => 18,
             InvalidInput::FileTooLarge { .. } => 19,
+            InvalidInput::TwoNotes => 20,
         })
     }
 
